@@ -9,7 +9,8 @@ namespace NetCrypto;
 /// <remarks>
 /// <para>
 /// A private key is the 64-byte seed <c>d ‖ z</c>, in that order. The 3168-byte expanded
-/// decapsulation key is never accepted or returned.
+/// decapsulation key is never accepted or returned. A public key is the 1568-byte encapsulation key.
+/// The parameters are named <c>privateKey</c> and <c>publicKey</c>, as on the public API.
 /// </para>
 /// <para>
 /// Every input is checked before the backend runs, so any exception from the backend is its own
@@ -37,18 +38,26 @@ internal sealed class MlKem1024
 
     internal MlKem1024(IPostQuantumBackend backend) => _backend = backend;
 
+    /// <summary>
+    /// The FIPS 203 §7.2 check of an encapsulation key: 1568 bytes, and every coefficient below 3329.
+    /// <see cref="Encapsulate"/> makes the same check. A key that passes may still be one nobody can
+    /// decapsulate for.
+    /// </summary>
+    internal static bool IsValidPublicKey(ReadOnlySpan<byte> publicKey) =>
+        publicKey.Length == EncapsulationKeySize && HasReducedCoefficients(publicKey);
+
     /// <summary>The encapsulation (public) key of a seed.</summary>
-    /// <exception cref="ArgumentException"><paramref name="seed"/> is not 64 bytes.</exception>
+    /// <exception cref="ArgumentException"><paramref name="privateKey"/> is not 64 bytes.</exception>
     /// <exception cref="CryptographicException">The backend failed.</exception>
-    internal byte[] DeriveEncapsulationKey(ReadOnlySpan<byte> seed)
+    internal byte[] DeriveEncapsulationKey(ReadOnlySpan<byte> privateKey)
     {
         const string operation = "ML-KEM-1024 key derivation";
-        RawKeyGuard.RequireLength(seed, SeedSize, nameof(seed), "ML-KEM-1024 seed");
+        RawKeyGuard.RequireLength(privateKey, SeedSize, nameof(privateKey), "ML-KEM-1024 seed");
 
         byte[] encapsulationKey;
         try
         {
-            encapsulationKey = _backend.DeriveMlKem1024EncapsulationKey(seed);
+            encapsulationKey = _backend.DeriveMlKem1024EncapsulationKey(privateKey);
         }
         catch (Exception ex)
         {
@@ -60,18 +69,18 @@ internal sealed class MlKem1024
 
     /// <summary>
     /// Makes a fresh shared secret and its ciphertext for the holder of
-    /// <paramref name="encapsulationKey"/>, with randomness from the platform generator.
+    /// <paramref name="publicKey"/>, with randomness from the platform generator.
     /// </summary>
-    /// <exception cref="ArgumentException"><paramref name="encapsulationKey"/> is not 1568 bytes, or
+    /// <exception cref="ArgumentException"><paramref name="publicKey"/> is not 1568 bytes, or
     /// fails the FIPS 203 modulus check.</exception>
     /// <exception cref="CryptographicException">The platform generator or the backend failed.</exception>
-    internal (byte[] Ciphertext, byte[] SharedSecret) Encapsulate(ReadOnlySpan<byte> encapsulationKey)
+    internal (byte[] Ciphertext, byte[] SharedSecret) Encapsulate(ReadOnlySpan<byte> publicKey)
     {
         Span<byte> randomness = stackalloc byte[RandomnessSize];
         try
         {
             PlatformRandom.Fill(randomness);
-            return EncapsulateWithRandomness(encapsulationKey, randomness);
+            return EncapsulateWithRandomness(publicKey, randomness);
         }
         finally
         {
@@ -85,19 +94,19 @@ internal sealed class MlKem1024
     /// call it.
     /// </summary>
     internal (byte[] Ciphertext, byte[] SharedSecret) EncapsulateWithRandomness(
-        ReadOnlySpan<byte> encapsulationKey, ReadOnlySpan<byte> randomness)
+        ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> randomness)
     {
         const string operation = "ML-KEM-1024 encapsulation";
         RawKeyGuard.RequireLength(
-            encapsulationKey, EncapsulationKeySize, nameof(encapsulationKey), "ML-KEM-1024 encapsulation key");
+            publicKey, EncapsulationKeySize, nameof(publicKey), "ML-KEM-1024 encapsulation key");
         RawKeyGuard.RequireLength(randomness, RandomnessSize, nameof(randomness), "ML-KEM-1024 randomness");
 
         // One private copy is both checked and used, so the key cannot change in between.
-        var checkedKey = encapsulationKey.ToArray();
-        if (!HasReducedCoefficients(checkedKey))
+        var checkedKey = publicKey.ToArray();
+        if (!IsValidPublicKey(checkedKey))
             throw new ArgumentException(
                 "The ML-KEM-1024 encapsulation key has a coefficient that is not below 3329 (FIPS 203 modulus check).",
-                nameof(encapsulationKey));
+                nameof(publicKey));
 
         (byte[] Ciphertext, byte[] SharedSecret) result;
         try
@@ -109,9 +118,18 @@ internal sealed class MlKem1024
             throw PostQuantumBackendFault.Threw(operation, ex);
         }
 
-        return (
-            PostQuantumBackendFault.RequireOutput(result.Ciphertext, CiphertextSize, operation),
-            PostQuantumBackendFault.RequireOutput(result.SharedSecret, SharedSecretSize, operation));
+        try
+        {
+            return (
+                PostQuantumBackendFault.RequireOutput(result.Ciphertext, CiphertextSize, operation),
+                PostQuantumBackendFault.RequireOutput(result.SharedSecret, SharedSecretSize, operation));
+        }
+        catch
+        {
+            // Whichever of the two was refused, nobody will receive the secret, so nobody else can clear it.
+            CryptographicOperations.ZeroMemory(result.SharedSecret);
+            throw;
+        }
     }
 
     /// <summary>
@@ -123,33 +141,41 @@ internal sealed class MlKem1024
     /// (FIPS 203 implicit rejection). The caller learns of it only when the two sides' secrets do not
     /// match, for example when an AEAD tag fails.
     /// </remarks>
-    /// <exception cref="ArgumentException"><paramref name="seed"/> is not 64 bytes, or
+    /// <exception cref="ArgumentException"><paramref name="privateKey"/> is not 64 bytes, or
     /// <paramref name="ciphertext"/> is not 1568.</exception>
     /// <exception cref="CryptographicException">The backend failed.</exception>
-    internal byte[] Decapsulate(ReadOnlySpan<byte> seed, ReadOnlySpan<byte> ciphertext)
+    internal byte[] Decapsulate(ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> ciphertext)
     {
         const string operation = "ML-KEM-1024 decapsulation";
-        RawKeyGuard.RequireLength(seed, SeedSize, nameof(seed), "ML-KEM-1024 seed");
+        RawKeyGuard.RequireLength(privateKey, SeedSize, nameof(privateKey), "ML-KEM-1024 seed");
         RawKeyGuard.RequireLength(ciphertext, CiphertextSize, nameof(ciphertext), "ML-KEM-1024 ciphertext");
 
         byte[] sharedSecret;
         try
         {
-            sharedSecret = _backend.DecapsulateMlKem1024(seed, ciphertext);
+            sharedSecret = _backend.DecapsulateMlKem1024(privateKey, ciphertext);
         }
         catch (Exception ex)
         {
             throw PostQuantumBackendFault.Threw(operation, ex);
         }
 
-        return PostQuantumBackendFault.RequireOutput(sharedSecret, SharedSecretSize, operation);
+        try
+        {
+            return PostQuantumBackendFault.RequireOutput(sharedSecret, SharedSecretSize, operation);
+        }
+        catch
+        {
+            CryptographicOperations.ZeroMemory(sharedSecret);
+            throw;
+        }
     }
 
     // FIPS 203 §7.2 check 2: decoding and re-encoding the key gives the same bytes exactly when every
     // 12-bit coefficient is below q. An encapsulation key is public, so this may stop early.
-    private static bool HasReducedCoefficients(ReadOnlySpan<byte> encapsulationKey)
+    private static bool HasReducedCoefficients(ReadOnlySpan<byte> publicKey)
     {
-        var encoded = encapsulationKey[..^MatrixSeedSize];
+        var encoded = publicKey[..^MatrixSeedSize];
         for (var i = 0; i < encoded.Length; i += 3)
         {
             var first = encoded[i] | (encoded[i + 1] & 0x0F) << 8;

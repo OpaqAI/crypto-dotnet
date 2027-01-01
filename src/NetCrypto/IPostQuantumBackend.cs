@@ -15,7 +15,8 @@ namespace NetCrypto;
 /// An implementation draws no randomness. What an operation needs is a parameter, so production
 /// and the published test vectors run the same code, and the platform generator stays the only
 /// source production uses (PRD FR-23). Private keys are seeds: <c>d ‖ z</c> for ML-KEM, and ξ for
-/// ML-DSA. An implementation must be safe for concurrent calls.
+/// ML-DSA. An implementation must be safe for concurrent calls, and must not keep an array it
+/// returns. Its callers check the length of a result and trust the rest (PRD FR-24 rule 5).
 /// </para>
 /// </remarks>
 internal interface IPostQuantumBackend

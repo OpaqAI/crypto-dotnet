@@ -33,6 +33,24 @@ public class MlKem1024Tests
         results.Should().NotContain(result => result.SharedSecret.SequenceEqual(zeros.SharedSecret));
     }
 
+    [Fact]
+    public void Encapsulate_PassesOn32FreshBytes()
+    {
+        // The vectors give the randomness themselves, so a draw that left part of it fixed would
+        // pass them. A position that is random repeats one value 128 times with probability 2^-1016.
+        var backend = new StubPostQuantumBackend();
+        var drawn = Enumerable.Range(0, 128).Select(_ =>
+        {
+            new MlKem1024(backend).Encapsulate(EncapsulationKey);
+            return backend.SeenRandomness;
+        }).ToList();
+
+        drawn.Should().OnlyContain(bytes => bytes.Length == 32);
+        for (var position = 0; position < 32; position++)
+            drawn.Select(bytes => bytes[position]).Distinct().Count().Should().BeGreaterThan(1, $"byte {position}");
+        drawn.Should().OnlyContain(bytes => bytes.Distinct().Count() > 4, "one draw is not one value repeated");
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(700)]
@@ -82,9 +100,9 @@ public class MlKem1024Tests
         var seed = new byte[length];
 
         FluentActions.Invoking(() => MlKem1024.Default.DeriveEncapsulationKey(seed))
-            .Should().ThrowExactly<ArgumentException>().WithParameterName("seed");
+            .Should().ThrowExactly<ArgumentException>().WithParameterName("privateKey");
         FluentActions.Invoking(() => MlKem1024.Default.Decapsulate(seed, new byte[1568]))
-            .Should().ThrowExactly<ArgumentException>().WithParameterName("seed");
+            .Should().ThrowExactly<ArgumentException>().WithParameterName("privateKey");
     }
 
     [Theory]
@@ -96,7 +114,8 @@ public class MlKem1024Tests
     public void AnEncapsulationKeyOfAnotherLength_IsRefused(int length)
     {
         FluentActions.Invoking(() => MlKem1024.Default.Encapsulate(new byte[length]))
-            .Should().ThrowExactly<ArgumentException>().WithParameterName("encapsulationKey");
+            .Should().ThrowExactly<ArgumentException>().WithParameterName("publicKey");
+        MlKem1024.IsValidPublicKey(new byte[length]).Should().BeFalse();
     }
 
     [Theory]
@@ -133,7 +152,8 @@ public class MlKem1024Tests
             var key = WithCoefficient(EncapsulationKey, index, value);
             FluentActions.Invoking(() => kem.Encapsulate(key))
                 .Should().ThrowExactly<ArgumentException>($"coefficient {index} is {value}")
-                .WithParameterName("encapsulationKey");
+                .WithParameterName("publicKey");
+            MlKem1024.IsValidPublicKey(key).Should().BeFalse();
         }
     }
 
@@ -143,7 +163,11 @@ public class MlKem1024Tests
         var kem = new MlKem1024(new StubPostQuantumBackend());
 
         for (var index = 0; index < CoefficientCount; index++)
-            kem.Encapsulate(WithCoefficient(EncapsulationKey, index, 3328));
+        {
+            var key = WithCoefficient(EncapsulationKey, index, 3328);
+            kem.Encapsulate(key);
+            MlKem1024.IsValidPublicKey(key).Should().BeTrue();
+        }
 
         // BouncyCastle draws the line at the same place.
         MlKem1024.Default.Encapsulate(WithCoefficient(EncapsulationKey, 0, 3328)).SharedSecret.Should().HaveCount(32);

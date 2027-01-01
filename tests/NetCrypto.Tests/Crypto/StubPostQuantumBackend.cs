@@ -21,10 +21,14 @@ internal sealed class StubPostQuantumBackend : IPostQuantumBackend
 
     public byte[] CallersKey { get; init; } = [];
 
+    /// <summary>The randomness the last encapsulation or signature was given.</summary>
+    public byte[] SeenRandomness { get; private set; } = [];
+
     public (byte[] Ciphertext, byte[] SharedSecret) EncapsulateMlKem1024(
         ReadOnlySpan<byte> encapsulationKey, ReadOnlySpan<byte> randomness)
     {
         SeenKey = (encapsulationKey.ToArray(), encapsulationKey.Overlaps(CallersKey));
+        SeenRandomness = randomness.ToArray();
         return Encapsulated ?? (Result(MlKem1024.CiphertextSize), Result(MlKem1024.SharedSecretSize));
     }
 
@@ -34,8 +38,11 @@ internal sealed class StubPostQuantumBackend : IPostQuantumBackend
     public byte[] DeriveMlDsa87PublicKey(ReadOnlySpan<byte> seed) => Result(MlDsa87.PublicKeySize);
 
     public byte[] SignMlDsa87(
-        ReadOnlySpan<byte> seed, ReadOnlySpan<byte> message, ReadOnlySpan<byte> context, ReadOnlySpan<byte> randomness) =>
-        Result(MlDsa87.SignatureSize);
+        ReadOnlySpan<byte> seed, ReadOnlySpan<byte> message, ReadOnlySpan<byte> context, ReadOnlySpan<byte> randomness)
+    {
+        SeenRandomness = randomness.ToArray();
+        return Result(MlDsa87.SignatureSize);
+    }
 
     public bool VerifyMlDsa87(
         ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> message, ReadOnlySpan<byte> context, ReadOnlySpan<byte> signature) =>

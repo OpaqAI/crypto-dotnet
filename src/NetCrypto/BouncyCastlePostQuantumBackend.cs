@@ -15,7 +15,7 @@ namespace NetCrypto;
 /// <para>
 /// <b>What stays in memory.</b> The seed copies and the random bytes made here are cleared. What
 /// BouncyCastle makes from them is not, and it gives no way to clear it: the expanded private key, its
-/// copy of an ML-KEM seed, and the secret intermediate values stay on the heap until the garbage
+/// copies of an ML-KEM seed and of the random bytes, and the secret intermediate values stay on the heap until the garbage
 /// collector reuses the memory, and some stay on the stack until it is overwritten. An expanded private
 /// key is as good as the seed. Every signature and decapsulation expands the key again, so each one
 /// leaves another copy.
@@ -126,14 +126,14 @@ internal sealed class BouncyCastlePostQuantumBackend : IPostQuantumBackend
     internal sealed class SingleDraw(ReadOnlySpan<byte> randomness) : IRandomGenerator, IDisposable
     {
         private readonly byte[] _bytes = randomness.ToArray();
-        private bool _drawn;
+        private bool _used;
 
         public void NextBytes(Span<byte> bytes)
         {
-            if (_drawn || bytes.Length != _bytes.Length)
+            if (_used || bytes.Length != _bytes.Length)
                 throw new InvalidOperationException("The backend asked for randomness the operation does not define.");
 
-            _drawn = true;
+            _used = true;
             _bytes.CopyTo(bytes);
         }
 
@@ -147,7 +147,11 @@ internal sealed class BouncyCastlePostQuantumBackend : IPostQuantumBackend
 
         public void AddSeedMaterial(long seed) => throw Reseeded();
 
-        public void Dispose() => CryptographicOperations.ZeroMemory(_bytes);
+        public void Dispose()
+        {
+            _used = true; // what is left now is zeros, which must never be handed out
+            CryptographicOperations.ZeroMemory(_bytes);
+        }
 
         private static InvalidOperationException Reseeded() => new("The operation's randomness cannot be reseeded.");
     }

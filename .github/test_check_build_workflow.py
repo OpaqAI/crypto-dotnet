@@ -25,11 +25,14 @@ class BuildWorkflowTests(unittest.TestCase):
         self.assertEqual(self.job["runs-on"], "${{ matrix.os }}")
         self.assertFalse(self.job["strategy"]["fail-fast"])
 
-    def test_no_leg_or_step_may_fail_quietly(self):
+    def test_every_leg_builds_and_runs_the_whole_suite(self):
         self.assertNotIn("continue-on-error", self.job)
         self.assertNotIn("if", self.job)
-        for step in self.steps:
-            self.assertNotIn("continue-on-error", step)
+        for command in ("dotnet build NetCrypto.sln --configuration Release -warnaserror",
+                        "dotnet test NetCrypto.sln --configuration Release --no-build"):
+            step = next((step for step in self.steps if step.get("run") == command), None)
+            self.assertIsNotNone(step, command)
+            self.assertEqual(sorted(step), ["name", "run", "shell"])
 
     def test_the_rid_is_checked_before_anything_is_built(self):
         self.assertEqual(self.rid_step["env"], {"EXPECTED_RID": "${{ matrix.rid }}"})

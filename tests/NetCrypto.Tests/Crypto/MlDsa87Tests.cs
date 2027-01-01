@@ -32,6 +32,38 @@ public class MlDsa87Tests
     }
 
     [Fact]
+    public void Sign_PassesOn32FreshBytes()
+    {
+        // As MlKem1024Tests.Encapsulate_PassesOn32FreshBytes.
+        var backend = new StubPostQuantumBackend();
+        var drawn = Enumerable.Range(0, 128).Select(_ =>
+        {
+            new MlDsa87(backend).Sign(Seed, Message, Context);
+            return backend.SeenRandomness;
+        }).ToList();
+
+        drawn.Should().OnlyContain(bytes => bytes.Length == 32);
+        for (var position = 0; position < 32; position++)
+            drawn.Select(bytes => bytes[position]).Distinct().Count().Should().BeGreaterThan(1, $"byte {position}");
+        drawn.Should().OnlyContain(bytes => bytes.Distinct().Count() > 4, "one draw is not one value repeated");
+    }
+
+    [Fact]
+    public void SigningFromASeed_IsTheSigningTheVectorsRun()
+    {
+        // NIST publishes no seed with its signing cases, so those enter the backend with an expanded
+        // key. This ties that step to the one production calls, randomness included.
+        for (var i = 0; i < 10; i++)
+        {
+            var randomness = RandomNumberGenerator.GetBytes(32);
+
+            MlDsa87.Default.SignWithRandomness(Seed, Message, Context, randomness).Should().Equal(
+                BouncyCastlePostQuantumBackend.Sign(
+                    BouncyCastlePostQuantumBackend.ImportMlDsaSeed(Seed), Message, Context, randomness));
+        }
+    }
+
+    [Fact]
     public void Verify_BindsTheKeyTheMessageAndTheContext()
     {
         var signature = MlDsa87.Default.Sign(Seed, Message, Context);
@@ -138,9 +170,9 @@ public class MlDsa87Tests
         var seed = new byte[length];
 
         FluentActions.Invoking(() => MlDsa87.Default.DerivePublicKey(seed))
-            .Should().ThrowExactly<ArgumentException>().WithParameterName("seed");
+            .Should().ThrowExactly<ArgumentException>().WithParameterName("privateKey");
         FluentActions.Invoking(() => MlDsa87.Default.Sign(seed, Message, Context))
-            .Should().ThrowExactly<ArgumentException>().WithParameterName("seed");
+            .Should().ThrowExactly<ArgumentException>().WithParameterName("privateKey");
     }
 
     [Theory]

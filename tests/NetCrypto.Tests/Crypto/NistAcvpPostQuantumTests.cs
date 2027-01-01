@@ -165,10 +165,11 @@ public class NistAcvpPostQuantumTests
 
         var encapsulate = () => MlKem1024.Default.Encapsulate(Hex(test.Ek));
 
+        MlKem1024.IsValidPublicKey(Hex(test.Ek)).Should().Be(test.TestPassed!.Value);
         if (test.TestPassed!.Value)
             encapsulate.Should().NotThrow();
         else
-            encapsulate.Should().ThrowExactly<ArgumentException>().WithParameterName("encapsulationKey");
+            encapsulate.Should().ThrowExactly<ArgumentException>().WithParameterName("publicKey");
     }
 
     public static TheoryData<int> KemDecapsulationKeyCheckCases => Cases(KemKeyCheck, 11);

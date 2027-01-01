@@ -48,15 +48,65 @@ public class PostQuantumSeamTests
     {
         // The fronts validate the input and translate failures; code that called the backend itself
         // would skip both.
-        Type[] seam = [typeof(IPostQuantumBackend), typeof(BouncyCastlePostQuantumBackend)];
-
         var callers = RandomSourceWiringTests.Calls
-            .Where(call => seam.Contains(Outermost(call.Callee.DeclaringType!)))
+            .Where(call => IsSeam(call.Callee) && !IsSeam(call.Caller))
             .Select(call => Outermost(call.Caller.DeclaringType!))
-            .Where(caller => !seam.Contains(caller))
             .Distinct();
 
         callers.Should().BeEquivalentTo([typeof(MlKem1024), typeof(MlDsa87)]);
+    }
+
+    [Fact]
+    public void TheFronts_UseTheBackendOnlyThroughItsInterface()
+    {
+        // The backend's other members take BouncyCastle key objects and are there for the vectors.
+        RandomSourceWiringTests.Calls
+            .Where(call => Outermost(call.Callee.DeclaringType!) == typeof(BouncyCastlePostQuantumBackend)
+                           && !IsSeam(call.Caller))
+            .Should().OnlyContain(call =>
+                call.Callee.IsConstructor && call.Callee.DeclaringType == typeof(BouncyCastlePostQuantumBackend));
+    }
+
+    [Fact]
+    public void TheBackendOperationsThatTakeRandomness_HaveOneCallerEach()
+    {
+        // A second caller could choose the bytes, which is a way to supply randomness (FR-23 rule 1).
+        // RandomSourceWiringTests pins who calls these two callers.
+        string[] operations = [nameof(IPostQuantumBackend.EncapsulateMlKem1024), nameof(IPostQuantumBackend.SignMlDsa87)];
+
+        RandomSourceWiringTests.Calls
+            .Where(call => call.Callee.DeclaringType == typeof(IPostQuantumBackend) && operations.Contains(call.Callee.Name))
+            .Select(call => call.Caller)
+            .Should().BeEquivalentTo(new MethodBase[]
+            {
+                typeof(MlKem1024).GetMethod(nameof(MlKem1024.EncapsulateWithRandomness), AllDeclared)!,
+                typeof(MlDsa87).GetMethod(nameof(MlDsa87.SignWithRandomness), AllDeclared)!,
+            });
+    }
+
+    [Fact]
+    public void TheBackend_UsesOnlyTheseBouncyCastleTypes()
+    {
+        // None of them can make a key or draw a random byte by itself. SecureRandom can, unless it is
+        // given a generator; RandomSourceWiringTests allows only that constructor.
+        string[] allowed =
+        [
+            "ICipherParameters", "IRandomGenerator", "MLDsaParameters", "MLDsaPrivateKeyParameters",
+            "MLDsaPublicKeyParameters", "MLDsaSigner", "MLKemDecapsulator", "MLKemEncapsulator", "MLKemParameters",
+            "MLKemPrivateKeyParameters", "MLKemPublicKeyParameters", "ParametersWithContext", "ParametersWithRandom",
+            "SecureRandom",
+        ];
+
+        NetCryptoAssembly.GetTypes().Where(type => Outermost(type) == typeof(BouncyCastlePostQuantumBackend))
+            .SelectMany(TypesUsedBy).Where(IsBouncyCastle).Select(type => type.Name).Distinct()
+            .Should().BeSubsetOf(allowed);
+    }
+
+    [Fact]
+    public void TheSharedInstances_CannotBeReplaced()
+    {
+        foreach (var front in new[] { typeof(MlKem1024), typeof(MlDsa87) })
+            front.GetFields(AllDeclared).Should().OnlyContain(field => field.IsInitOnly || field.IsLiteral, front.Name);
     }
 
     [Fact]
@@ -72,23 +122,48 @@ public class PostQuantumSeamTests
     }
 
     [Fact]
-    public void TheSeedCopies_AreClearedOnEveryPath()
+    public void TheCopiesOfSecretsTheBackendMakes_AreClearedOnEveryPath()
     {
-        foreach (var name in new[]
-                 {
-                     nameof(BouncyCastlePostQuantumBackend.ImportMlKemSeed), nameof(BouncyCastlePostQuantumBackend.ImportMlDsaSeed),
-                 })
+        // Each method copies its secret once, and a finally clears that copy.
+        Cleared(nameof(BouncyCastlePostQuantumBackend.ImportMlKemSeed), nameof(CryptographicOperations.ZeroMemory), copies: 1);
+        Cleared(nameof(BouncyCastlePostQuantumBackend.ImportMlDsaSeed), nameof(CryptographicOperations.ZeroMemory), copies: 1);
+
+        // The random bytes are copied by SingleDraw; the key and the context copied here are not secret.
+        Cleared(nameof(BouncyCastlePostQuantumBackend.EncapsulateMlKem1024), nameof(IDisposable.Dispose), copies: 1);
+        Cleared(nameof(BouncyCastlePostQuantumBackend.Sign), nameof(IDisposable.Dispose), copies: 1);
+
+        static void Cleared(string name, string clearing, int copies)
         {
             var method = typeof(BouncyCastlePostQuantumBackend).GetMethod(name, AllDeclared)!;
+            var instructions = RandomSourceWiringTests.Instructions(method).ToList();
             var cleanup = method.GetMethodBody()!.ExceptionHandlingClauses.Should().ContainSingle().Subject;
 
             cleanup.Flags.Should().Be(ExceptionHandlingClauseOptions.Finally);
-            RandomSourceWiringTests.Instructions(method).Should().Contain(instruction =>
-                instruction.Member != null && instruction.Member.Name == nameof(CryptographicOperations.ZeroMemory)
+            instructions.Should().Contain(instruction =>
+                instruction.Member != null && instruction.Member.Name == clearing
                 && instruction.Offset >= cleanup.HandlerOffset
                 && instruction.Offset < cleanup.HandlerOffset + cleanup.HandlerLength, name);
+            instructions.Count(CopiesASpan).Should().Be(copies, name);
         }
     }
+
+    [Fact]
+    public void Decapsulation_WorksOnItsOwnCopyOfTheCiphertext()
+    {
+        // BouncyCastle reads the ciphertext three times, and the caller's memory could change in between.
+        var decapsulate = typeof(BouncyCastlePostQuantumBackend).GetMethod(
+            nameof(BouncyCastlePostQuantumBackend.Decapsulate), AllDeclared)!;
+
+        RandomSourceWiringTests.Instructions(decapsulate).Count(CopiesASpan).Should().Be(1);
+    }
+
+    private static bool CopiesASpan(RandomSourceWiringTests.Instruction instruction) =>
+        instruction.Member is MethodBase { Name: nameof(ReadOnlySpan<byte>.ToArray) } method
+        && method.DeclaringType == typeof(ReadOnlySpan<byte>);
+
+    private static bool IsSeam(MethodBase method) =>
+        Outermost(method.DeclaringType!) is var type
+        && (type == typeof(IPostQuantumBackend) || type == typeof(BouncyCastlePostQuantumBackend));
 
     private static bool IsBouncyCastle(Type type) =>
         type.Assembly.GetName().Name!.StartsWith("BouncyCastle", StringComparison.Ordinal);

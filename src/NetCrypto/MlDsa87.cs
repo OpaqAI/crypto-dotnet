@@ -9,8 +9,8 @@ namespace NetCrypto;
 /// </summary>
 /// <remarks>
 /// <para>
-/// A private key is the 32-byte seed ξ. The 4896-byte expanded private key is never accepted or
-/// returned. HashML-DSA and the externally computed message representative µ are not offered.
+/// A private key is the 32-byte seed ξ, passed as <c>privateKey</c>. The 4896-byte expanded private key
+/// is never accepted or returned. HashML-DSA and the externally computed message representative µ are not offered.
 /// </para>
 /// <para>
 /// Every input is checked before the backend runs, so any exception from the backend is its own
@@ -36,17 +36,17 @@ internal sealed class MlDsa87
     internal MlDsa87(IPostQuantumBackend backend) => _backend = backend;
 
     /// <summary>The public key of a seed.</summary>
-    /// <exception cref="ArgumentException"><paramref name="seed"/> is not 32 bytes.</exception>
+    /// <exception cref="ArgumentException"><paramref name="privateKey"/> is not 32 bytes.</exception>
     /// <exception cref="CryptographicException">The backend failed.</exception>
-    internal byte[] DerivePublicKey(ReadOnlySpan<byte> seed)
+    internal byte[] DerivePublicKey(ReadOnlySpan<byte> privateKey)
     {
         const string operation = "ML-DSA-87 key derivation";
-        RawKeyGuard.RequireLength(seed, SeedSize, nameof(seed), "ML-DSA-87 seed");
+        RawKeyGuard.RequireLength(privateKey, SeedSize, nameof(privateKey), "ML-DSA-87 seed");
 
         byte[] publicKey;
         try
         {
-            publicKey = _backend.DeriveMlDsa87PublicKey(seed);
+            publicKey = _backend.DeriveMlDsa87PublicKey(privateKey);
         }
         catch (Exception ex)
         {
@@ -61,16 +61,16 @@ internal sealed class MlDsa87
     /// FIPS 204 recommends: 32 bytes from the platform generator go into each signature, so signing the
     /// same message twice gives two different signatures.
     /// </summary>
-    /// <exception cref="ArgumentException"><paramref name="seed"/> is not 32 bytes, or
+    /// <exception cref="ArgumentException"><paramref name="privateKey"/> is not 32 bytes, or
     /// <paramref name="context"/> is longer than 255.</exception>
     /// <exception cref="CryptographicException">The platform generator or the backend failed.</exception>
-    internal byte[] Sign(ReadOnlySpan<byte> seed, ReadOnlySpan<byte> message, ReadOnlySpan<byte> context)
+    internal byte[] Sign(ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> message, ReadOnlySpan<byte> context)
     {
         Span<byte> randomness = stackalloc byte[RandomnessSize];
         try
         {
             PlatformRandom.Fill(randomness);
-            return SignWithRandomness(seed, message, context, randomness);
+            return SignWithRandomness(privateKey, message, context, randomness);
         }
         finally
         {
@@ -79,22 +79,21 @@ internal sealed class MlDsa87
     }
 
     /// <summary>
-    /// <see cref="Sign"/> with the FIPS 204 value <c>rnd</c> chosen by the caller. It exists to
-    /// reproduce published vectors; 32 zero bytes give the deterministic variant. Nothing else may
-    /// call it.
+    /// <see cref="Sign"/> with the FIPS 204 value <c>rnd</c> chosen by the caller, so that tests can fix
+    /// it; 32 zero bytes give the deterministic variant. Nothing else may call it.
     /// </summary>
     internal byte[] SignWithRandomness(
-        ReadOnlySpan<byte> seed, ReadOnlySpan<byte> message, ReadOnlySpan<byte> context, ReadOnlySpan<byte> randomness)
+        ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> message, ReadOnlySpan<byte> context, ReadOnlySpan<byte> randomness)
     {
         const string operation = "ML-DSA-87 signing";
-        RawKeyGuard.RequireLength(seed, SeedSize, nameof(seed), "ML-DSA-87 seed");
+        RawKeyGuard.RequireLength(privateKey, SeedSize, nameof(privateKey), "ML-DSA-87 seed");
         RequireContext(context);
         RawKeyGuard.RequireLength(randomness, RandomnessSize, nameof(randomness), "ML-DSA-87 randomness");
 
         byte[] signature;
         try
         {
-            signature = _backend.SignMlDsa87(seed, message, context, randomness);
+            signature = _backend.SignMlDsa87(privateKey, message, context, randomness);
         }
         catch (Exception ex)
         {
