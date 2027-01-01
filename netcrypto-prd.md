@@ -60,7 +60,7 @@ crypto-dotnet/
 
 - `PackageId`: `NetCrypto`. Root namespace and assembly name: `NetCrypto`.
 - TFM: `net10.0`. `Nullable`: enable. `AllowUnsafeBlocks`: not set (the library has no unsafe code).
-- Description: "Unified cryptographic primitives for the NetCid/NetDid library stack: EdDSA, ECDSA (NIST + secp256k1, incl. recoverable), X25519/ECDH, KDFs, AEADs, hashing (incl. Keccak-256), key model, signing and key-store abstractions, and JWK conversion."
+- Description: "Unified cryptographic primitives for the NetCid/NetDid library stack: EdDSA, ECDSA (NIST + secp256k1, incl. recoverable), X25519/ECDH, ML-KEM-1024, KDFs, AEADs, hashing (incl. Keccak-256), key model, signing and key-store abstractions, and JWK conversion."
 
 ### 1.3 NuGet dependencies (closed list)
 
@@ -98,12 +98,12 @@ Two sibling repositories by the same author (same licensing) already implement m
 
 ### FR-1 — Key model
 
-Migrate `KeyType` (enum: Ed25519, X25519, P256, P384, Secp256k1, P521, with the values 0 to 5 since 3.0.0; see "Enum values" below), `KeyTypeExtensions` (`GetMulticodec`, `FromMulticodec`, full 6-entry map to `NetCid.Multicodec` constants), `KeyPair`, `PublicKeyReference`, `StoredKeyInfo`, `EcdsaSignatureFormat` (Der=0, IeeeP1363=1, docs preserved).
+Migrate `KeyType` (enum: Ed25519, X25519, P256, P384, Secp256k1, P521, with the values 0 to 5 since 3.0.0; see "Enum values" below), `KeyTypeExtensions` (`GetMulticodec`, `FromMulticodec`, a full map to `NetCid.Multicodec` constants), `KeyPair`, `PublicKeyReference`, `StoredKeyInfo`, `EcdsaSignatureFormat` (Der=0, IeeeP1363=1, docs preserved). 3.0.0 adds a seventh key type, `MlKem1024 = 8` (FR-25).
 
 **Acceptance criteria:**
 - [ ] All six types compile in namespace `NetCrypto` with public surface byte-identical to source (verified by API-surface diff, NFR-1).
 - [ ] `MultibasePublicKey` on `KeyPair`/`PublicKeyReference`/`StoredKeyInfo` produces output identical to net-did for the same inputs (parity test: fixed Ed25519 key → expected `z6Mk…` string captured from net-did before migration).
-- [ ] Round-trip test per key type: `GetMulticodec` → `FromMulticodec` is identity for all 6 members; `FromMulticodec(unknown)` throws `ArgumentException` naming `codec` (issue #113).
+- [ ] Round-trip test per key type: `GetMulticodec` → `FromMulticodec` is identity for all 7 members; `FromMulticodec(unknown)` throws `ArgumentException` naming `codec` (issue #113).
 - [ ] **Reading a `MultibasePublicKey` back (issue #83, owner decision D4).** NetCrypto adds no
   decoder: `NetCid.Multikey.TryDecode` is the strict inverse of `MultibasePublicKey`. For every
   member of `Enum.GetValues<KeyType>()`, a generated key's `MultibasePublicKey` on `KeyPair`,
@@ -126,7 +126,7 @@ carries the key type (NFR-3). The reference store's internal per-algorithm looku
 (`KeyStoreAlgorithmTable.SignatureLengthOf` and `SharedSecretLengthOf`, the store's capability bound
 per operation) throw `ArgumentOutOfRangeException` for an entry they do not know. No default arm
 answers "valid", "nothing to check" or a key length for a value it does not know, so a member appended
-to the enum (ML-KEM and ML-DSA, #72) is refused until each switch handles it, instead of passing as a
+to the enum is refused until each switch handles it, instead of passing as a
 curve-less 32-byte key. `CapableInMemoryKeyStore` advertises Generate and Import for an
 explicit list of members, not for every value of the enum. Every member keeps the answers it had
 before #78: only the answers for values outside the enum changed, and each arm made explicit
@@ -137,7 +137,9 @@ answers what the default arm answered for its members.
 Ed25519; a caller that needs that distinction carries it itself. 3.0.0 removed the two members that
 held 5 and 6, and the owner accepted that `P521` moves from 7 to 5 rather than being pinned (issue
 #151, 2026-12-31). So 5 changed meaning and 6 and 7 are outside the enum. The changelog tells callers
-to store key types by name. The first five members keep 0 to 4.
+to store key types by name. The first five members keep 0 to 4. **6 and 7 are not reused.** A new member
+takes the next number from 8 on, written explicitly: `MlKem1024` is 8, and `MlDsa87` will be 9 (FR-26).
+Reusing 7 would turn a stored 2.x generate request for a P-521 key into one for a key of the new type.
 
 - [ ] **Keys of a removed type are refused like any unsupported key (issue #151).** With literal inputs
   (the two multicodec codes, a genuine Multikey of each type, JWKs under `OKP` and `EC` with the
@@ -153,7 +155,7 @@ to store key types by name. The first five members keep 0 to 4.
   still reads a stored capability whose key type was converted. The changelog tells callers about each,
   and gives the 2.x numbers to translate from.
 
-- [ ] One test, driven by `Enum.GetValues<KeyType>()` and three values outside the enum (−1, one past
+- [ ] One test, driven by `Enum.GetValues<KeyType>()` and values outside the enum (−1, 6, 7, one past
   the largest member, `int.MaxValue`), runs every dispatcher. Each member gets the answers its
   expectation row states, cross-checked against `DefaultKeyGenerator` output; each value outside the
   enum is refused with the contracted parameter name; and a member with no row fails the test, listing
@@ -175,7 +177,7 @@ Migrate verbatim, including: Ed25519 (NSec, 32-byte seed private keys), NIST ECD
 - [ ] All net-did tests under `tests/NetDid.Core.Tests/Crypto/` covering this class migrate (namespaces re-pointed only) and pass unmodified in assertion content.
 - [ ] Cross-format test: P-256 signature produced as DER verifies as DER and fails (returns `false`, no throw) when verified as IeeeP1363, and vice versa.
 - [ ] Two-party agreement test per ECDH-capable type (X25519, P-256, P-384, P-521): independently generated pairs derive byte-identical shared secrets from both sides; a non-ECDH key type (e.g. Ed25519) throws `ArgumentException` naming `keyType`.
-- [ ] A key type that cannot sign, X25519 or a value outside the enum, makes both `Sign` overloads and both `Verify` overloads throw `ArgumentException` naming `keyType`. The overloads that take a format check it first, so an undefined format is named `format` whatever else is wrong. `KeyPairSigner.SignAsync` over this provider reports the same exception for such a key pair, whatever the length of its private key (issue #113). For a value outside the enum it does so before invoking any provider, since such a value has no key length (issue #78); a 32-byte X25519 key still reaches the provider, which refuses it.
+- [ ] A key type that cannot sign, X25519, ML-KEM-1024 or a value outside the enum, makes both `Sign` overloads and both `Verify` overloads throw `ArgumentException` naming `keyType`. The overloads that take a format check it first, so an undefined format is named `format` whatever else is wrong. `KeyPairSigner.SignAsync` over this provider reports the same exception for such a key pair, whatever the length of its private key (issue #113). For a value outside the enum it does so before invoking any provider, since such a value has no key length (issue #78); an X25519 or ML-KEM-1024 key of the right length still reaches the provider, which refuses it.
 - [ ] Ed25519 sign/verify validated against RFC 8032 §7.1 test vectors (TEST 1–3 minimum: secret key, public key, message, expected signature).
 - [ ] secp256k1 signing emits low-S; verification accepts both a valid low-S compact signature and its high-S `(R, n-S)` equivalent through both overloads. Zero/out-of-range scalars, malformed lengths, wrong data, and wrong keys still return `false` without leaking backend exceptions (issue #23).
 - [ ] secp256k1 `Verify`, through both overloads, accepts a public key only in FR-19's SEC1
@@ -222,11 +224,11 @@ Removed in 3.0.0 (issue #151) with everything it specified. The number is not re
 
 ### FR-6 — Key generation
 
-Migrate `DefaultKeyGenerator` verbatim: `Generate`/`FromPrivateKey`/`FromPublicKey` for all 6 key types (incl. secp256k1 33-byte compressed public keys), `DeriveX25519FromEd25519`, `DeriveX25519PublicKeyFromEd25519` (birational map, 32-byte input validation with the existing `ArgumentException` message).
+Migrate `DefaultKeyGenerator` verbatim: `Generate`/`FromPrivateKey`/`FromPublicKey` for all 6 key types it had (incl. secp256k1 33-byte compressed public keys), `DeriveX25519FromEd25519`, `DeriveX25519PublicKeyFromEd25519` (birational map, 32-byte input validation with the existing `ArgumentException` message). The three key methods also take ML-KEM-1024, whose private key is the 64-byte seed (FR-25).
 
 **Acceptance criteria:**
 - [ ] Migrated tests pass unmodified.
-- [ ] Per key type: `Generate(t)` → sign/verify round-trip via `DefaultCryptoProvider` succeeds.
+- [ ] Per signing key type: `Generate(t)` → sign/verify round-trip via `DefaultCryptoProvider` succeeds. ML-KEM-1024 keys encapsulate and decapsulate (FR-25).
 - [ ] Ed25519→X25519 derivation: key-pair path and public-only path produce the same X25519 public key for the same Ed25519 input; derived pair performs successful `KeyAgreement` against an independently generated X25519 pair.
 - [ ] `Generate` and `FromPrivateKey` throw `ArgumentException` naming `keyType` for a value outside the enum (issue #113). `FromPublicKey` names `publicKey` for every invalid input, an undefined key type included, as `IKeyGenerator` documents.
 - [ ] NIST EC public-key import through `FromPublicKey` requires compressed SEC1. An
@@ -309,17 +311,18 @@ implements this interface's, and its other alias-only members belong to no inter
 - `IKeyStoreCapabilityProvider` — `GetCapabilitiesAsync(ct)`.
 - `KeyStoreCapabilitySet(Revision, Capabilities)` + `KeyStoreCapability(KeyType, Operation,
   Algorithm?, MaxInputBytes)` + `enum KeyStoreOperation { Generate, Import, Sign, KeyAgreement,
-  SignDigest }` (`SignDigest` was added in 2.0.0, issue #117, as 5, and keeps that number. 3.0.0
-  removed the operations that held 4, 6 and 7, issue #151. Those numbers are not reused, so a new
-  operation starts at 8). `KeyStoreCapabilitySet.Find(keyType, operation, algorithm)` is the
+  SignDigest, Decapsulate }` (`SignDigest` was added in 2.0.0, issue #117, as 5, and keeps that number.
+  3.0.0 removed the operations that held 4, 6 and 7, issue #151. Those numbers are not reused, so
+  `Decapsulate`, added in 3.0.0 by issue #72, is 8). `KeyStoreCapabilitySet.Find(keyType, operation, algorithm)` is the
   validate-then-act lookup.
 - Identity value types, each a validating `readonly record struct` over a string:
   `KeyStoreNamespaceId`, `KeyInstanceId`, `KeyOperationId`, `KeyStoreAlgorithmId`.
 - `KeyStoreAlgorithms` — the identifier table below.
 - Requests: `KeyGenerateRequest`, `KeyImportRequest`, `KeyDeleteRequest`, `KeySignRequest`,
-  `KeyAgreementRequest`, and (2.0.0, issue #117)
-  `KeySignDigestRequest(Alias, InstanceId, Digest32)`. Like `KeySignRequest`, it validates nothing
-  itself; the store validates every field at entry and names `request`. `KeyGenerateRequest` checks
+  `KeyAgreementRequest`, (2.0.0, issue #117)
+  `KeySignDigestRequest(Alias, InstanceId, Digest32)`, and (3.0.0, issue #72)
+  `KeyDecapsulateRequest(Alias, InstanceId, Algorithm, Ciphertext)`. Like `KeySignRequest`, the last two
+  validate nothing themselves; the store validates every field at entry and names `request`. `KeyGenerateRequest` checks
   its enum property itself (2.0.0, issue #78): `KeyType` refuses a value outside the enum in the
   constructor and on the `init` accessor, so the constructor, an object initializer and a `with`
   expression that sets the property each throw an `ArgumentException`
@@ -357,8 +360,13 @@ implements this interface's, and its other alias-only members belong to no inter
   request-bearing mutations, `GetMutationOutcomeAsync`, `GetInfoAsync(alias, instanceId)`,
   `SignAsync(KeySignRequest)`, `DeriveSharedSecretAsync(KeyAgreementRequest)`,
   (2.0.0, issue #117) `SignDigestAsync(KeySignDigestRequest)`,
-  `CreateSignerAsync(alias, instanceId, algorithm)` and `ListKeysAsync()`, and (2.0.0, issue #118)
-  the alias-only `GetInfoAsync(alias)`. None has a default implementation.
+  `CreateSignerAsync(alias, instanceId, algorithm)` and `ListKeysAsync()`, (2.0.0, issue #118)
+  the alias-only `GetInfoAsync(alias)`, and (3.0.0, issue #72) `DecapsulateAsync(KeyDecapsulateRequest)`.
+  None has a default implementation.
+  - **Every store must implement `DecapsulateAsync`** (owner decision, 2027-01-01). A store that cannot
+    decapsulate advertises no `Decapsulate` capability and throws `KeyStoreException(Unsupported)`. With a
+    default body that refuses, a store that forwards another store's capabilities, but not the new member,
+    would advertise an operation it then refuses (rule 1), and nothing would say so at compile time.
   - `GetInfoAsync(alias)` returns the info of whatever instance the alias holds, always with that
     instance's id, or `null` when the alias holds no key in the namespace; invalid alias →
     `ArgumentException(alias)`. It cannot detect a rebinding by itself; a caller compares the
@@ -402,6 +410,7 @@ this is what makes `EcdsaSignatureFormat` (FR-3) reachable for a key that never 
 | `es512-der` / `es512-p1363` | P521 | Sign | DER / 132-byte `R‖S` |
 | `es256k` | Secp256k1 | Sign | 64-byte compact `R‖S` — **no DER variant exists** |
 | `ecdh-x25519`, `ecdh-p256`, `ecdh-p384`, `ecdh-p521` | resp. | KeyAgreement | raw Z (32/32/48/66) |
+| `ml-kem-1024` | MlKem1024 | Decapsulate | 32-byte shared secret, from a 1568-byte ciphertext |
 
 A third-party store may advertise identifiers of its own — `KeyStoreAlgorithmId` is a string
 precisely so that it can — but must never reuse one of these for different observable bytes.
@@ -410,7 +419,7 @@ precisely so that it can — but must never reuse one of these for different obs
 
 1. **Discovery honesty is bidirectional.** Every advertised `(KeyType, Operation, Algorithm,
    MaxInputBytes)` tuple must actually work; every unadvertised combination fails with
-   `KeyStoreException(Unsupported)` **before** key creation, signing, or agreement — never a
+   `KeyStoreException(Unsupported)` **before** key creation, signing, agreement, or decapsulation — never a
    silent downgrade of algorithm, curve, hash, or encoding. Discovery is side-effect-free, safe
    to call repeatedly, and returns a deeply immutable snapshot whose `Revision` is stable for the
    instance lifetime; capability changes require a new instance. A temporary backend outage is
@@ -462,13 +471,17 @@ precisely so that it can — but must never reuse one of these for different obs
 9. **Bounds are finite.** Every capability carries a positive finite `MaxInputBytes` — `null` and
    `0` are not available to mean "unbounded". What it measures is per operation: alias UTF-8
    length for Generate/Import, `Data` for Sign, `PeerPublicKey` for KeyAgreement,
-   and `Digest32` for SignDigest. A digest is always exactly
+   `Ciphertext` for Decapsulate, and `Digest32` for SignDigest. A digest is always exactly
    32 bytes, so the reference store advertises 32, and a digest of any other length is a
    parameter-named `ArgumentException` naming `request`. `KeyStoreCapability` refuses a SignDigest
    capability no store can honor (PR #125 review): one for a key type other than secp256k1 names
    `KeyType`, and one whose `MaxInputBytes` is not 32 names `MaxInputBytes`, at construction (key
    type first) and on the `init` accessors of `Operation`, `KeyType` and `MaxInputBytes`, where
    the exception names the property being set.
+   A KEM ciphertext has one length per algorithm too. The reference store advertises 1568 for
+   `ml-kem-1024` and refuses any other length, shorter ones included, naming `request`.
+   `KeyStoreCapability` requires an algorithm id for a Decapsulate capability, as for Sign and
+   KeyAgreement, and like those it does not check the bound, because a store may have ids of its own.
    Oversize input fails **before** backend work, as a parameter-named `ArgumentException` (NFR-3
    governs shape faults; the taxonomy governs backend conditions).
 10. **Errors are portable.** Routed operations surface `KeyStoreException` with the taxonomy
@@ -493,7 +506,9 @@ precisely so that it can — but must never reuse one of these for different obs
     consider a bounded retry of `Unavailable` for a transient failure. The code does not say whether
     the failure is transient, and it can be permanent, as an unusable stored key is, so the bound
     matters. When `RetryAfter` is set, they wait at least that long. On agreement, a backend failure is
-    not a verdict on the peer key, so the caller does not reject the peer because of it.
+    not a verdict on the peer key, so the caller does not reject the peer because of it. On
+    decapsulation the only fault a ciphertext can have is its length, which the store checks before it
+    uses the key, so any later failure is the backend's (FR-25).
 
 **Integrity obligations the FR-7b gates added** (each is NFR-6 applied to this surface; all four
 were found by the adversarial pass or the NFR-3 sweep against a first implementation that looked
@@ -509,7 +524,9 @@ correct):
     Pairs generated through `GenerateAsync(KeyGenerateRequest)` and imported through
     `ImportAsync(KeyImportRequest)` are likewise independently re-derived from their private half
     before commit; matching `KeyType` and public-key length alone cannot prove the halves belong
-    together. (Key agreement has no verifier at all and is length-checked only.)
+    together. Key agreement and decapsulation have no verifier at all: their secrets are checked for
+    length only, so NFR-6.2 cannot be met for them. A KEM makes this harder to notice, because a wrong
+    secret from a broken backend looks like the normal answer to a wrong ciphertext (FR-25).
     **Recoverable output is covered too (issue #117).** Before `SignDigestAsync(KeySignDigestRequest)`
     returns, the store checks the result: a 64-byte `R‖S`, a recovery id in 0–3, `S ≤ n/2`, and
     recovery, through `Secp256k1Recoverable.RecoverPublicKey`, to the public key the store
@@ -606,7 +623,7 @@ receipt durability testable at all — over separate dictionaries both claims ar
 taxonomy it produces `Unsupported`, `IdempotencyConflict`, and `Unavailable`; it never produces
 `AccessDenied`, `Throttled`, or `OutcomeUnknown`, because it has no remote call to be denied,
 throttled, or lost and its commit is a single locked write. It advertises Generate and Import for
-an explicit list of the six key types, not for every value of the enum, so a member appended to
+an explicit list of the seven key types, not for every value of the enum, so a member appended to
 `KeyType` is `Unsupported` there until it is listed (issue #78, FR-1).
 
 Request-based digest signing (issue #117) reports every failure inside its producer as
@@ -742,7 +759,7 @@ the token again once the clock returns, at the last point before acceptance (see
 the reference store"). Every other member checks the token after the checks
 the store makes on the call itself. That covers discovery, `GetMutationOutcomeAsync`, both
 `GetInfoAsync` overloads, `ListKeysAsync`, `SignAsync`, `SignDigestAsync(KeySignDigestRequest)`,
-`DeriveSharedSecretAsync` and `CreateSignerAsync(alias, instanceId, algorithm)`.
+`DeriveSharedSecretAsync`, `DecapsulateAsync` and `CreateSignerAsync(alias, instanceId, algorithm)`.
 The store's own checks are arguments, store disposal, algorithm,
 capability, and `MaxInputBytes`. The token check
 comes before the store copies the input for the provider, reads a stored key, generates a key
@@ -765,7 +782,7 @@ only once the key has been looked up are not reached: an unknown alias or stale 
 key that cannot perform the operation (for `SignDigestAsync`, a key that is not secp256k1; for `CreateSignerAsync`, a key
 whose type does not match an advertised algorithm), or an unusable peer public key. An
 algorithm `CreateSignerAsync` does not advertise at all is the store's own check and is reported
-ahead of the cancellation. Providers, and the digest producer, take no token. Once one is
+ahead of the cancellation. Providers, the digest producer and the ML-KEM code take no token. Once one is
 invoked, the store does not stop the call for cancellation. On the request-based members,
 rule 10 also applies (to the digest producer too): a provider's own `OperationCanceledException` passes through only when
 the caller's token really was cancelled.
@@ -775,18 +792,19 @@ protocol semantics (`DeriveSharedSecretAsync` still returns raw Z); no router/pr
 composition. A paged `ListKeysAsync` is out of scope and tracked separately.
 
 **Acceptance criteria:**
-- [ ] Every advertised sign tuple round-trips against the `ICryptoProvider` oracle, and every
-  advertised agreement tuple produces a Z byte-for-byte equal to the extractable equivalent.
+- [ ] Every advertised sign tuple round-trips against the `ICryptoProvider` oracle, every
+  advertised agreement tuple produces a Z byte-for-byte equal to the extractable equivalent, and the
+  advertised decapsulation tuple recovers an encapsulated secret.
 - [ ] A curated set of unadvertised tuples (wrong curve for the id, an id from another operation,
   case variants, an encoding variant that does not exist) each throws `Unsupported` **before**
   mutation, with store contents asserted unchanged.
 - [ ] `es256-p1363` output verifies under `IeeeP1363` and **fails** under DER, and the converse;
   P-384/P-521 widths are 96/132; `es256k` is always 64-byte compact.
-- [ ] Delete → recreate alias → the stale `KeyInstanceId` fails sign and agreement
+- [ ] Delete → recreate alias → the stale `KeyInstanceId` fails sign, agreement and decapsulation
   (`KeyNotFoundException`), returns `null` from `GetInfoAsync`, and deletes nothing; the current
   instance still works; ids never repeat across the backend lifetime.
 - [ ] Two instances over one backend with disjoint namespaces: cross-namespace get/list/sign/
-  agree/delete/`CreateSignerAsync` **and the alias-only `GetInfoAsync`** all fail; the same
+  agree/decapsulate/delete/`CreateSignerAsync` **and the alias-only `GetInfoAsync`** all fail; the same
   `KeyOperationId` in two namespaces does not collide.
 - [ ] Same id + same request → same logical result with `Replayed = true` and exactly one key;
   same id + different request → `IdempotencyConflict`; the fingerprint is unambiguous across
@@ -1103,11 +1121,13 @@ composition. A paged `ListKeysAsync` is out of scope and tracked separately.
 
 ### FR-8 — JWK conversion
 
-Migrate `JwkConverter` verbatim (`ToPublicJwk(KeyType, byte[])`, `ToPublicJwk(KeyPair)`, `ToPrivateJwk(KeyPair)`, `ExtractPublicKey(JsonWebKey)`), including base64url handling via `NetCid.Multibase` and SEC1 compressed-point reconstruction. `KeyPair.ToPublicJwk()/ToPrivateJwk()` convenience methods migrate with `KeyPair` (FR-1).
+Migrate `JwkConverter` verbatim (`ToPublicJwk(KeyType, byte[])`, `ToPublicJwk(KeyPair)`, `ToPrivateJwk(KeyPair)`, `ExtractPublicKey(JsonWebKey)`), including base64url handling via `NetCid.Multibase` and SEC1 compressed-point reconstruction. `KeyPair.ToPublicJwk()/ToPrivateJwk()` convenience methods migrate with `KeyPair` (FR-1). ML-KEM-1024 has no JWK form here: the registration is still a draft (issue #153).
 
 **Acceptance criteria:**
 - [ ] Migrated tests under `tests/NetDid.Core.Tests/Jwk/` pass unmodified.
 - [ ] Round-trip per supported key type: raw key → JWK → `ExtractPublicKey` → identical bytes + `KeyType`.
+- [ ] For an ML-KEM-1024 key, all five conversion methods throw `ArgumentException(keyType)`, and the message
+  says that NetCrypto has no JWK form for it.
 - [ ] `ToPrivateJwk` includes `d`; `ToPublicJwk` output contains no private material (assert `D == null`).
 - [ ] **OKP encoding lengths (#59).** Ed25519 and X25519 require exactly 32 public-key bytes.
   `ExtractPublicKey` throws
@@ -1160,7 +1180,7 @@ Migrate `JwkConverter` verbatim (`ToPublicJwk(KeyType, byte[])`, `ToPublicJwk(Ke
 
 ### FR-9 — Dependency-injection registration
 
-New thin extension (modeled on `NetDid.Extensions.DependencyInjection`): `public static class ServiceCollectionExtensions { public static IServiceCollection AddNetCrypto(this IServiceCollection services); }` registering `ICryptoProvider → DefaultCryptoProvider`, `IKeyGenerator → DefaultKeyGenerator` and (issue #32) `IRandomSource → DefaultRandomSource` as singletons, all via `TryAdd` so consumer registrations win (this is the Posture-1 swap seam — concept §5). `IRandomSource` is registered for the libraries built on NetCrypto; no NetCrypto type consumes it (FR-23 rule 1).
+New thin extension (modeled on `NetDid.Extensions.DependencyInjection`): `public static class ServiceCollectionExtensions { public static IServiceCollection AddNetCrypto(this IServiceCollection services); }` registering `ICryptoProvider → DefaultCryptoProvider`, `IKeyGenerator → DefaultKeyGenerator`, (issue #32) `IRandomSource → DefaultRandomSource` and (issue #72) `IKemProvider → DefaultKemProvider` as singletons, all via `TryAdd` so consumer registrations win (this is the Posture-1 swap seam — concept §5). `IRandomSource` is registered for the libraries built on NetCrypto; no NetCrypto type consumes it (FR-23 rule 1). No NetCrypto type consumes `IKemProvider` either: `CapableInMemoryKeyStore` runs the library's own ML-KEM code (FR-25).
 
 **Acceptance criteria:**
 - [ ] `AddNetCrypto()` then resolve: the provider interfaces yield their defaults.
@@ -1416,8 +1436,8 @@ Every public API is exemplified by simple, runnable programs under `samples/`, f
    | `Keys` | `KeyType`, `IKeyGenerator`/`DefaultKeyGenerator` (generate, from-private, from-public), `KeyPair`, `PublicKeyReference`, `MultibasePublicKey`, Ed25519→X25519 derivation (both forms), EC point validation |
    | `Signing` | `ICryptoProvider`/`DefaultCryptoProvider` sign/verify per key type; `EcdsaSignatureFormat` — same P-256 key producing DER and IEEE-P1363, and why JOSE needs the latter |
    | `Signers` | `ISigner`, `KeyPairSigner`; `CapableInMemoryKeyStore` as an `ICapableKeyStore`, `StoredKeyInfo` and its `InstanceId`, `GetInfoAsync(alias)`, `CreateSignerAsync(alias, instanceId, algorithm)` and a `KeyInstanceSigner` built directly, as a third-party store would — illustrating the "private key never leaves the store" pattern |
-   | `CapableKeyStore` | Capability discovery, namespace and key-instance identity, idempotent mutations, import and portable errors |
-   | `KeyAgreement` | X25519 `KeyAgreement`, raw `DeriveSharedSecret` (X25519 + P-256), feeding `ConcatKdf` and `Hkdf` — two parties deriving the same key |
+   | `CapableKeyStore` | Capability discovery, namespace and key-instance identity, idempotent mutations, import, ML-KEM-1024 decapsulation with a stored key, and portable errors |
+   | `KeyAgreement` | X25519 `KeyAgreement`, raw `DeriveSharedSecret` (X25519 + P-256), feeding `ConcatKdf` and `Hkdf` — two parties deriving the same key; `IKemProvider`/`DefaultKemProvider` with ML-KEM-1024, the secret fed to a KDF and an AEAD, and a changed ciphertext that only the AEAD detects |
    | `Hashing` | `Hash` (SHA-256/384/512), `Keccak256`, including a comment-level warning that Keccak-256 ≠ SHA3-256 |
    | `EvmSigning` | `Secp256k1Recoverable` sign over a Keccak-256 digest, `RecoverPublicKey`, deriving an Ethereum address from the recovered key (usage illustration only — the `v`-encoding boundary note from FR-12 repeated in comments); the `IRecoverableDigestSigner`/`RecoverableSignature` abstraction over key-store-held keys (FR-12b) |
    | `Encryption` | `AesGcmCipher`, `AesCbcHmacCipher`, `XChaCha20Poly1305Cipher`, `AesKeyWrap` — encrypt/decrypt round-trips with AAD, plus a deliberate tamper showing the authentication failure; every key, nonce and IV drawn from `DefaultRandomSource` (`GetBytes`, and `Fill` into a caller-owned buffer) rather than from the BCL (FR-23) |
@@ -1470,7 +1490,7 @@ extends the FR-1/FR-7 surface of `KeyPair`, the reference key store, and `KeyPai
 5. **Generator/provider intermediates wiped in `finally`:** the Ed25519 expanded scalar and
    clamped X25519 scalar in `DeriveX25519FromEd25519` (stack-allocated and cleared), exported
    NSec private blobs, `ECParameters.D` after every platform import (`DefaultCryptoProvider`
-   sign/ECDH and generator restore paths), secp256k1 stack buffers, and `JwkConverter.ToPrivateJwk`'s transient clone. secp256k1 generation,
+   sign/ECDH and generator restore paths), secp256k1 stack buffers, the ML-KEM-1024 seed drawn for a new key, and `JwkConverter.ToPrivateJwk`'s transient clone. secp256k1 generation,
    restoration, and both signing paths dispose the temporary NBitcoin `ECPrivKey` on exit
    to wipe the scalar it owns. The pinned NBitcoin.Secp256k1 4.0.0 leaves two complete
    copies of the private key in uncleared backend-owned managed hash buffers after every
@@ -1478,7 +1498,7 @@ extends the FR-1/FR-7 surface of `KeyPair`, the reference key store, and `KeyPai
    this in 4.0.1 and 4.0.5. Backend buffer cleanup is tracked in [#107](https://github.com/OpaqAI/crypto-dotnet/issues/107).
    The EC scalar range check
    compares fixed-length big-endian bytes instead of materializing the scalar in an unwipeable
-   `BigInteger`.
+   `BigInteger`. What BouncyCastle keeps of an ML-KEM seed is in FR-24 rule 8.
 6. **Interrupt-safe wipes (2.0.0, issue #122).** `Monitor.Enter` throws
    `ThreadInterruptedException` before it takes the lock, so an interrupt used to skip a wipe
    performed under a lock. `KeyPair.Dispose`, `TransferableKeyMaterial.Dispose` and `Discard`,
@@ -1523,7 +1543,7 @@ clones, and strings (JWK `d`) are outside the library's control; the XML docs of
 - [ ] The pinned backing array is not relocated by a forced compacting GC (fixed-pointer
   stability test).
 - [ ] Every `Generate`/`FromPrivateKey` key type round-trips and its backing store zeroes on
-  dispose (all 8 key types).
+  dispose (all 7 key types).
 - [ ] Every direct acquisition of an NBitcoin `ECPrivKey` in the production assembly
   has a compiled cleanup scope that disposes the acquired key. A test fixture verifies
   that the pinned backend clears its key object's scalar on disposal.
@@ -1638,20 +1658,20 @@ Windows, OpenSSL on Linux, CommonCrypto on macOS.
 
 1. **Key generation always draws from the platform CSPRNG, never from an injectable source.**
    Apart from the `GetBytes` helper, no NetCrypto member takes or holds an `IRandomSource`.
-   `DefaultKeyGenerator`'s one managed draw (the secp256k1 scalar) goes
+   `DefaultKeyGenerator`'s two managed draws (the secp256k1 scalar and the ML-KEM-1024 seed) go
    through a `DefaultRandomSource` fixed in the class; the other five key types are generated
    inside the backends (NSec draws the Ed25519/X25519 seed from the BCL generator itself; the
    platform's elliptic-curve implementation generates P-256/P-384/P-521 keys). Replacing the
    `IRandomSource` registration therefore changes nothing about NetCrypto's key generation
    or ECDSA signing nonces. Reasons: an injectable generator on a
    key-generation path can weaken every key silently and its output cannot be validated
-   (rule 3); and it would govern one of the six key types while appearing to govern all of
+   (rule 3); and it would govern two of the seven key types while appearing to govern all of
    them. The supported ways to get a chosen key are `IKeyGenerator.FromPrivateKey` (a specific
    key) and `ICapableKeyStore.GenerateAsync` (a key generated inside a custody boundary).
    As shipped: `DefaultKeyGenerator` has no field that can be reassigned and a single
    parameterless constructor; none of the code its `Generate*` methods run inside NetCrypto
    invokes a delegate, calls through `IRandomSource`, or reads a static field that can be
-   reassigned; its draw method references only members on a closed list; and `AddNetCrypto()`
+   reassigned; its draw methods reference only members on a closed list; and `AddNetCrypto()`
    registers every provider by implementation type. Tests read the compiled code and the
    registrations to hold these (acceptance criteria below). **They are tripwires, not a proof.**
    Each one sees a kind of change — a new parameter, a hook, a call to another source — and each
@@ -1673,6 +1693,8 @@ Windows, OpenSSL on Linux, CommonCrypto on macOS.
    substitute the generator. This bounds rejection and nothing more: it does **not** detect a
    generator that has lost its entropy. One that repeats a valid value yields the same key every
    time, for secp256k1 and for every other key type, with no error.
+   **An ML-KEM-1024 key is one draw of 64 bytes**, the seed `d ‖ z`. Every value is valid, so there is
+   nothing to reject (FR-25).
    **Post-quantum operations draw the same way (FR-24).** ML-KEM encapsulation and hedged ML-DSA
    signing each need 32 random bytes. `MlKem1024.Encapsulate` and `MlDsa87.Sign` draw them in one
    call through a `DefaultRandomSource` fixed in the class and hand them to an internal method that
@@ -1762,8 +1784,8 @@ Windows, OpenSSL on Linux, CommonCrypto on macOS.
   `DefaultRandomSource`, complete with correct lengths and pairwise-distinct output.
 - [ ] **Isolation, behavioral:** with a constant-writing, call-counting `IRandomSource` registered
   before `AddNetCrypto()`: two keys of every `KeyType` generated through the resolved
-  `IKeyGenerator` differ; every signing-capable key signs; key agreement runs; a
-  `CapableInMemoryKeyStore` built from the resolved services generates two different keys of every
+  `IKeyGenerator` differ; every signing-capable key signs; key agreement runs; two ML-KEM encapsulations
+  to one key differ; a `CapableInMemoryKeyStore` built from the resolved services generates two different keys of every
   type — and the source records zero calls.
 - [ ] **Isolation, structural** (tripwires for the direct routes, not a proof — a source carried
   in an `object` field or a delegate is invisible to a signature scan):
@@ -1778,9 +1800,9 @@ Windows, OpenSSL on Linux, CommonCrypto on macOS.
     (A `readonly` field holding an array or other mutable object is not seen.)
 - [ ] **Wiring** (read from the compiled IL): `DefaultRandomSource.Fill` is the only method in
   the assembly that calls `RandomNumberGenerator`, and it calls `RandomNumberGenerator.Fill` and
-  nothing else; the only callers of `DefaultRandomSource.Fill` are the three **draw methods**,
-  `DefaultKeyGenerator.GenerateSecp256k1`, `MlKem1024.Encapsulate` and `MlDsa87.Sign`; each of the
-  last two is the only caller of its `…WithRandomness` method, which is the only caller of the
+  nothing else; the only callers of `DefaultRandomSource.Fill` are the four **draw methods**,
+  `DefaultKeyGenerator.GenerateSecp256k1`, `DefaultKeyGenerator.GenerateMlKem1024`,
+  `MlKem1024.Encapsulate` and `MlDsa87.Sign`; each of the last two is the only caller of its `…WithRandomness` method, which is the only caller of the
   backend operation that takes the bytes; the
   only caller of `IRandomSource.Fill` is `RandomSourceExtensions.GetBytes`, and nothing in the
   assembly calls `GetBytes`; no method calls `System.Random`, except that
@@ -1789,7 +1811,7 @@ Windows, OpenSSL on Linux, CommonCrypto on macOS.
 - [ ] **The draw methods, what they reference** (IL): each calls
   `DefaultRandomSource.Fill` from exactly one place and references
   only: the fixed source of its class, the one method it hands the bytes to
-  (`CreateSecp256k1FromCandidates`, `EncapsulateWithRandomness` or `SignWithRandomness`),
+  (`CreateSecp256k1FromCandidates`, `RestoreMlKem1024`, `EncapsulateWithRandomness` or `SignWithRandomness`),
   `DefaultRandomSource.Fill`, `CryptographicOperations.ZeroMemory`, span construction, conversion and
   `Clear`, and for `GenerateSecp256k1` members of
   the NBitcoin secp256k1 namespace. This catches a draw method that reaches for another source of bytes (a GUID, a
@@ -1822,7 +1844,10 @@ Windows, OpenSSL on Linux, CommonCrypto on macOS.
   generator's `Generate*` methods make inside the assembly): none of the code reached invokes a
   delegate, calls through `IRandomSource`, dispatches to an overridable NetCrypto method, or
   reads a static field that can be reassigned. This is what catches a hook that lives in another
-  class, or one that only takes effect after some number of draws.
+  class, or one that only takes effect after some number of draws. One interface call is allowed,
+  `MlKem1024` to `IPostQuantumBackend`, because the same test shows that the instance key generation uses
+  has a fixed backend: `MlKem1024.Default` is `static readonly`, and the only code in the assembly that
+  creates an `MlKem1024` is its static constructor, over a new `BouncyCastlePostQuantumBackend`.
 - [ ] **Key space:** for every `KeyType`, every byte position of the private key varies across
   128 generated keys; 1,500 generated secp256k1 keys are all
   distinct. (This shows a missing draw or one of 16 bits or fewer. No test here shows a
@@ -1836,9 +1861,8 @@ Windows, OpenSSL on Linux, CommonCrypto on macOS.
 ### FR-24 — Post-quantum backend (issue #71)
 
 **New, internal.** ML-KEM-1024 (FIPS 203) and ML-DSA-87 (FIPS 204), computed by
-`BouncyCastle.Cryptography` 2.7.0 behind an internal seam. This FR chooses and tests the backend. It adds
-no public API, `KeyType` member, key-store operation, key encoding or DI registration: issue #72 designs
-those and #70 tracks them.
+`BouncyCastle.Cryptography` 2.7.0 behind an internal seam. This FR chooses and tests the backend, and has no
+public API of its own. FR-25 is the public API for ML-KEM-1024. ML-DSA-87 has none until FR-26 lands.
 
 **Decision.** One managed backend for every supported RID. The alternatives:
 
@@ -1928,7 +1952,103 @@ The timing and FIPS 140-3 review is in the appendix
   reaches the seam, and they reach it only through the interface (read from the compiled assembly).
 - [ ] A project that references NetCrypto can declare a type with the full name of a BouncyCastle type without
   a compiler warning.
-- [ ] No change to `PublicAPI.Shipped.txt` or `PublicAPI.Unshipped.txt`.
+- [ ] `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` name none of the types of this FR.
+
+### FR-25 — ML-KEM-1024 key encapsulation (issue #72)
+
+**New.** The public API for ML-KEM-1024 (FIPS 203), over the FR-24 backend. Other parameter sets, hybrids
+(#152) and a JWK (#153) are not offered.
+
+**Surface:**
+
+- `KeyType.MlKem1024 = 8`, multicodec `mlkem-1024-pub` (`0x120d`).
+- `IKemProvider` with `Encapsulate(keyType, publicKey)` and `Decapsulate(keyType, privateKey, ciphertext)`,
+  `DefaultKemProvider`, and the result class `KemEncapsulation`.
+- `KeyStoreOperation.Decapsulate = 8`, `KeyStoreAlgorithms.MlKem1024` (`ml-kem-1024`),
+  `KeyDecapsulateRequest` and `ICapableKeyStore.DecapsulateAsync` (FR-7b).
+
+| | Public key | Private key | Ciphertext | Shared secret |
+|---|---|---|---|---|
+| Bytes | 1568 | 64, the seed `d ‖ z` | 1568 | 32 |
+
+**Rules:**
+
+1. **The private key is the seed.** FIPS 203 §7.1 allows storing it and expanding it again. The expanded key
+   (3168 bytes) is never accepted or returned.
+2. **Input.** The key type is checked first, and one that is not a KEM names `keyType`. A wrong length names
+   `publicKey`, `privateKey` or `ciphertext`. A public key with a coefficient of 3329 or more (FIPS 203 §7.2) names
+   `publicKey`, in `Encapsulate` and `FromPublicKey`, and makes `IsValidEcPoint` return `false`.
+3. **A wrong ciphertext is not an error.** One of the right length that was changed, or made for another key,
+   gives 32 bytes that have nothing to do with the sender's secret. FIPS 203 §6.3 forbids telling anyone that this
+   happened, so neither the provider nor a store may report it, in an exception, a log or any other way. The caller
+   finds out when an authenticated step that uses the secret fails: an AEAD tag, or key confirmation (SP 800-227).
+   The docs also say that a public key passed as the ciphertext has the right length and is not detected.
+4. **Who owns the secret.** The caller, who clears it. `Decapsulate` and `DecapsulateAsync` return a new array.
+   `KemEncapsulation` holds the two arrays it was given, and clearing what `GetSharedSecret()` returns clears the only
+   copy it has. The secret is behind a method, not a property, so that serializing the object, or a logger that
+   writes an object's properties, does not write it. The class is not disposable: disposing it while a cipher still
+   holds the array would leave that cipher with an all-zero key and no error.
+5. **No parameter supplies randomness.** FIPS 203 §6 keeps the internal interfaces away from applications. Whoever
+   knows the random bytes of an encapsulation knows its secret. FR-23 rule 1 governs how they are drawn.
+6. **Backend failures.** `CryptographicException` from the provider, as FR-24 rule 5 says.
+7. **Key stores.** `DecapsulateAsync` checks, in this order: the request, its alias and instance id, store
+   disposal, the algorithm, the capability, the ciphertext's length, and cancellation. Then, under the lock, it
+   checks disposal and cancellation again, the key, and that the key's type matches the algorithm. Nothing else about a ciphertext can be refused, so a
+   failure after that is `Unavailable` with the original inside, whatever its type, and never an argument fault. A
+   store cannot verify the secret beyond its length (FR-7b rule 11).
+8. **The reference store runs the library's own ML-KEM code**, as it does for `SignDigest`, and reads the stored
+   seed in place. An `IKemProvider` that an application registers does not reach it, and its docs say so. An
+   application with a KEM module of its own writes a store over it.
+9. **Text form.** `MultibasePublicKey` is base58btc, 2145 characters starting with `z`. The W3C has not chosen a
+   base for ML-KEM ([w3c/cid#179](https://github.com/w3c/cid/issues/179)), so this string may change in a later
+   version, and did:key does not define ML-KEM. The docs say to compare `PublicKey`, not to publish the
+   string as a `did:key`, and to keep it rather than read the property in a loop, because encoding it takes
+   milliseconds.
+
+**Acceptance criteria:**
+- [ ] `Generate`, `FromPrivateKey` and `FromPublicKey` give a 1568-byte public key, and a 64-byte private key where
+  there is one.
+- [ ] `Encapsulate` returns a 1568-byte ciphertext and a 32-byte secret, and `Decapsulate` recovers that secret. Two
+  calls with one key give different ciphertexts and secrets.
+- [ ] Private keys of 0, 32, 63, 65 and 3168 bytes name `privateKey`. Ciphertexts of 0, 1088, 1567 and 1569 bytes name
+  `ciphertext`. Public keys of 0, 32, 1184, 1567, 1569 and 1665 bytes name `publicKey`.
+- [ ] A coefficient of 3329 or 4095, in the first, second or last place, is `ArgumentException(publicKey)` from
+  `Encapsulate` and `FromPublicKey`, and `false` from `IsValidEcPoint`. 3328 is accepted.
+- [ ] A changed ciphertext, and a public key passed as the ciphertext, give `SHAKE256(z ‖ c)`, each time the same,
+  with no exception, from the provider and from the store.
+- [ ] All 202 cases of Wycheproof's ML-KEM-1024 file (commit, hash and license in the fixture's record) run through the
+  provider and the store: 162 valid, 31 of them implicit rejections, 20 with a seed and 20 with a ciphertext of
+  the wrong length. The NIST key-generation cases also run through the public generator.
+- [ ] `DecapsulateAsync`: the store advertises the operation for ML-KEM-1024 only, with the bound 1568. A ciphertext of
+  another length is `ArgumentException(request)` for a key that does not exist. An id that is not advertised and a
+  key of another type are `Unsupported`, and nothing is decapsulated. An unknown alias and a stale instance are
+  `KeyNotFoundException`. The ciphertext is read once and the seed in place.
+- [ ] With a failing test double, every exception type is `Unavailable` with a null `RetryAfter`, a cancellation and a
+  disposal it invents included. So is a secret of 0, 31 or 33 bytes, which is then zeros.
+- [ ] Cancellation and disposal before the call, and while it waits for the lock, behave as in FR-7b.
+- [ ] A `Decapsulate` capability without an algorithm id is refused, by constructor and by `with`.
+- [ ] `JsonSerializer.Serialize` of a `KemEncapsulation`, also with fields included, has the ciphertext and not the
+  secret, and so does `ToString()`.
+- [ ] `Multikey.TryDecode` reads `MultibasePublicKey` back. Every JWK conversion refuses the type (FR-8).
+- [ ] A store outside the assembly compiles with a `DecapsulateAsync` that throws `Unsupported`, and advertises no such
+  capability.
+
+### FR-26 — ML-DSA-87 signatures (lands with issue #70)
+
+**Not built yet.** The design is settled (issue #72). Until this lands, `KeyType` has no member for ML-DSA-87, multicodec
+`0x1212` is refused, and only the internal backend can sign (FR-24).
+
+- `KeyType.MlDsa87 = 9`, through the existing signing API: `ICryptoProvider.Sign` and `Verify`, `KeyPairSigner`,
+  the store id `ml-dsa-87` and `KeyInstanceSigner`. No new interface.
+- Pure ML-DSA, hedged, with an empty context. No option changes this: RFC 9964 §5 requires an empty context, and a
+  context can be added later without a breaking change.
+- The private key is the 32-byte seed. Public keys are 2592 bytes and signatures 4627.
+- `Verify` returns `false` for a signature of the wrong length and throws `ArgumentException(publicKey)` for a key of
+  the wrong length. FIPS 204 §3.6.2 would return `false` for both. A backend failure throws, and never returns `false`.
+- `MultibasePublicKey` is base64url, starting with `u`, as did:key v0.9 requires for this key type.
+- The JWK is `kty` `AKP` with `alg` and `pub` (RFC 9964). `ToPrivateJwk` refuses a pair whose halves do not match.
+
+Acceptance criteria are written here when it is built.
 
 ---
 
@@ -1967,9 +2087,10 @@ provider, keeps that code's own message when NetCrypto passes it on or wraps it 
 or P-521 key, validate its complete affine point against the stated curve. An invalid
 uncompressed point fails with `ArgumentException(publicKey)` (FR-19, issue #129).
 
-**Ed25519 and X25519 point predicate.** `IsValidEcPoint` throws
-`ArgumentNullException(rawKey)` for these key types and tests the encoding length of non-null
-inputs. The result is `true` for 32 bytes and `false` for other lengths. The SEC1
+**Ed25519, X25519 and ML-KEM-1024 in the point predicate.** `IsValidEcPoint` throws
+`ArgumentNullException(rawKey)` for these key types. For Ed25519 and X25519 it tests the encoding length of
+non-null inputs. The result is `true` for 32 bytes and `false` for other lengths. For ML-KEM-1024 it is
+`true` for 1568 bytes whose coefficients are all below 3329, and `false` for anything else (FR-25). The SEC1
 branches treat null as a failed point check, preserving their existing predicate contract
 (FR-6, FR-19 and issue #59). For the SEC1 types the predicate accepts only FR-19's
 grammar, so a hybrid encoding is `false` (issue #138). A key type outside the enum is a fault in
@@ -1989,6 +2110,8 @@ of each of these:
   (FR-3).
 - `NetCid.Multikey.TryDecode` reads one string per key: the one `MultibasePublicKey` writes for a
   key in the compressed form the key model stores (FR-1).
+- An ML-KEM-1024 public key is accepted only with every coefficient below 3329, so a coefficient has one
+  accepted value (3.0.0, FR-25).
 
 It also no longer accepts the hybrid spelling (`0x06`/`0x07`) of a secp256k1 public key in
 `Verify`, `ToUncompressed` and `IsValidEcPoint` (FR-3, FR-19), which leaves the compressed and
@@ -2055,14 +2178,14 @@ Validating *input* certifies input handling, not boundary integrity. A delegatin
    Signers created by a store delegate through its protected signing path. Each wrapper wipes the
    copy on return or exception. Providers are trusted with the secret's
    contents. Before copying or invoking a provider, both wrappers require the raw private-key
-   length for the declared type (P-384: 48 bytes, P-521: 66 bytes, every other supported type: 32).
+   length for the declared type (P-384: 48 bytes, P-521: 66 bytes, every other type that signs or agrees: 32).
    For a supported operation, a length mismatch raises `KeyStoreException(Unavailable)` on the
    store and `ArgumentException(privateKey)` on `KeyPairSigner.SignAsync`.
    This applies to custom providers as well. On a malformed caller-constructed pair, an unsupported
    signing algorithm keeps its operation-specific diagnostic. The temporary buffer has a fixed
    capacity of 66 bytes; the provider receives only the validated key length.
-   Recoverable signing uses the library's own `Secp256k1Recoverable.Sign` and borrows
-   the stored key within that boundary. The request-based `SignDigestAsync(KeySignDigestRequest)`
+   Recoverable signing uses the library's own `Secp256k1Recoverable.Sign`, and decapsulation the
+   library's own ML-KEM code. Both borrow the stored key within that boundary. The request-based `SignDigestAsync(KeySignDigestRequest)`
    (issue #117) also keeps two digest copies, one it checks against and one it hands the
    producer, and copies the produced signature before it checks low-S and recovery.
    `KeyInstanceSigner` copies its caller's input twice before calling the store on both
@@ -2242,9 +2365,13 @@ Key agreement in `CapableInMemoryKeyStore` reports a provider's `CryptographicEx
 public key itself, so a custom provider that accepted more peer keys than `DefaultCryptoProvider` no
 longer receives them (FR-7b). ([#110](https://github.com/OpaqAI/crypto-dotnet/issues/110))
 
-FR-24 adds a dependency and no public API, so it is not breaking by itself. Nothing public uses the backend
-until #70, so a 3.0.0 released before #70 would carry a dependency no consumer can reach.
+FR-24 adds a dependency and no public API, so it is not breaking by itself.
 ([#71](https://github.com/OpaqAI/crypto-dotnet/issues/71))
+
+FR-25 is breaking. `ICapableKeyStore` gains `DecapsulateAsync` with no default implementation, so every store
+must add it (FR-7b). `KeyTypeExtensions.FromMulticodec` accepts a code it used to refuse, and the reference
+store advertises three more capabilities, so its `Revision` changes.
+([#72](https://github.com/OpaqAI/crypto-dotnet/issues/72))
 
 `2.0.0` is a major release, so its breaking changes need no exception. Those that still apply are:
 
@@ -2305,7 +2432,8 @@ Normative completeness check for concept §8 package-level criterion 6 ("surface
 | §2.7 | JWK ⇄ raw key conversion | net-did, dataproofs-dotnet, didcomm-dotnet | FR-8 |
 | §2.8 | DI registration (`AddNetCrypto`, TryAdd seam) | all consumers | FR-9 |
 | §2.9 | Random bytes for consumer-drawn values; one replaceable source for the stack | credentials-dotnet (salts), dataproofs-dotnet (SD-JWT salts, JWE IVs) | FR-23, FR-9 |
-| §2.10 | ML-KEM-1024 and ML-DSA-87 backend (internal) | the post-quantum API of #70 and #72 | FR-24, FR-20 |
+| §2.10 | ML-KEM-1024 key encapsulation, also with a stored key | the post-quantum support of #70; production custody backends | FR-25, FR-24, FR-7b |
+| §2.10 | ML-DSA-87 signatures (the backend is there; the public API lands with #70) | all signing consumers | FR-26, FR-24 |
 | §5 | Posture-1 swap seam; API hygiene | architecture decision 10 | FR-9, NFR-1 |
 | §6 | Packaging and release | concept §6 | FR-20, FR-21, FR-22 |
 | §2 (cross-cutting) | Developer examples for the entire public surface | maintainer requirement | FR-17 |
@@ -2326,6 +2454,7 @@ Normative completeness check for concept §8 package-level criterion 6 ("surface
 | XChaCha20-Poly1305 | draft-irtf-cfrg-xchacha-03 Appendix A AEAD vector |
 | Recoverable secp256k1 | Published Ethereum-ecosystem vector (cited in test) + 100× round-trip property |
 | ML-KEM-1024, ML-DSA-87 | NIST ACVP-Server, FIPS 203 and FIPS 204, reduced to the two parameter sets. Commits, hashes and the groups left out: `tests/NetCrypto.Tests/Crypto/Vectors/nist-acvp-ml-kem-1024-ml-dsa-87.md` |
+| ML-KEM-1024, through the public API | Wycheproof `mlkem_1024_test.json`, whole and unchanged: 202 cases with the seed as the private key. Commit, hash and license: `tests/NetCrypto.Tests/Crypto/Vectors/wycheproof-ml-kem-1024.md` |
 | Multibase/Multikey parity | Captured net-did outputs (pre-migration golden values) |
 
 ## Appendix — Post-quantum backend review

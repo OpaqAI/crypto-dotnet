@@ -3,7 +3,8 @@ using System.Security.Cryptography;
 namespace NetCrypto;
 
 /// <summary>
-/// Low-level cryptographic operations. Application code should use <see cref="ISigner"/> instead.
+/// Low-level signing and key agreement. Application code should use <see cref="ISigner"/> instead to sign.
+/// Key encapsulation (ML-KEM) is <see cref="IKemProvider"/>.
 /// </summary>
 /// <remarks>
 /// The in-memory stores and <see cref="KeyPairSigner"/> give an injected provider a call-scoped
@@ -22,7 +23,7 @@ public interface ICryptoProvider
     /// overload.
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="keyType"/> cannot sign:
-    /// <see cref="KeyType.X25519"/>, or a value outside the enum. <see cref="DefaultCryptoProvider"/>
+    /// <see cref="KeyType.X25519"/>, <see cref="KeyType.MlKem1024"/>, or a value outside the enum. <see cref="DefaultCryptoProvider"/>
     /// names <paramref name="keyType"/>, and names <paramref name="privateKey"/> for a private key
     /// that is not valid for the key type.</exception>
     byte[] Sign(KeyType keyType, ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> data);
@@ -70,7 +71,7 @@ public interface ICryptoProvider
     /// </para>
     /// </remarks>
     /// <exception cref="ArgumentException"><paramref name="keyType"/> cannot verify:
-    /// <see cref="KeyType.X25519"/>, or a value outside the enum. Or, for Ed25519, P-256, P-384 or
+    /// <see cref="KeyType.X25519"/>, <see cref="KeyType.MlKem1024"/>, or a value outside the enum. Or, for Ed25519, P-256, P-384 or
     /// P-521, <paramref name="publicKey"/> has a length or SEC1 prefix the key type does not allow.
     /// <see cref="DefaultCryptoProvider"/> names the parameter at fault. It returns <c>false</c> for a
     /// secp256k1 public key it cannot decode, and for a NIST point of the right length that is not
@@ -84,7 +85,7 @@ public interface ICryptoProvider
     /// which matches <see cref="EcdsaSignatureFormat.IeeeP1363"/>.
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="keyType"/> cannot sign:
-    /// <see cref="KeyType.X25519"/>, or a value outside the enum. Or <paramref name="format"/> is not
+    /// <see cref="KeyType.X25519"/>, <see cref="KeyType.MlKem1024"/>, or a value outside the enum. Or <paramref name="format"/> is not
     /// a defined <see cref="EcdsaSignatureFormat"/>. <see cref="DefaultCryptoProvider"/> names the
     /// parameter at fault, <paramref name="format"/> whenever it is one of them, and names
     /// <paramref name="privateKey"/> for a private key that is not valid for the key type.</exception>
@@ -108,7 +109,7 @@ public interface ICryptoProvider
     /// for what that means for replay caches and canonicality-sensitive protocols.
     /// </remarks>
     /// <exception cref="ArgumentException"><paramref name="keyType"/> cannot verify:
-    /// <see cref="KeyType.X25519"/>, or a value outside the enum. Or <paramref name="format"/> is not
+    /// <see cref="KeyType.X25519"/>, <see cref="KeyType.MlKem1024"/>, or a value outside the enum. Or <paramref name="format"/> is not
     /// a defined <see cref="EcdsaSignatureFormat"/>. Or <paramref name="publicKey"/> is refused as by
     /// the other overload. <see cref="DefaultCryptoProvider"/> names the parameter at fault,
     /// <paramref name="format"/> whenever it is one of them.</exception>

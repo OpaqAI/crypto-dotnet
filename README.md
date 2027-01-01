@@ -44,14 +44,15 @@ To read a `MultibasePublicKey` back, use `NetCid.Multikey.TryDecode(value, out v
 It is the strict inverse, so one key has one string: it refuses any other base, a non-minimal varint,
 a non-key multicodec, a wrong length and an EC key that is not compressed. It does not check the
 point, so pass `KeyTypeExtensions.FromMulticodec(codec)` and `key` to `IKeyGenerator.FromPublicKey`,
-which checks the point for the EC key types and the length only for Ed25519 and X25519.
+which checks the point for the EC key types, the coefficients for ML-KEM-1024, and the length only for
+Ed25519 and X25519.
 Do not read keys with `NetCid.Multibase.Decode`: it also reads base32 and base36 (each in any case,
 mixed case included) and base64url, so several strings decode to the same key.
 
 With dependency injection (`Microsoft.Extensions.DependencyInjection`):
 
 ```csharp
-services.AddNetCrypto(); // TryAdd: your own ICryptoProvider/IKeyGenerator/IRandomSource
+services.AddNetCrypto(); // TryAdd: your own ICryptoProvider/IKeyGenerator/IKemProvider/IRandomSource
                          // registrations made BEFORE this call win (the swap seam).
 ```
 
@@ -76,6 +77,24 @@ ISigner signer = await store.CreateSignerAsync(       // a signer bound to that 
 [CHANGELOG](CHANGELOG.md) maps every removed member to its replacement. 3.0.0 removed key types and
 signature schemes that have no replacement here, and with them renumbered `KeyType.P521`: store a
 key type by name, not by number. The CHANGELOG says how to convert numbers stored by 2.x.
+
+Post-quantum key exchange with ML-KEM-1024. The recipient makes a key, and the sender uses its public half:
+
+```csharp
+IKemProvider kem = new DefaultKemProvider(); // or resolve IKemProvider from the container
+using var recipient = keyGen.Generate(KeyType.MlKem1024);
+
+KemEncapsulation sent = kem.Encapsulate(KeyType.MlKem1024, recipient.PublicKey);
+byte[] senderSecret = sent.GetSharedSecret();  // keep it; send sent.Ciphertext
+
+byte[] recipientSecret = recipient.WithPrivateKey(
+    seed => kem.Decapsulate(KeyType.MlKem1024, seed, sent.Ciphertext)); // the same 32 bytes
+```
+
+**A wrong ciphertext is not an error.** If it was changed, or made for another key, the recipient gets a
+different secret, and nothing says so. Derive a key from the secret and use it in an authenticated step, such as an AEAD:
+that step fails if the secrets differ. ML-KEM does not say who sent the ciphertext. For a key in a
+store, call `DecapsulateAsync` with a `KeyDecapsulateRequest`.
 
 Random bytes for the values you draw yourself — salts, nonces, IVs, challenges:
 
@@ -150,6 +169,17 @@ names. The three new members replace alias-only `IKeyStore` members:
 - `ListKeysAsync()` lists every key in the namespace with its alias, key type, public key and a
   `KeyInstanceId` (never `default`). It is how a caller learns the instance an alias holds.
 
+3.0.0 adds a fourth, also without a default implementation (issue #72):
+
+- `DecapsulateAsync(KeyDecapsulateRequest)` recovers the shared secret from an ML-KEM-1024 ciphertext with a
+  stored key. **If your backend cannot do this, advertise nothing for it and throw `KeyStoreException` with
+  `KeyStoreError.Unsupported`.** If your store forwards to another store, forward this member too, or remove the
+  `Decapsulate` capabilities from what you advertise. If you support it, advertise it with
+  `KeyStoreAlgorithms.MlKem1024` and `MaxInputBytes` 1568, and refuse a ciphertext of any other length as an
+  argument fault naming `request`. Nothing else can be wrong with a ciphertext, so a later failure is
+  `Unavailable`. If your backend can tell that a ciphertext did not match the key, do not report or log it:
+  return the secret it gives you.
+
 `CapableInMemoryKeyStore` is the reference implementation and the contract oracle;
 `samples/NetCrypto.Samples.CapableKeyStore` is the worked example.
 
@@ -157,7 +187,7 @@ If you are writing a backend adapter, these rules are the contract — the shape
 
 1. **Discovery honesty is bidirectional.** Everything you advertise must work; everything you do
    not advertise must fail with `KeyStoreError.Unsupported` *before* any key creation, signing,
-   or agreement. Never silently downgrade the algorithm, curve, hash, or encoding. Discovery is
+   agreement, or decapsulation. Never silently downgrade the algorithm, curve, hash, or encoding. Discovery is
    side-effect-free and returns a deeply immutable snapshot whose `Revision` is stable for the
    instance lifetime. **A temporary outage is `Unavailable`, never an empty capability set** — an
    empty set is indistinguishable from "this backend can do nothing" and makes callers reroute
@@ -220,7 +250,8 @@ optional (PRD FR-7b, obligations 11-14):
     instance's public key. Check against your own copy of the digest, not the one you handed the
     signer, and copy the signature before you check low-S and recovery. Check a signature's
     length before you copy it: the length its algorithm fixes or, for DER, an upper bound (72,
-    104 and 141 bytes for P-256, P-384 and P-521), so an oversized result costs no copy.
+    104 and 141 bytes for P-256, P-384 and P-521), so an oversized result costs no copy. A shared
+    secret, from agreement or decapsulation, has no such check: check its length.
 12. **Identifiers and aliases must be well-formed UTF-16.** `Encoding.UTF8` uses replacement
     fallback, so every unpaired surrogate — and U+FFFD itself — encodes to the same three bytes.
     Two distinct identifiers would then share a mutation fingerprint and one caller's mutation
@@ -262,7 +293,8 @@ If your provider cannot use a peer key the store accepted, throw `ArgumentExcept
 disposal of the store or its backend.
 
 Request-based digest signing in this store uses the library's own `Secp256k1Recoverable.Sign`
-(RFC 6979, so deterministic) and still checks the result as rule 11 requires.
+(RFC 6979, so deterministic) and still checks the result as rule 11 requires. Decapsulation uses the
+library's own ML-KEM code, so an `IKemProvider` you register does not reach this store.
 
 ### Algorithm identifiers
 
@@ -274,6 +306,7 @@ Request-based digest signing in this store uses the library's own `Secp256k1Reco
 | `es512-der` / `es512-p1363` | P-521 | Sign | DER / 132-byte `R‖S` |
 | `es256k` | secp256k1 | Sign | 64-byte compact `R‖S` (no DER variant exists) |
 | `ecdh-x25519` / `ecdh-p256` / `ecdh-p384` / `ecdh-p521` | resp. | KeyAgreement | raw Z: 32 / 32 / 48 / 66 bytes |
+| `ml-kem-1024` | ML-KEM-1024 | Decapsulate | 32-byte shared secret, from a 1568-byte ciphertext |
 
 ## Algorithm and specification conformance
 
@@ -296,8 +329,9 @@ Every primitive is tested against the test vectors of its governing specificatio
 | AEAD | XChaCha20-Poly1305 (`XC20P`) | NSec | draft-irtf-cfrg-xchacha-03 | Appendix A.3 |
 | Key wrap | AES Key Wrap (`A256KW`) | managed | RFC 3394 | §4.3, §4.6 |
 | Random bytes | CSPRNG output for salts, nonces and IVs (`IRandomSource`) | BCL `RandomNumberGenerator` (CNG on Windows, OpenSSL on Linux, CommonCrypto on macOS) | — | none (the output is random): length, argument, isolation and wiring tests |
+| Key encapsulation | ML-KEM-1024, post-quantum | BouncyCastle | FIPS 203 | NIST ACVP; Wycheproof (202 cases) |
 | Key model | `KeyType` ⇄ multicodec, `MultibasePublicKey` | NetCid | multiformats | golden parity values; `Multikey.TryDecode` round-trip per key type and refusal of other spellings |
-| Key repr. | JWK ⇄ raw key bytes (all key types) | Microsoft.IdentityModel.Tokens | RFC 7517 | round-trips |
+| Key repr. | JWK ⇄ raw key bytes (all key types except ML-KEM-1024) | Microsoft.IdentityModel.Tokens | RFC 7517 | round-trips |
 
 **ECDSA signatures are not unique per message.** For every ECDSA key type above — P-256, P-384,
 P-521 and secp256k1 — both `(R, S)` and `(R, n − S)` are valid signatures over the same key and
@@ -485,6 +519,9 @@ release or draft, verify its tag and assets before completing it manually.
   deliberately out of scope — they belong to the consumer layers. `ICapableKeyStore` gives a
   store the *self-description* that makes routing possible; it does not add the routing, and no
   router, profile, or policy machinery ships here.
+- **Post-quantum key memory.** NetCrypto clears its own copies of an ML-KEM seed. BouncyCastle makes others,
+  among them an expanded private key on every decapsulation, and offers no way to clear them. They stay in memory
+  until the garbage collector reuses it (PRD FR-24 rule 8).
 - **Security posture.** None of the wrapped backends is independently audited or
   FIPS-validated; this is documented openly rather than implied otherwise.
 

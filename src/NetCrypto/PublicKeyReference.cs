@@ -48,6 +48,11 @@ public sealed class PublicKeyReference
     /// mixed case included) and base64url, so several strings decode to one key. A reference built
     /// with an object initializer is encoded as given; for an uncompressed EC key the result is not
     /// a Multikey value, and <see cref="Multikey.TryDecode(string, out ulong, out byte[])"/> refuses it.
+    /// <para>
+    /// <b>ML-KEM-1024.</b> The W3C has not chosen a text form for these keys, so this string may change in a
+    /// later version, and did:key does not define them: compare <see cref="PublicKey"/>, and do not publish
+    /// the string as a did:key. Encoding one takes milliseconds, so keep the string.
+    /// </para>
     /// </remarks>
     public string MultibasePublicKey => MultikeyText.Encode(KeyType, _publicKey);
 }

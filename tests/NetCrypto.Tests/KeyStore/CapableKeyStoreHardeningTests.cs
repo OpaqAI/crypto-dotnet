@@ -473,6 +473,8 @@ public class CapableKeyStoreHardeningTests
             .Should().Throw<ArgumentException>();
         FluentActions.Invoking(() => generate with { Operation = KeyStoreOperation.Sign })
             .Should().Throw<ArgumentException>("Sign requires an algorithm, and this one has none");
+        FluentActions.Invoking(() => generate with { Operation = KeyStoreOperation.Decapsulate })
+            .Should().Throw<ArgumentException>("Decapsulate requires an algorithm, and this one has none");
 
         // Same-family transitions keep the invariant and must keep working.
         FluentActions.Invoking(() => signing with { Operation = KeyStoreOperation.KeyAgreement }).Should().NotThrow();

@@ -74,7 +74,7 @@ All driven by DIDComm v2.1 (`didcomm-dotnet`):
 
 ### 2.6 Key model, generation, and storage — migrates
 
-- `KeyType` enum (Ed25519, X25519, P-256/384/521, secp256k1) and the `KeyType ⇄ multicodec` mapping.
+- `KeyType` enum (Ed25519, X25519, P-256/384/521, secp256k1, and since 3.0.0 ML-KEM-1024) and the `KeyType ⇄ multicodec` mapping.
 - `KeyPair`, `PublicKeyReference`, `StoredKeyInfo`, including `MultibasePublicKey` (multicodec-prefixed, base58btc-multibase public key) via `net-cid`.
 - `IKeyGenerator` — random generation, restore-from-private-key, public-only references.
 - EC point validation and SEC1 point decompression utilities.
@@ -84,7 +84,7 @@ All driven by DIDComm v2.1 (`didcomm-dotnet`):
 
 ### 2.7 Key representation — migrates
 
-- `JwkConverter`: JWK (RFC 7517) ⇄ raw key bytes + `KeyType`, both directions, for all supported key types. NetCrypto is the one place that understands every key representation in the stack: raw bytes, multibase, JWK.
+- `JwkConverter`: JWK (RFC 7517) ⇄ raw key bytes + `KeyType`, both directions, for all supported key types except ML-KEM-1024, whose JWK registration is still a draft. NetCrypto is the one place that understands every key representation in the stack: raw bytes, multibase, JWK.
 - Scope is the JWK *key object* only — no JWS/JWE/JOSE envelope machinery (that is `dataproofs-dotnet` / `didcomm-dotnet` territory).
 
 ### 2.8 Dependency-injection integration
@@ -99,14 +99,14 @@ A service-collection extension (`AddNetCrypto()`) registering the default provid
 
 For the values a consumer draws itself. It is the stack's one place to replace the generator — to reproduce a published test vector in test code, or to plug in a hardware generator — and it stops there: **key generation always draws from the platform CSPRNG and is never routed through a replaceable source** (decision 12). A replaced source cannot be validated, so it must not be able to weaken a key.
 
-### 2.10 Post-quantum algorithms — backend only, no public surface yet
+### 2.10 Post-quantum algorithms
 
 | Scheme | Backend | Specification |
 |---|---|---|
 | ML-KEM-1024 key encapsulation | BouncyCastle.Cryptography | FIPS 203 |
 | ML-DSA-87 signatures | BouncyCastle.Cryptography | FIPS 204 |
 
-The backend works the same on all five supported platforms and is tested on each (decision 14). The public operations, key types and encodings are designed in issues #70 and #72.
+The backend works the same on all five supported platforms and is tested on each (decision 14). ML-KEM-1024 is public: keys, an `IKemProvider`, and decapsulation inside a key store (PRD FR-25). ML-DSA-87 is still internal; its API lands with issue #70 (PRD FR-26).
 
 ## 3. Out of scope
 
