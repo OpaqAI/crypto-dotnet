@@ -1,7 +1,8 @@
 # Issue #72: public API, encodings and size bounds for ML-KEM-1024 and ML-DSA-87
 
 Branch `feat/post-quantum-api-issue-72`, from `main` at `2ee3267`. Milestone 3.0.0.
-Phase 1 is this design. **No product code is written until the open choices in section 10 are decided.**
+Phase 1 was this design. Section 10 was decided on 1 January 2027, and phase 2 builds pull request 1 (section 8):
+the groundwork and ML-KEM-1024. ML-DSA-87 is pull request 2, for #70.
 
 Builds on #71 (internal backend, PRD FR-24). Used by #70. Out of scope: hybrids (#152), an ML-KEM JWK
 (#153), the algorithm policy (#73), other parameter sets.
@@ -450,7 +451,7 @@ type that needs it. It goes in its own commits.
 
 ## 9. Order of work (phase 2)
 
-1. [ ] Merge #71's branch forward once its seam is pushed.
+1. [x] Merge #71's branch forward once its seam is pushed (`896dd15`).
 2. [ ] NetCid 1.8.0. 1.7.0 and 1.8.0 change nothing in `Multibase`, `Multicodec` or `Multikey` that the six existing types
    use; run the full suite on the upgrade alone.
 3. [ ] Multikey helper and buffer constant, with no change in behavior.
@@ -461,32 +462,30 @@ type that needs it. It goes in its own commits.
 8. [ ] `input-validation-sweep`, then `adversarial-pass` by an independent agent.
 9. [ ] Pull request 1. Then the same steps for `MlDsa87` in pull request 2.
 
-## 10. Choices for the owner
+## 10. Choices, decided 1 January 2027
 
-1. **Must every store implement `DecapsulateAsync`?** Recommended: yes, no default body.
-2. **Offer an ML-DSA context now?** Recommended: no.
-3. **Raise the 512-byte alias limit?** Recommended: no. An ML-DSA-87 key id (3471 characters) does not fit, but the limit
-   is the reference store's own, the alias is a storage name, and didcomm-dotnet already offers a map from ids to aliases.
-   Raising it to 4096 would put 3.5 KB names in every request, log line and error.
+1. **Every store must implement `DecapsulateAsync`.** Decided by the owner. There is no default body.
+2. **No ML-DSA context for now.** A default: the owner was told it would go ahead unless they objected, and they did not.
+   It is not an explicit approval.
+3. **The reference store keeps its 512-byte alias limit.** A default, told to the owner in the same way. An ML-DSA-87 key
+   id (3471 characters) does not fit, but the limit is the reference store's own, the alias is a storage name, and
+   didcomm-dotnet already offers a map from ids to aliases. Raising it to 4096 would put 3.5 KB names in every request,
+   log line and error.
 
-## 11. Needed from #71
+## 11. Needed from #71: all three are there
 
-Read at `1b4ee34`. The seam covers everything else this design needs.
+Checked in `src/NetCrypto/MlKem1024.cs` at `896dd15`, merged forward.
 
-1. `MlKem1024`'s modulus check callable without encapsulating (`HasReducedCoefficients` is private). `FromPublicKey` and
-   `IsValidEcPoint` need it.
-2. Parameter names `privateKey` and `publicKey` instead of `seed` and `encapsulationKey` in `MlKem1024` and `MlDsa87`, so
-   their exceptions name what the public caller passed. The store also recognizes a bad imported key by the name
-   `privateKey`. Otherwise the public layer checks everything a second time.
-3. Minor: when a backend returns a ciphertext of the wrong length, the secret returned with it is not cleared.
-
-If #71 does not change these, the first pull request here does.
+1. The modulus check can be called without encapsulating: `MlKem1024.IsValidPublicKey`.
+2. Keys are named `privateKey` and `publicKey`, so the exceptions name what the public caller passed. The store also
+   recognizes a bad imported key by the name `privateKey`.
+3. A secret that comes with a refused result is cleared.
 
 ## 12. Not confirmed
 
 - The timing behavior and validation status of the backend: #71's review.
 - Which form the W3C will choose for an ML-KEM Multikey.
-- That #71's seam stays as read. Its pull request is not open yet.
+- That #71's seam stays as merged: its pull request (#161) is still in review.
 - Whether any consumer outside the sibling repositories stores key types by number.
 
 ## Review
