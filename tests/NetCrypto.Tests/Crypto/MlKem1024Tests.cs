@@ -197,6 +197,46 @@ public class MlKem1024Tests
     }
 
     [Fact]
+    public void AKeyThatChangesDuringTheCall_NeverReachesTheBackendUnchecked()
+    {
+        var key = EncapsulationKey.ToArray();
+        var valid = key[1];
+        var backend = new StubPostQuantumBackend();
+        var front = new MlKem1024(backend);
+        var done = false;
+        var writer = new Thread(() =>
+        {
+            while (!Volatile.Read(ref done))
+            {
+                Volatile.Write(ref key[1], 0xFF); // the first coefficient is now at least 3840
+                Volatile.Write(ref key[1], valid);
+            }
+        });
+        writer.Start();
+
+        try
+        {
+            for (var i = 0; i < 50_000; i++)
+            {
+                try
+                {
+                    front.Encapsulate(key);
+                    MlKem1024.IsValidPublicKey(backend.SeenKey.Key).Should().BeTrue();
+                }
+                catch (ArgumentException)
+                {
+                    // the copy caught the invalid value, and the check refused it
+                }
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref done, true);
+            writer.Join();
+        }
+    }
+
+    [Fact]
     public void TheCallersArrays_AreLeftAsTheyWere()
     {
         var seed = Seed.ToArray();

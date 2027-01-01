@@ -16,11 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **If your application already uses BouncyCastle, also through another package, the restore can fail:**
   - A direct reference to an older version is NuGet's downgrade error NU1605. With central package
     management and transitive pinning, an older central version is error NU1109. Move to 2.7.0 or later.
-  - If another package needs an older version, NuGet gives it 2.7.0. There is no warning if that package's
-    range includes 2.7.0, as a plain minimum such as `2.6.2` does. If the range excludes it, such as
-    `[2.6.2]` or `[2.6.2,2.7.0)`, you get warning NU1608, and the restore fails where warnings are errors.
-    Check the range your other packages support. With NU1608, they run on a version their authors did not
-    allow.
+  - If another package needs an older version and its range includes 2.7.0, as a plain minimum such as `2.6.2`
+    does, NuGet gives it 2.7.0 without a warning.
+  - If its range excludes 2.7.0, such as `[2.6.2]` or `[2.6.2,2.7.0)`, the restore fails with error NU1107
+    or gives warning NU1608. A direct reference to `BouncyCastle.Cryptography` 2.7.0 turns the error into the
+    warning, which still fails the restore where warnings are errors. The other package then runs on a
+    version its author did not allow, so check the range it supports first.
 
 ### Removed
 

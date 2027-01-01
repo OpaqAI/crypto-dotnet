@@ -1291,12 +1291,14 @@ give and with a prerelease version.
 For #71 I restored one consumer whose second package needed BouncyCastle `2.6.2`, saw it move to 2.7.0
 without a warning, and wrote that NuGet does this whenever another package needs an older version. In NuGet a
 plain version is only a minimum. With a range that excludes 2.7.0 there is a warning, and the restore fails
-where warnings are errors. The external review of PR #161 found it. It also found that the adversarial pass
+where warnings are errors. The external review of PR #161 found it. My correction was wrong too: I had listed
+NetCrypto first in every project, and with the other order, or with NetCrypto behind another library, NuGet
+reports error NU1107. The second adversarial pass found that. It also found that the adversarial pass
 was recorded for a commit that product code had changed after, and that one step of the workflow could be made
 non-blocking without a test noticing.
 
-Before writing "NuGet does X", list the forms the input can take, here the range notations and central package
-management, and try each. When a fix changes `src/` after the adversarial pass, run the pass again on the
+Before writing "NuGet does X", list the forms the input can take, here the range notations, the order and
+depth of the references, and central package management, and try each. When a fix changes `src/` after the adversarial pass, run the pass again on the
 changed part before asking for review; saying openly that it was not done does not replace it. When a test
 pins one property of a workflow step, check every other step for the same property.
 

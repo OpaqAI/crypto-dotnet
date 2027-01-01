@@ -39,6 +39,7 @@ public class PostQuantumBackendFaultTests
             new IndexOutOfRangeException(),
             new FileNotFoundException("the BouncyCastle assembly"),
             new CryptographicException("its own"),
+            new OperationCanceledException("nothing here can be cancelled"),
         ];
 
         foreach (var failure in failures)
@@ -54,11 +55,22 @@ public class PostQuantumBackendFaultTests
     [MemberData(nameof(OperationsWithAByteResult))]
     public void AResultOfAnotherLength_IsRefused(string operation)
     {
+        var expected = operation switch
+        {
+            "ML-KEM-1024 decapsulation" => 32,
+            "ML-DSA-87 key derivation" => 2592,
+            "ML-DSA-87 signing" => 4627,
+            _ => 1568,
+        };
+
         foreach (var output in new[] { null, [], new byte[31], new byte[33], new byte[4628] })
         {
+            // The whole message: it gives lengths only, never the bytes, which can be a secret.
             FluentActions.Invoking(() => Operations[operation](
                     new StubPostQuantumBackend { ReplacesOutput = true, Output = output }))
-                .Should().ThrowExactly<CryptographicException>().WithMessage($"*{operation}*");
+                .Should().ThrowExactly<CryptographicException>()
+                .WithMessage($"The post-quantum backend returned {output?.Length ?? 0} bytes instead of {expected} during {operation}.")
+                .Which.InnerException.Should().BeNull();
         }
     }
 
@@ -162,6 +174,7 @@ public class PostQuantumBackendFaultTests
             var drawn = new byte[32];
             draw.NextBytes(drawn);
             drawn.Should().Equal(randomness);
+            draw.RequireUsedFor(drawn).Should().BeSameAs(drawn).And.Equal(randomness);
             FluentActions.Invoking(() => draw.NextBytes(new byte[32])).Should().Throw<InvalidOperationException>();
         }
 
@@ -169,6 +182,13 @@ public class PostQuantumBackendFaultTests
         {
             using var draw = new BouncyCastlePostQuantumBackend.SingleDraw(randomness);
             FluentActions.Invoking(() => draw.NextBytes(new byte[length])).Should().Throw<InvalidOperationException>();
+        }
+
+        using (var unused = new BouncyCastlePostQuantumBackend.SingleDraw(randomness))
+        {
+            var result = randomness.ToArray();
+            FluentActions.Invoking(() => unused.RequireUsedFor(result)).Should().Throw<InvalidOperationException>();
+            result.Should().OnlyContain(value => value == 0);
         }
 
         var disposed = new BouncyCastlePostQuantumBackend.SingleDraw(randomness);

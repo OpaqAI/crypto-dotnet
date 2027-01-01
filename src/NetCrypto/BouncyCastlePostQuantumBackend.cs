@@ -40,7 +40,7 @@ internal sealed class BouncyCastlePostQuantumBackend : IPostQuantumBackend
         var ciphertext = new byte[encapsulator.EncapsulationLength];
         var sharedSecret = new byte[encapsulator.SecretLength];
         encapsulator.Encapsulate(ciphertext, sharedSecret);
-        return (ciphertext, sharedSecret);
+        return (ciphertext, draw.RequireUsedFor(sharedSecret));
     }
 
     public byte[] DecapsulateMlKem1024(ReadOnlySpan<byte> seed, ReadOnlySpan<byte> ciphertext) =>
@@ -88,7 +88,7 @@ internal sealed class BouncyCastlePostQuantumBackend : IPostQuantumBackend
         signer.Init(forSigning: true, new ParametersWithContext(
             new ParametersWithRandom(key, new SecureRandom(draw)), context.ToArray()));
         signer.BlockUpdate(message);
-        return signer.GenerateSignature();
+        return draw.RequireUsedFor(signer.GenerateSignature());
     }
 
     internal static MLKemPrivateKeyParameters ImportMlKemSeed(ReadOnlySpan<byte> seed)
@@ -121,7 +121,8 @@ internal sealed class BouncyCastlePostQuantumBackend : IPostQuantumBackend
 
     /// <summary>
     /// Hands BouncyCastle the bytes an operation was given, once and in one piece. Anything else it might
-    /// ask for is refused, so a release that drew differently fails instead of reusing or padding them.
+    /// ask for is refused, and so is a result made without asking, so a release that drew differently
+    /// fails instead of reusing, padding or leaving out the randomness.
     /// </summary>
     internal sealed class SingleDraw(ReadOnlySpan<byte> randomness) : IRandomGenerator, IDisposable
     {
@@ -140,6 +141,19 @@ internal sealed class BouncyCastlePostQuantumBackend : IPostQuantumBackend
         public void NextBytes(byte[] bytes) => NextBytes(bytes.AsSpan());
 
         public void NextBytes(byte[] bytes, int start, int len) => NextBytes(bytes.AsSpan(start, len));
+
+        /// <summary>
+        /// Returns <paramref name="result"/> if the bytes were handed out. Otherwise clears it and throws:
+        /// a secret or a signature made from no randomness looks like any other.
+        /// </summary>
+        public byte[] RequireUsedFor(byte[] result)
+        {
+            if (_used)
+                return result;
+
+            CryptographicOperations.ZeroMemory(result);
+            throw new InvalidOperationException("The backend did not ask for the operation's randomness.");
+        }
 
         public void AddSeedMaterial(byte[] seed) => throw Reseeded();
 

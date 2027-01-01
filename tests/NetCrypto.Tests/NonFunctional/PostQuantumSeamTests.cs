@@ -103,10 +103,19 @@ public class PostQuantumSeamTests
     }
 
     [Fact]
-    public void TheSharedInstances_CannotBeReplaced()
+    public void TheSharedInstances_CannotBeReplacedAndKeepNothing()
     {
         foreach (var front in new[] { typeof(MlKem1024), typeof(MlDsa87) })
-            front.GetFields(AllDeclared).Should().OnlyContain(field => field.IsInitOnly || field.IsLiteral, front.Name);
+        {
+            var fields = front.GetFields(AllDeclared).Where(field => !field.IsLiteral).ToList();
+            fields.Should().OnlyContain(field => field.IsInitOnly, front.Name);
+
+            // No field that could hold a key, a secret or a result from an earlier call.
+            fields.Select(field => field.FieldType).Should()
+                .BeEquivalentTo([typeof(DefaultRandomSource), front, typeof(IPostQuantumBackend)], front.Name);
+        }
+
+        typeof(BouncyCastlePostQuantumBackend).GetFields(AllDeclared).Should().BeEmpty();
     }
 
     [Fact]
@@ -145,6 +154,29 @@ public class PostQuantumSeamTests
                 && instruction.Offset < cleanup.HandlerOffset + cleanup.HandlerLength, name);
             instructions.Count(CopiesASpan).Should().Be(copies, name);
         }
+    }
+
+    [Fact]
+    public void TheFronts_CopyNothingButThePublicKeyTheyCheck()
+    {
+        // A copy of a seed, a secret or the random bytes made here would be one that nobody clears.
+        new[] { typeof(MlKem1024), typeof(MlDsa87) }
+            .SelectMany(front => front.GetMethods(AllDeclared))
+            .SelectMany(method => RandomSourceWiringTests.Instructions(method).Where(CopiesASpan).Select(_ => method.Name))
+            .Should().Equal(nameof(MlKem1024.EncapsulateWithRandomness));
+    }
+
+    [Fact]
+    public void AResultMadeWithoutTheRandomness_IsRefused()
+    {
+        // A release of BouncyCastle that stopped drawing would give everyone the same secret.
+        foreach (var name in new[]
+                 {
+                     nameof(BouncyCastlePostQuantumBackend.EncapsulateMlKem1024), nameof(BouncyCastlePostQuantumBackend.Sign),
+                 })
+            RandomSourceWiringTests.Instructions(typeof(BouncyCastlePostQuantumBackend).GetMethod(name, AllDeclared)!)
+                .Should().ContainSingle(instruction => instruction.Member != null
+                    && instruction.Member.Name == nameof(BouncyCastlePostQuantumBackend.SingleDraw.RequireUsedFor), name);
     }
 
     [Fact]

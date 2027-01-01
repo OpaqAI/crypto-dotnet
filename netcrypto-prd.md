@@ -1893,9 +1893,10 @@ FR-20, which runs the vectors on each of the five RIDs.
    no platform to probe for. Nothing falls back to another algorithm. A later backend that only some
    platforms have would need a probe, added here first.
 7. **Randomness** comes from the platform generator through FR-23 rule 1. BouncyCastle receives it through a
-   generator that hands out the 32 bytes once, in one piece, and throws if asked for anything else, so a
-   release that drew differently fails. BouncyCastle's own generator is never used. Signing is hedged: 32
-   fresh bytes go into every signature.
+   generator that hands out the 32 bytes once, in one piece, and throws if asked for anything else. A
+   result made without asking for them is cleared and refused. So a release that drew differently fails.
+   What BouncyCastle then does with the bytes is not checked at run time; the vectors show it for 2.7.0.
+   BouncyCastle's own generator is never used. Signing is hedged: 32 fresh bytes go into every signature.
 8. **Memory.** NetCrypto clears the seed copies and random bytes it makes. **BouncyCastle's own copies stay
    in memory, and it offers no way to clear them:** the expanded private key, its copies of an ML-KEM seed
    and of the random bytes, and the secret polynomials and hashes computed on the way. They remain on the
@@ -1917,10 +1918,13 @@ An application that already uses an older `BouncyCastle.Cryptography` can fail t
 | A direct reference to an older version | Error NU1605 |
 | An older central version, with central package management and transitive pinning | Error NU1109 |
 | Another package whose range includes 2.7.0, such as `2.6.2` (a minimum) | 2.7.0, no warning |
-| Another package whose range excludes 2.7.0, such as `[2.6.2]` or `[2.6.2,2.7.0)` | 2.7.0 with warning NU1608. An error with `TreatWarningsAsErrors` |
+| Another package whose range excludes 2.7.0, such as `[2.6.2]` or `[2.6.2,2.7.0)` | Error NU1107, or 2.7.0 with warning NU1608 |
 
 The first two must move to 2.7.0 or later. For the others, the consumer has to check the range the other
-package supports. With NU1608, 2.7.0 is outside what that package's author allowed.
+package supports. NU1107 is the normal result when NetCrypto comes through another library. With a direct
+reference to NetCrypto, it depends on which of the two packages is listed first. A direct reference to
+`BouncyCastle.Cryptography` 2.7.0 turns NU1107 into NU1608, which is an error with `TreatWarningsAsErrors`.
+With NU1608, 2.7.0 is outside what the other package's author allowed.
 
 The timing and FIPS 140-3 review is in the appendix
 [Post-quantum backend review](#appendix--post-quantum-backend-review).
@@ -1939,7 +1943,8 @@ The timing and FIPS 140-3 review is in the appendix
   secret returned with a refused result is zeros afterwards. Every operation does the same with the
   BouncyCastle assembly missing.
 - [ ] Two encapsulations to one key, and two signatures over one message, differ, and each of the 32 random
-  bytes varies over 128 operations. A signature is refused for another key, message or context, and when its
+  bytes varies over 128 operations. A result made without asking for those bytes is cleared and refused. A
+  signature is refused for another key, message or context, and when its
   hint is encoded another way.
 - [ ] No member, signature, local or instruction outside `BouncyCastlePostQuantumBackend` uses a BouncyCastle
   type, and the backend itself uses only a closed list of them. Nothing but `MlKem1024` and `MlDsa87`
@@ -2148,7 +2153,7 @@ The check catches mistakes. It does not stop someone who also edits the check or
 Dependabot proposes updates to the pinned actions, and to PyYAML in `.github/requirements.txt`, as weekly pull requests (`.github/dependabot.yml`). It does not cover NuGet packages.
 
 **Acceptance criteria:**
-- [ ] All five legs green, each with the expected RID in its log. A unit test fails if the matrix loses a RID or a leg stops checking.
+- [ ] All five legs green, each with the expected RID in its log. A unit test fails if the matrix loses a RID, if a step is added, removed, made conditional or allowed to fail, or if a project is missing from the solution.
 - [ ] All ten `samples/` projects are built and executed in each leg; each exits 0 (FR-17).
 - [ ] The release-script unit tests run on every PR and push to `main`.
 - [ ] The action-pinning check runs on every PR and push to `main`, passes, and fails on a reference to a tag, a branch or a short SHA.
