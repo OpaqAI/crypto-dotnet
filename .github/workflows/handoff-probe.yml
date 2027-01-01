@@ -171,7 +171,7 @@ jobs:
     needs:
     - pack
     - replace-changed
-    if: ${{ needs.replace-changed.result == 'success' }}
+    if: ${{ !cancelled() && needs.replace-changed.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -216,7 +216,7 @@ jobs:
     needs:
     - pack
     - replace-extra
-    if: ${{ needs.replace-extra.result == 'success' }}
+    if: ${{ !cancelled() && needs.replace-extra.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -261,7 +261,7 @@ jobs:
     needs:
     - pack
     - replace-missing
-    if: ${{ needs.replace-missing.result == 'success' }}
+    if: ${{ !cancelled() && needs.replace-missing.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
     - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333

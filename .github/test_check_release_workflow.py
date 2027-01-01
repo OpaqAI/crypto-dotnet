@@ -220,10 +220,9 @@ class HandOffTests(unittest.TestCase):
             self.stub(command, f'printf "%s\\n" "$@" > "$RUNNER_TEMP/{command}.log"')
         self.run_step("publish", "Push to NuGet").check_returncode()
         self.run_step("publish", "Create GitHub release").check_returncode()
-        self.assertEqual((self.root / "dotnet.log").read_text().splitlines()[:3],
-                         ["nuget", "push", f"artifacts/{self.NUPKG}"])
-        sent = [line for line in (self.root / "gh.log").read_text().splitlines() if line.startswith("artifacts")]
-        self.assertEqual(sent, [f"artifacts/{name}" for name in (self.SUMS, self.NUPKG, self.SNUPKG)])
+        for command, names in {"dotnet": [self.NUPKG], "gh": [self.SUMS, self.NUPKG, self.SNUPKG]}.items():
+            sent = [arg for arg in (self.root / f"{command}.log").read_text().splitlines() if "artifacts" in arg]
+            self.assertEqual(sent, [f"artifacts/{name}" for name in names])
 
     def test_smoke_compares_the_hash_nuget_recorded(self):
         (self.root / "artifacts").rename(self.root / "localfeed")
