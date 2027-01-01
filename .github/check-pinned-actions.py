@@ -1,8 +1,9 @@
-"""Require every `uses:` under .github to name code that cannot change without a commit here.
+"""Require every `uses:` in the workflows and in the actions under .github to name fixed code.
 
 This reads what each `uses:` says. It cannot tell whether a SHA belongs to the repository it is
 written against, or whether the version comment beside it is true: check both when a pin changes.
-It does not look inside a pinned action, or at container images and scripts that a job runs itself.
+It does not look inside pinned actions, Dockerfiles, container images or scripts. It catches
+mistakes, not someone who also edits this check, the job that runs it, or how git writes the files.
 """
 import re
 import sys
@@ -11,10 +12,14 @@ from pathlib import Path
 import yaml
 
 
-REMOTE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_./-]+)?@[0-9a-f]{40}")
+# No segment may be "." or "..": GitHub reads `./x@<sha>` as a folder in the workspace.
+SEGMENT = r"(?!\.\.?[/@])[A-Za-z0-9_.-]+"
+REMOTE = re.compile(rf"{SEGMENT}/{SEGMENT}(?:/{SEGMENT})*@[0-9a-f]{{40}}")
 DOCKER = re.compile(r"docker://[^\s@]+@sha256:[0-9a-f]{64}")
 # YAML parsers disagree on whether these end a line, so one could hide a step from this check.
 ODD_LINE_BREAK = re.compile("[\x85\u2028\u2029]|\r(?!\n)")
+ADVICE = ("Use owner/repo@<40-character commit SHA>, docker://image@sha256:<digest>, or "
+          "$/.github/... for an action or workflow in this repository (not ./, which is the workspace).")
 
 
 def uses_values(node, seen):
@@ -24,7 +29,8 @@ def uses_values(node, seen):
     seen.add(id(node))
     if isinstance(node, yaml.MappingNode):
         for key, value in node.value:
-            if isinstance(key, yaml.ScalarNode) and key.value.strip().lower() == "uses":
+            # GitHub reads the key `${{ 'uses' }}` as `uses`, so a key with an expression counts too.
+            if isinstance(key, yaml.ScalarNode) and (key.value == "uses" or "${{" in key.value):
                 yield value
             yield from uses_values(key, seen)
             yield from uses_values(value, seen)
@@ -36,19 +42,19 @@ def uses_values(node, seen):
 def is_pinned(reference, files):
     if REMOTE.fullmatch(reference) or DOCKER.fullmatch(reference):
         return True
-    # Both prefixes mean this repository: `./` in the workspace, `$/` at the running commit.
-    if not reference.startswith(("./", "$/")):
+    # `$/` is this repository at the running commit, so a file this check reads is pinned with it.
+    # `./` is the workspace, where an earlier step may have put other code.
+    if not reference.startswith("$/"):
         return False
-    # A local action or workflow is pinned by this commit if it is one of the files this check
-    # reads. Anything else could be code that a step put in the workspace.
     target = Path(reference[2:])
     return not files.isdisjoint({target, target / "action.yml", target / "action.yaml"})
 
 
 def main():
-    files = {path for path in Path(".github").rglob("*") if path.suffix.lower() in {".yml", ".yaml"}}
-    if not any(path.parent == Path(".github/workflows") for path in files):
+    files = {path for path in Path(".github/workflows").glob("*") if path.suffix.lower() in {".yml", ".yaml"}}
+    if not files:
         sys.exit("No workflow files found under .github/workflows")
+    files.update(Path(".github").rglob("action.yml"), Path(".github").rglob("action.yaml"))
     problems = []
     checked = 0
     for path in sorted(files):
@@ -67,7 +73,7 @@ def main():
                 problems.append(f"{path}:{value.start_mark.line + 1}: not pinned to a full commit SHA: "
                                 f"{reference if reference is not None else value.tag!r}")
     if problems:
-        sys.exit("\n".join(problems))
+        sys.exit("\n".join([*problems, ADVICE]))
     print(f"All {checked} action references in {len(files)} files are pinned.")
 
 

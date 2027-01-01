@@ -1,5 +1,5 @@
-# PRD FR-21 — proposes updates to the pinned actions as pull requests, changing the SHA and the
-# version comment together. NuGet packages are left out on purpose: they are updated by hand.
+# PRD FR-20 — proposes updates to the pinned actions as pull requests. NuGet packages are not covered.
+# "/" means .github/workflows. An action added under .github/actions needs its own directory entry.
 version: 2
 updates:
   - package-ecosystem: github-actions

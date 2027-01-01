@@ -23,8 +23,9 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertRegex(metadata, r"(?m)^        run: python3 \.github/check-release-commit\.py$")
         self.assertRegex(self.jobs["pack"], r"(?m)^    needs: release-metadata$")
 
-    def test_publish_uses_protected_environment(self):
+    def test_publish_uses_protected_environment_after_every_job(self):
         self.assertRegex(self.jobs["publish"], r"(?m)^    environment: nuget-release$")
+        self.assertRegex(self.jobs["publish"], r"(?m)^    needs: \[pack, smoke\]$")
 
     def test_publish_runs_two_actions_and_needs_no_checkout(self):
         publish = self.jobs["publish"]

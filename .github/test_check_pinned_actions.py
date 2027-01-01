@@ -5,6 +5,8 @@ import sys
 import tempfile
 import unittest
 
+import yaml
+
 
 GUARD = Path(__file__).with_name("check-pinned-actions.py").resolve()
 BUILD = Path(__file__).with_name("workflows") / "build.yml"
@@ -46,6 +48,7 @@ class PinnedActionsTests(unittest.TestCase):
             ("image digest", f"      - uses: docker://ghcr.io/example/tool@{DIGEST}"),
             ("image tag and digest", f"      - uses: docker://alpine:3.22@{DIGEST}"),
             ("commented-out step", f"      - uses: actions/checkout@{SHA}\n      # - uses: actions/cache@v4"),
+            ("dotted repository", f"      - uses: example/.github/.hidden/a.b@{SHA}"),
             ("text in a script", "      - run: |\n          echo 'uses: actions/checkout@v4'"),
             ("Windows line endings", f"      - uses: actions/checkout@{SHA}\r\n        with:\r\n          path: x"),
         ]
@@ -78,6 +81,12 @@ class PinnedActionsTests(unittest.TestCase):
             ("flow style", "- {name: x, uses: actions/checkout@v4}", "actions/checkout@v4"),
             ("key by alias", "- name: &key uses\n        *key : actions/checkout@v4", "actions/checkout@v4"),
             ("value by alias", "- name: &ref actions/checkout@v4\n        uses: *ref", "actions/checkout@v4"),
+            ("expression as the key", "- ${{ 'uses' }}: actions/checkout@v4", "actions/checkout@v4"),
+            ("quoted expression as the key", "- \"${{'uses'}}\": actions/checkout@v4", "actions/checkout@v4"),
+            ("folder named like a pin", f"- uses: ./tools/setup@{SHA}", "./tools/setup@"),
+            ("path out of the action", f"- uses: actions/checkout/../../x/y@{SHA}", "actions/checkout/../"),
+            ("path out of the owner", f"- uses: ../checkout@{SHA}", "../checkout@"),
+            ("empty path segment", f"- uses: actions/checkout//x@{SHA}", "actions/checkout//x@"),
             ("expression", "- uses: actions/checkout@${{ matrix.ref }}", "matrix.ref"),
             ("not a string", "- uses: [actions/checkout@v4]", "tag:yaml.org,2002:seq"),
             ("empty", "- uses:", "not pinned"),
@@ -103,32 +112,34 @@ class PinnedActionsTests(unittest.TestCase):
                 else:
                     self.assert_refused({".github/workflows/build.yml": content}, f"test.yml@{ref}")
 
-    def test_local_references_must_name_a_file_this_check_reads(self):
+    def test_references_to_this_repository(self):
         pinned = f"runs:\n  using: composite\n  steps:\n    - uses: actions/checkout@{SHA}\n"
-        for prefix in ("./", "$/"):
-            files = {
-                ".github/workflows/build.yml": workflow(f"      - uses: {prefix}.github/actions/setup"),
-                ".github/actions/setup/action.yml": pinned,
-            }
-            with self.subTest(prefix=prefix):
-                self.assert_accepted(files)
-                self.assert_refused({**files, ".github/actions/setup/action.yml": pinned.replace(SHA, "v4")},
-                                    ".github/actions/setup/action.yml:4:")
-        reusable = {
-            ".github/workflows/build.yml": "jobs:\n  call:\n    uses: ./.github/workflows/test.yml\n",
-            ".github/workflows/test.yml": workflow(f"      - uses: actions/checkout@{SHA}"),
+        files = {
+            ".github/workflows/build.yml": workflow("      - uses: $/.github/actions/setup"),
+            ".github/workflows/call.yml": "jobs:\n  call:\n    uses: $/.github/workflows/build.yml\n",
+            ".github/actions/setup/action.yml": pinned,
         }
-        self.assert_accepted(reusable)
+        self.assert_accepted(files)
+        self.assert_refused({**files, ".github/actions/setup/action.yml": pinned.replace(SHA, "v4")},
+                            ".github/actions/setup/action.yml:4:")
 
-    def test_local_references_outside_github_are_refused(self):
+    def test_workspace_paths_and_unread_files_are_refused(self):
         action = "runs:\n  using: composite\n  steps: []\n"
-        for reference in ("./tools/setup", "$/tools/setup", "./.github/actions/missing", "./",
-                          "./.github/../tools/setup", "../other/action"):
+        for reference in ("./.github/actions/setup", "./", "../other/action", "$/tools/setup", "$/",
+                          "$/.github/actions/missing", "$/.github/actions/setup@v1",
+                          "$/.github/../tools/setup"):
             with self.subTest(reference=reference):
                 self.assert_refused({
                     ".github/workflows/build.yml": workflow(f"      - uses: {reference}"),
+                    ".github/actions/setup/action.yml": action,
                     "tools/setup/action.yml": action,
                 }, repr(reference))
+
+    def test_other_configuration_under_github_is_not_read(self):
+        self.assert_accepted({
+            ".github/workflows/build.yml": workflow("      - run: make\n        env:\n          USES: x"),
+            ".github/codeql/codeql-config.yml": "queries:\n  - uses: security-extended\n",
+        })
 
     def test_unused_composite_action_is_checked(self):
         self.assert_refused({
@@ -151,9 +162,16 @@ class PinnedActionsTests(unittest.TestCase):
     def test_no_workflows_is_a_failure(self):
         self.assert_refused({"README.md": "x"}, "No workflow files found")
 
-    def test_build_workflow_runs_the_check(self):
-        self.assertRegex(BUILD.read_text(encoding="utf-8"),
-                         r"(?m)^        run: python3 \.github/check-pinned-actions\.py$")
+    def test_every_pull_request_and_main_push_runs_the_check(self):
+        build = yaml.safe_load(BUILD.read_text(encoding="utf-8"))
+        # YAML 1.1 reads the key `on` as true.
+        self.assertEqual(build[True], {"push": {"branches": ["main"]}, "pull_request": None})
+        job = build["jobs"]["release-checks"]
+        # No `if`, no `continue-on-error`, and a checkout of the commit that triggered the run.
+        self.assertEqual(set(job), {"name", "runs-on", "steps"})
+        self.assertEqual(set(job["steps"][0]), {"uses"})
+        self.assertIn({"name": "Require actions pinned to a full commit SHA",
+                       "run": "python3 .github/check-pinned-actions.py"}, job["steps"])
 
 
 if __name__ == "__main__":
