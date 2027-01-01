@@ -78,7 +78,7 @@ public class DecapsulateRequestTests
         // Memory that another thread rewrites after the store's copy: every later read gives 0xFF.
         var original = RandomNumberGenerator.GetBytes(1568);
         var callers = new ChangingMemory(original, Enumerable.Repeat((byte)0xFF, 1568).ToArray());
-        var backend = new StubPostQuantumBackend();
+        var backend = new StubPostQuantumBackend { CallersCiphertext = original };
         using var shared = new InMemoryKeyStoreBackend();
         using var store = new CapableInMemoryKeyStore(
             shared, new KeyStoreNamespaceId("ns"), CapableStoreTestSupport.KeyGenerator, CapableStoreTestSupport.CryptoProvider)
@@ -93,6 +93,7 @@ public class DecapsulateRequestTests
 
         callers.Reads.Should().Be(1);
         backend.SeenDecapsulation.Ciphertext.Should().Equal(original);
+        backend.SeenDecapsulation.IsCallersMemory.Should().BeFalse("the caller can write to its own memory during the call");
         backend.SeenDecapsulation.IsStoredSeed.Should().BeTrue("the store makes no copy of the key for this operation");
     }
 

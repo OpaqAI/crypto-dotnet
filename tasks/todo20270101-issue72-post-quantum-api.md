@@ -313,7 +313,8 @@ public interface ICapableKeyStore
 
 ## 5. Draft requirements
 
-For `netcrypto-prd.md`, once the open pull requests have merged. #71 uses FR-24.
+The draft as designed. `netcrypto-prd.md` is what counts: FR-25 is there in full, and FR-26 as a summary that lands with
+#70, which takes its criteria from here.
 
 ### FR-25 — ML-KEM-1024 key encapsulation
 
@@ -402,7 +403,7 @@ Private keys are 32-byte seeds.
 
 Breaking in 3.0.0:
 
-1. Every `ICapableKeyStore` implementation must add `DecapsulateAsync` (if the recommendation in section 10 is taken).
+1. Every `ICapableKeyStore` implementation must add `DecapsulateAsync` (decided, section 10).
 2. `KeyTypeExtensions.FromMulticodec` and `JwkConverter.ExtractPublicKey` return new key types for input they used to
    refuse. Code that relied on the refusal as an allow-list now has to check the type.
 3. `MultibasePublicKey` can start with `u`.
@@ -452,13 +453,13 @@ type that needs it. It goes in its own commits.
 ## 9. Order of work (phase 2)
 
 1. [x] Merge #71's branch forward once its seam is pushed (`896dd15`).
-2. [ ] NetCid 1.8.0. 1.7.0 and 1.8.0 change nothing in `Multibase`, `Multicodec` or `Multikey` that the six existing types
+2. [x] NetCid 1.8.0. 1.7.0 and 1.8.0 change nothing in `Multibase`, `Multicodec` or `Multikey` that the six existing types
    use; run the full suite on the upgrade alone.
-3. [ ] Multikey helper and buffer constant, with no change in behavior.
-4. [ ] `MlKem1024`: failing dispatch row first, then lengths, multicodec, generator, validity, JWK refusal.
-5. [ ] `IKemProvider`, its default and the registration.
-6. [ ] Store operation, capability rules, external-store test project.
-7. [ ] Vectors, boundary tests, samples, docs, PRD, changelog.
+3. [x] Multikey helper and buffer constant, with no change in behavior.
+4. [x] `MlKem1024`: failing dispatch row first, then lengths, multicodec, generator, validity, JWK refusal.
+5. [x] `IKemProvider`, its default and the registration.
+6. [x] Store operation, capability rules, external-store test project.
+7. [x] Vectors, boundary tests, samples, docs, PRD, changelog.
 8. [ ] `input-validation-sweep`, then `adversarial-pass` by an independent agent.
 9. [ ] Pull request 1. Then the same steps for `MlDsa87` in pull request 2.
 

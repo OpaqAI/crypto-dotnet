@@ -1285,3 +1285,16 @@ give and with a prerelease version.
 
 → Rule: none new. Related: [[L64]]. See
 [the review](https://github.com/OpaqAI/crypto-dotnet/pull/159#pullrequestreview-6584745758).
+
+## L67 — "The next free number" is not an undefined value
+
+Seven tests used `(KeyType)8` as a key type that does not exist. Adding `MlKem1024 = 8` (#72) gave it a meaning,
+and they failed. `KeyTypeDispatchTests` was safe, because it computes "one past the largest member" from the enum.
+
+These seven failed loudly. A test that only asked for "some refusal" would have kept passing while testing a real key
+type with a bad key.
+
+For a value outside an enum, use a number that is reserved for good (here 6 or 7, which #151 retired), or compute it from
+the enum. When you add a member, search the tests for its number first: `grep -rn "(KeyType)8" tests`.
+
+→ Rule: none new. Related: [[L64]].

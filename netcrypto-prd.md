@@ -1993,9 +1993,9 @@ The timing and FIPS 140-3 review is in the appendix
 6. **Backend failures.** `CryptographicException` from the provider, as FR-24 rule 5 says.
 7. **Key stores.** `DecapsulateAsync` checks, in this order: the request, its alias and instance id, store
    disposal, the algorithm, the capability, the ciphertext's length, and cancellation. Then, under the lock, it
-   checks disposal and cancellation again, the key, and that the key's type matches the algorithm. Nothing else about a ciphertext can be refused, so a
-   failure after that is `Unavailable` with the original inside, whatever its type, and never an argument fault. A
-   store cannot verify the secret beyond its length (FR-7b rule 11).
+   checks disposal and cancellation again, the key, and that the key's type matches the algorithm. Nothing else
+   about a ciphertext can be refused, so a failure after that is `Unavailable` with the original inside, whatever
+   its type, and never an argument fault. A store cannot verify the secret beyond its length (FR-7b rule 11).
 8. **The reference store runs the library's own ML-KEM code**, as it does for `SignDigest`, and reads the stored
    seed in place. An `IKemProvider` that an application registers does not reach it, and its docs say so. An
    application with a KEM module of its own writes a store over it.
@@ -2028,7 +2028,7 @@ The timing and FIPS 140-3 review is in the appendix
 - [ ] Cancellation and disposal before the call, and while it waits for the lock, behave as in FR-7b.
 - [ ] A `Decapsulate` capability without an algorithm id is refused, by constructor and by `with`.
 - [ ] `JsonSerializer.Serialize` of a `KemEncapsulation`, also with fields included, has the ciphertext and not the
-  secret, and so does `ToString()`.
+  secret. `ToString()` has neither.
 - [ ] `Multikey.TryDecode` reads `MultibasePublicKey` back. Every JWK conversion refuses the type (FR-8).
 - [ ] A store outside the assembly compiles with a `DecapsulateAsync` that throws `Unsupported`, and advertises no such
   capability.

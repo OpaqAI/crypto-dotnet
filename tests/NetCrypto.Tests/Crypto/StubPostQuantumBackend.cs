@@ -35,8 +35,13 @@ internal sealed class StubPostQuantumBackend : IPostQuantumBackend
     /// <summary>How many decapsulations reached this backend.</summary>
     public int DecapsulateCalls { get; private set; }
 
-    /// <summary>The ciphertext the last decapsulation was given, and whether its seed was <see cref="StoredSeed"/> itself.</summary>
-    public (byte[] Ciphertext, bool IsStoredSeed) SeenDecapsulation { get; private set; }
+    /// <summary>
+    /// The ciphertext the last decapsulation was given, whether it was <see cref="CallersCiphertext"/>
+    /// itself, and whether the seed was <see cref="StoredSeed"/> itself.
+    /// </summary>
+    public (byte[] Ciphertext, bool IsCallersMemory, bool IsStoredSeed) SeenDecapsulation { get; private set; }
+
+    public byte[] CallersCiphertext { get; init; } = [];
 
     public byte[] StoredSeed { get; set; } = [];
 
@@ -46,7 +51,7 @@ internal sealed class StubPostQuantumBackend : IPostQuantumBackend
     public byte[] DecapsulateMlKem1024(ReadOnlySpan<byte> seed, ReadOnlySpan<byte> ciphertext)
     {
         DecapsulateCalls++;
-        SeenDecapsulation = (ciphertext.ToArray(), seed.Overlaps(StoredSeed));
+        SeenDecapsulation = (ciphertext.ToArray(), ciphertext.Overlaps(CallersCiphertext), seed.Overlaps(StoredSeed));
         OnDecapsulate?.Invoke();
         return Result(MlKem1024.SharedSecretSize);
     }
