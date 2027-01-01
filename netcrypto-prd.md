@@ -2005,7 +2005,8 @@ The timing and FIPS 140-3 review is in the appendix
    about a ciphertext can be refused, so a failure after that is `Unavailable` with the original inside, whatever
    its type, and never an argument fault. A store cannot verify the secret beyond its length (FR-7b rule 11).
 8. **The reference store runs the library's own ML-KEM code**, as it does for `SignDigest`, and reads the stored
-   seed in place. An `IKemProvider` that an application registers does not reach it, and its docs say so. An
+   seed in place. It gives that code its own copy of the ciphertext and returns the secret without copying it (NFR-6
+   rule 3). An `IKemProvider` that an application registers does not reach it, and its docs say so. An
    application with a KEM module of its own writes a store over it.
 9. **Text form.** `MultibasePublicKey` is base58btc, 2145 characters starting with `z`. The W3C has not chosen a
    base for ML-KEM ([w3c/cid#179](https://github.com/w3c/cid/issues/179)), so this string may change in a later
@@ -2223,13 +2224,17 @@ Validating *input* certifies input handling, not boundary integrity. A delegatin
    It checks neither the result's shape nor the signature (rule 1's exception), so this protects the
    caller's memory and does not detect a provider that signs other data. Key agreement needs only one
    copy of the peer key: the store checks it before the provider receives it and never reads it again.
+   Decapsulation needs only one copy of the ciphertext for the same reason: the store checks the length, copies
+   the ciphertext, and never reads the caller's memory or the copy again (issue #72). It returns the array that the
+   library's own ML-KEM code made, not a copy. No injected provider made that array or can keep it (FR-24 rule 5), and a
+   copy would leave one more secret in memory that nobody clears.
    Copies of data and digests are not cleared, because FR-18 covers key material only. All of these
    copies stop a provider that writes to the memory it was handed, and nothing more (FR-7b rule 11).
 
 **Acceptance criteria:**
-- [ ] For each delegating type, a test-double backend proves: a malformed result for a valid input is rejected; a wrong-but-well-formed result (correct shape, different key) is rejected; a well-behaved backend's output still round-trips. Exceptions today: `KeyPairSigner.SignAsync` rejects neither a malformed result nor a wrong one (rule 1, open question), and a test pins that. `CapableInMemoryKeyStore.DeriveSharedSecretAsync` rejects a malformed `Z` but returns a wrong one of the right length, because it checks only the length (FR-7b rule 11).
+- [ ] For each delegating type, a test-double backend proves: a malformed result for a valid input is rejected; a wrong-but-well-formed result (correct shape, different key) is rejected; a well-behaved backend's output still round-trips. Exceptions today: `KeyPairSigner.SignAsync` rejects neither a malformed result nor a wrong one (rule 1, open question), and a test pins that. `CapableInMemoryKeyStore.DeriveSharedSecretAsync` rejects a malformed `Z` but returns a wrong one of the right length, because it checks only the length (FR-7b rule 11). `DecapsulateAsync` on the same store does the same with the secret of its ML-KEM backend.
 - [ ] Backing-state mutation under a live handle (delete + recreate the entity under the same alias) makes the stale handle throw rather than emit output attributable to a different identity.
-- [ ] Neither a backend retaining its returned buffer nor one mutating a buffer it was handed can change what the caller observes — asserted by a double that writes to both after returning.
+- [ ] Neither a backend retaining its returned buffer nor one mutating a buffer it was handed can change what the caller observes — asserted by a double that writes to both after returning. This does not cover the secret `DecapsulateAsync` returns, which no injected backend makes (rule 3).
 - [ ] On every signing algorithm the store advertises, a provider that overwrites the data it was handed and signs the result makes `CapableInMemoryKeyStore.SignAsync` throw `KeyStoreException(Unavailable)`, and a provider that overwrites it after signing honestly, or another thread that has overwritten it before the store verifies the signature, does not affect the result. On every signing key type, no provider can change the caller's buffer through `KeyPairSigner.SignAsync`, or the signature once it is returned. Each of these regression cases fails with its copy removed. Separate controls, which pass with or without the copies, guard against a wrong fix: the store reads the caller's data once, an invalid argument, a disposal or a cancellation found at entry is reported before the data is read, and `KeyPairSigner.SignAsync` still returns what its provider produced, without checking its shape or its signature (rule 1's exception; issue #155).
 
 ---

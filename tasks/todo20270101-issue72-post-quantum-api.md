@@ -505,10 +505,9 @@ the sibling repositories. It reported eleven findings. Each was checked against 
 **Phase 2, pull request 1, 1 January 2027.** ML-KEM-1024 is in, as FR-25 describes it. All runs below were on macOS arm64;
 the pull request's checks cover Linux and Windows.
 
-*Gates.* The Release build has no warning. 3,428 + 51 tests pass, all ten samples exit 0, `ApiCoverageCheck` is clean, and
+*Gates.* The Release build has no warning. 3,428 + 51 tests pass (3,477 + 51 after the merge of #155), all ten samples exit 0, `ApiCoverageCheck` is clean, and
 the README's script checks, its hash program and the package contents check pass. The NetCid 1.8.0 upgrade was tested alone
-first (3,038 tests). Merging with #160 (`96f5e52`) in a scratch copy gave no conflict, and that tree passed before the
-last test and documentation commit.
+first (3,038 tests).
 
 *Guards undone one at a time.* 52 cases, and each makes at least one test fail. One of the first 44 survived: no test passed
 `null` to `IsValidEcPoint` for ML-KEM. The last eight come from the attack's findings below.
@@ -546,4 +545,12 @@ What it tried that found nothing:
 Not tested by it: Linux, Windows, x64, what stays on the stack, finer side channels, and the claim that NuGet moves a
 transitive BouncyCastle up without a warning.
 
-*Changed after `4e9fa9f`.* Tests, documentation and XML comments only. No statement in `src/` changed.
+*Changed after `4e9fa9f`.* On this branch: tests, documentation and comments only, and no statement in `src/`. The merge of
+#71's branch (`aea051a`) then brought #155, which changes `SignAsync` in the reference store and in `KeyPairSigner`. It
+merged without a conflict.
+
+*Decapsulation against the copy rule of #155 (NFR-6 rule 3).* Two copies are needed only where the store compares the
+result with the request. Decapsulation has nothing to compare, so one copy of the ciphertext is enough, as for the peer key
+in key agreement. The secret is returned without a copy, on purpose: the library's own code made the array, and another
+copy would be one that nobody clears. NFR-6 now says both. Two tests hold them: one counts the reads of the caller's
+memory, and the other requires the backend's own array.

@@ -861,7 +861,8 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
                 $"{capability.MaxInputBytes} bytes for algorithm '{spec.Algorithm.Value}', got {request.Ciphertext.Length}.",
                 nameof(request));
 
-        // Same placement as SignAsync, and a snapshot for the same reason.
+        // Same placement as SignAsync. One snapshot is enough: the store checks nothing afterwards
+        // that would need the ciphertext again (NFR-6.3).
         ThrowIfDisposedOrCancelled(ct);
         var ciphertext = request.Ciphertext.ToArray();
 
@@ -875,6 +876,8 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
             var mlKem1024 = MlKem1024Override ?? MlKem1024.Default;
             try
             {
+                // Not copied, unlike a provider's result: this is the library's own code, which keeps no
+                // reference to the array, and a copy would leave a secret that nobody clears.
                 return Task.FromResult(entry.KeyPair.WithPrivateKey(seed => mlKem1024.Decapsulate(seed, ciphertext)));
             }
             catch (Exception ex)
