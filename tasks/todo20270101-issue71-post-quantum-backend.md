@@ -206,6 +206,26 @@ did find a case the fix had missed:
 | 10 of 15 new changes to `src/` passed the tests: a conditional check of the draw, a refused request that counts as a draw, copies made with `CopyTo`, secrets kept in two other types | Tests extended. All 45 source changes tried here now fail, and all 47 workflow changes |
 | Six statements in this record, the lesson and FR-24 rule 7 said more than was done | Corrected above and in both documents |
 
+### Third look, at the last change to `src/`: clean
+
+**The adversarial pass covers the final product code: `8693bdb8167bd45ea1d98231e75c5d0bdb766c4c`.** After that
+commit only documents changed. This round was limited to `git diff c5e4f36 8693bdb -- src`, and the same agent
+found no defect in it.
+
+- **Twelve changed copies of BouncyCastle.** Without a draw, with the generator disposed, with a second request,
+  or with a failure after the secret was written, the operation is refused. Two that draw and ignore the bytes
+  are accepted, as FR-24 rule 7 says.
+- **Memory after a late failure**, in four cases of 6 runs each: one copy of the secret outside the stack in
+  every run at `c5e4f36`, none at `8693bdb`.
+- **`SingleDraw`:** 13 sequences of calls. Only a real draw lets a result through.
+- **Exceptions:** the original keeps its type, message and stack trace.
+- **Results:** the vectors, the OpenSSL comparison, the modulus check, 84,426 hostile signatures and keys, and
+  the backend faults again gave no failure.
+- **The refused signature is not cleared.** It contains no secret.
+- **Four sentences in the PRD** were wrong or incomplete, and are corrected.
+
+Not tested: Windows, Linux and x64, and an abort in the middle of a call. CI runs the suite on all five RIDs.
+
 ### Not done
 
 - No independent audit, no systematic timing measurement, and no reading of the machine code for Windows or
