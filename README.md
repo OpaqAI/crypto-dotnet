@@ -308,26 +308,38 @@ decoding them to one canonical form: for an EC key, `NormalizeToCompressed` and 
 ## Verifying a release
 
 From 3.0.0 on, each GitHub release has a `SHA512SUMS.txt` with a GitHub build attestation. With it you can
-check that the package you got from nuget.org is the one this repository's release workflow built. You need
-the [GitHub CLI](https://cli.github.com), signed in to any account. Restore the package, then run this in
-Bash with your version:
+check that the package nuget.org serves is the one this repository's release workflow built. You need the .NET 10
+SDK and the [GitHub CLI](https://cli.github.com), signed in to any account.
+
+nuget.org adds its signature to the package, so the file's own hash differs from the released one. NuGet's content
+hash leaves that signature out. In an empty folder, save this as `content-hash.cs`:
+
+```csharp
+#:package NuGet.Packaging@8.0.1
+#:package System.Security.Cryptography.Pkcs@10.0.16
+using var package = new NuGet.Packaging.PackageArchiveReader(args[0]);
+Console.Write(package.GetContentHash(CancellationToken.None));
+```
+
+Then run this there in Bash (on Windows, Git Bash), with your version:
 
 ```bash
 VERSION=3.0.0
-PACKAGES="${NUGET_PACKAGES:-$HOME/.nuget/packages}"
-HASH=$(sed -n 's/.*"contentHash": "\([^"]*\)".*/\1/p' "$PACKAGES/netcrypto/$VERSION/.nupkg.metadata")
+curl -fsSO "https://api.nuget.org/v3-flatcontainer/netcrypto/$VERSION/netcrypto.$VERSION.nupkg"
 gh release download "v$VERSION" --repo OpaqAI/crypto-dotnet --pattern SHA512SUMS.txt --clobber
+HASH=$(dotnet run content-hash.cs "netcrypto.$VERSION.nupkg" | tail -n 1)
 gh attestation verify SHA512SUMS.txt --repo OpaqAI/crypto-dotnet --digest-alg sha512 \
   --cert-identity "https://github.com/OpaqAI/crypto-dotnet/.github/workflows/release.yml@refs/tags/v$VERSION" &&
   grep -Fx "# NuGet contentHash of NetCrypto $VERSION: $HASH" SHA512SUMS.txt
 ```
 
-Your package matches only if the last command prints that line. `HASH` is the hash NuGet computed when it
-installed the package, without the signature nuget.org adds. It is also the `contentHash` in a
-`packages.lock.json`. Keep `--cert-identity`: without it, `gh` accepts an attestation from any workflow on any
-branch or tag of this repository. In another shell, run the same `gh` commands and compare the
-`contentHash` in that `.nupkg.metadata` file with the one in `SHA512SUMS.txt`. To check a `.nupkg` or `.snupkg` from the GitHub release, give that file to `gh attestation verify`
-with the same options.
+The package matches only if the last command prints that line. Keep `--cert-identity`: without it, `gh` accepts an
+attestation from any workflow on any branch or tag of this repository. To check a `.nupkg` or `.snupkg` from the
+GitHub release, give that file to `gh attestation verify` with the same options.
+
+Check a file you downloaded, as above, and not your NuGet packages folder. By then the package has put its own
+files there. To build with exactly the file you checked, make its folder the package source for NetCrypto, and
+first delete any copy of that version from your packages folder.
 
 What a match means, and what it does not:
 
@@ -338,7 +350,6 @@ What a match means, and what it does not:
   the publishing job.
 - It is **not post-quantum**. SHA-512 covers the files, but the attestation itself is an ECDSA P-256 signature
   over a SHA-256 digest, with ECDSA certificates.
-- It covers the package as NuGet downloaded it, not later changes to the files in your packages folder.
 
 2.0.0 and earlier have no attestation. Their `SHA256SUMS.txt` is unsigned, and its package line is the hash
 before nuget.org signs the file, so it does not match a download from nuget.org.

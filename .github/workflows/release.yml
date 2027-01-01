@@ -149,7 +149,7 @@ jobs:
             '</configuration>' > nuget.config
           dotnet add package NetCrypto --version "${VERSION}"
           dotnet run --configuration Release
-          # The comparison the README gives to consumers, with the hash NuGet recorded.
+          # Consumers compare this hash (README, "Verifying a release"), so NuGet has to agree with pack.
           content_hash=$(sed -n 's/.*"contentHash": "\([^"]*\)".*/\1/p' "$NUGET_PACKAGES"/netcrypto/*/.nupkg.metadata)
           grep -Fx "# NuGet contentHash of NetCrypto ${VERSION}: ${content_hash}" ../localfeed/SHA512SUMS.txt
 

@@ -265,32 +265,40 @@ class HandOffTests(unittest.TestCase):
 
     def test_readme_steps_match_only_the_attested_package(self):
         readme = (WORKFLOW.parents[2] / "README.md").read_text(encoding="utf-8")
-        [script] = [block for block in re.findall(r"```bash\n(.*?)```", readme, re.S) if "gh attestation" in block]
-        self.assertIn("--repo OpaqAI/crypto-dotnet --digest-alg sha512", script)
-        self.assertIn('--cert-identity "https://github.com/OpaqAI/crypto-dotnet/.github/workflows/'
-                      f'{WORKFLOW.name}@refs/tags/v$VERSION"', script)
-        # The printed output of `dotnet nuget verify` includes text the package chooses, so it could
-        # forge a match. The file NuGet writes on install does not.
-        self.assertNotIn("dotnet nuget", script)
-        metadata = self.root / ".nuget/packages/netcrypto/3.0.0/.nupkg.metadata"
-        metadata.parent.mkdir(parents=True)
-        # Like gh, this refuses to replace a file unless it is told to.
-        self.stub("gh", """case "$1" in
-            release) case " $* " in *" --clobber "*) cp artifacts/SHA512SUMS.txt . ;; *) [ ! -e SHA512SUMS.txt ] ;; esac ;;
-            attestation) cmp -s artifacts/SHA512SUMS.txt SHA512SUMS.txt && exit "$ATTESTED" ;;
-            esac""")
+        section = re.search(r"(?ms)^## Verifying a release\n(.*?)^## ", readme)[1]
+        # Hash the downloaded file, and print nothing else. A package can choose text that `dotnet nuget
+        # verify` prints, and files in the packages folder.
+        self.assertEqual(re.findall(r"```csharp\n(?:#:package \S+@[\d.]+\n)+(.*?)```", section, re.S), [
+            "using var package = new NuGet.Packaging.PackageArchiveReader(args[0]);\n"
+            "Console.Write(package.GetContentHash(CancellationToken.None));\n"])
+        [script] = re.findall(r"```bash\n(.*?)```", section, re.S)
+        for command, does in {
+                "curl": "",
+                "dotnet": '[ -z "$COMPUTED" ] || printf "warning: a build message\\n%s" "$COMPUTED"',
+                # Like gh, this refuses to replace a file unless it is told to.
+                "gh": """case "$1 ${*: -1}" in
+                    "release --clobber") cp artifacts/SHA512SUMS.txt . ;;
+                    attestation*) cmp -s artifacts/SHA512SUMS.txt SHA512SUMS.txt && exit "$ATTESTED" ;;
+                    esac"""}.items():
+            self.stub(command, f'echo "{command} $*" >> "$RUNNER_TEMP/commands.log"\n{does}')
         other = base64.b64encode(hashlib.sha512(b"other").digest()).decode()
-        for recorded, attested, matches in [(self.CONTENT_HASH, "0", True), (self.CONTENT_HASH, "1", False),
-                                            (other, "0", False), ("", "0", False), (None, "0", False)]:
-            with self.subTest(recorded=recorded, attested=attested):
-                metadata.unlink(missing_ok=True)
-                if recorded is not None:
-                    metadata.write_text(f'{{\n  "version": 2,\n  "contentHash": "{recorded}",\n  "source": "x"\n}}')
+        for computed, attested, matches in [(self.CONTENT_HASH, "0", True), (self.CONTENT_HASH, "1", False),
+                                            (other, "0", False), ("", "0", False)]:
+            with self.subTest(computed=computed, attested=attested):
                 (self.root / "SHA512SUMS.txt").write_text("from an older release")
-                result = self.run_shell(["bash"], script, NUGET_PACKAGES="", ATTESTED=attested)
+                result = self.run_shell(["bash"], script, COMPUTED=computed, ATTESTED=attested)
                 self.assertEqual(result.stdout.splitlines(),
-                                 [f"# NuGet contentHash of NetCrypto 3.0.0: {recorded}"] if matches else [])
+                                 [f"# NuGet contentHash of NetCrypto 3.0.0: {computed}"] if matches else [])
                 self.assertEqual(result.returncode == 0, matches)
+                log = self.root / "commands.log"
+                self.assertEqual(log.read_text().splitlines(), [
+                    "curl -fsSO https://api.nuget.org/v3-flatcontainer/netcrypto/3.0.0/netcrypto.3.0.0.nupkg",
+                    "gh release download v3.0.0 --repo OpaqAI/crypto-dotnet --pattern SHA512SUMS.txt --clobber",
+                    "dotnet run content-hash.cs netcrypto.3.0.0.nupkg",
+                    "gh attestation verify SHA512SUMS.txt --repo OpaqAI/crypto-dotnet --digest-alg sha512 "
+                    "--cert-identity https://github.com/OpaqAI/crypto-dotnet/.github/workflows/"
+                    f"{WORKFLOW.name}@refs/tags/v3.0.0"])
+                log.unlink()
 
 
 if __name__ == "__main__":

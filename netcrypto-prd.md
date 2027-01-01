@@ -2010,7 +2010,7 @@ Run `dotnet pack`; publish the `.nupkg`, the `.snupkg` and `SHA512SUMS.txt` as r
 
 ### FR-22 — Package smoke test
 
-Post-pack jobs on `ubuntu-latest`, `macos-latest` (arm64), `windows-latest` install the freshly packed `.nupkg` from a local feed into a minimal console project. It generates a key of every type, signs and verifies, agrees on a shared secret, and exercises JWK and multicodec conversion, recoverable secp256k1, XChaCha20-Poly1305 and the reference key store. Any failed check gives a nonzero exit code. Last, it compares the content hash that NuGet recorded with the one in `SHA512SUMS.txt`, as a consumer does. NetCrypto has no native library of its own, but NSec and the platform cryptography under the base class library do, so the package is still run on all three operating systems.
+Post-pack jobs on `ubuntu-latest`, `macos-latest` (arm64), `windows-latest` install the freshly packed `.nupkg` from a local feed into a minimal console project. It generates a key of every type, signs and verifies, agrees on a shared secret, and exercises JWK and multicodec conversion, recoverable secp256k1, XChaCha20-Poly1305 and the reference key store. Any failed check gives a nonzero exit code. Last, it compares the content hash that NuGet computed with the one in `SHA512SUMS.txt`. NetCrypto has no native library of its own, but NSec and the platform cryptography under the base class library do, so the package is still run on all three operating systems.
 
 **Acceptance criteria:**
 - [ ] Smoke test exits 0 on all three runner platforms.
