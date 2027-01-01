@@ -5,7 +5,8 @@ using NetCrypto;
 // ============================================================
 // ICryptoProvider / DefaultCryptoProvider: Sign and Verify for
 // every signing-capable KeyType, plus EcdsaSignatureFormat —
-// the same P-256 key emitting DER and IEEE P1363 signatures.
+// the same P-256 key emitting DER and IEEE P1363 signatures —
+// and what is different about ML-DSA-87, the post-quantum one.
 
 // Code against the ICryptoProvider interface (not the concrete class) so the
 // crypto backend can be swapped — e.g. for an HSM-backed provider — without
@@ -20,8 +21,8 @@ var message = "NetCrypto signing sample"u8.ToArray();
 // -------------------------------------------------------
 Console.WriteLine("=== Sign / Verify per key type ===");
 
-// X25519 is deliberately missing from this list: it is a key-agreement-only
-// curve and cannot sign. Every other KeyType supports Sign/Verify.
+// X25519 and ML-KEM-1024 are deliberately missing from this list: one is for key
+// agreement and the other for key encapsulation. Every other KeyType supports Sign/Verify.
 KeyType[] signingKeyTypes =
 [
     KeyType.Ed25519,    // EdDSA — fixed 64-byte signature
@@ -29,6 +30,7 @@ KeyType[] signingKeyTypes =
     KeyType.P384,       // ECDSA over NIST P-384 (JOSE "ES384")
     KeyType.P521,       // ECDSA over NIST P-521 (JOSE "ES512")
     KeyType.Secp256k1,  // ECDSA over secp256k1 — 64-byte compact R‖S; signing is low-S
+    KeyType.MlDsa87,    // ML-DSA-87 (FIPS 204), post-quantum — fixed 4627-byte signature (section 4)
 ];
 
 foreach (var keyType in signingKeyTypes)
@@ -46,7 +48,7 @@ foreach (var keyType in signingKeyTypes)
     // for "bad signature" regardless of why it is bad.
     var tampered = crypto.Verify(keyType, keyPair.PublicKey, "tampered!"u8, signature);
 
-    Console.WriteLine($"  {keyType,-10}  sig {signature.Length,3} bytes  verify={valid}  tamperedVerify={tampered}");
+    Console.WriteLine($"  {keyType,-10}  sig {signature.Length,4} bytes  verify={valid}  tamperedVerify={tampered}");
     Check(valid, $"{keyType} signature verifies");
     Check(!tampered, $"{keyType} rejects tampered data");
 }
@@ -150,6 +152,45 @@ Console.WriteLine($"  Verify DER   signature as IeeeP1363 : {derAsP1363} (expect
 Console.WriteLine($"  Verify P1363 signature as Der       : {p1363AsDer} (expected False)");
 Check(!derAsP1363, "DER bytes do not verify under IeeeP1363");
 Check(!p1363AsDer, "IEEE P1363 bytes do not verify under Der");
+Console.WriteLine();
+
+// -------------------------------------------------------
+// 4. ML-DSA-87 — post-quantum signatures
+// -------------------------------------------------------
+Console.WriteLine("=== ML-DSA-87 ===");
+
+// A quantum computer large enough to break Ed25519 and ECDSA does not exist today. For a signature
+// that must still convince someone in many years, ML-DSA-87 is the choice here. The price is size: 64
+// bytes become 4627, and a 32-byte public key becomes 2592. The private key is only the 32-byte seed.
+var mlDsa = keyGen.Generate(KeyType.MlDsa87);
+var first = crypto.Sign(KeyType.MlDsa87, mlDsa.PrivateKey, message);
+var second = crypto.Sign(KeyType.MlDsa87, mlDsa.PrivateKey, message);
+
+Console.WriteLine($"  Public key: {mlDsa.PublicKey.Length} bytes, private key: {mlDsa.PrivateKey.Length} bytes, signature: {first.Length} bytes");
+Check(mlDsa.PublicKey.Length == 2592 && mlDsa.PrivateKey.Length == 32 && first.Length == 4627, "ML-DSA-87 sizes");
+
+// Fresh random bytes go into each signature, so the same message signed twice gives two different
+// signatures. Both verify. Never compare signatures; verify them.
+Console.WriteLine($"  Same message signed twice gives the same bytes: {first.AsSpan().SequenceEqual(second)} (expected False)");
+Check(!first.AsSpan().SequenceEqual(second), "two ML-DSA-87 signatures of one message differ");
+Check(crypto.Verify(KeyType.MlDsa87, mlDsa.PublicKey, message, second), "the second signature verifies too");
+
+// FIPS 204 also allows a "context" string. NetCrypto always uses an empty one, as RFC 9964 requires for
+// JOSE and COSE. A signature made elsewhere with a context does not verify here.
+//
+// A signature of the wrong length is a bad signature: false. A public key of the wrong length is a
+// mistake in the call: ArgumentException. And if the post-quantum code itself fails, Verify throws
+// CryptographicException instead of returning false, because then nobody knows the answer.
+Check(!crypto.Verify(KeyType.MlDsa87, mlDsa.PublicKey, message, first.AsSpan(1)), "a 4626-byte signature does not verify");
+try
+{
+    crypto.Verify(KeyType.MlDsa87, mlDsa.PublicKey.AsSpan(1), message, first);
+    Check(false, "a 2591-byte public key is refused");
+}
+catch (ArgumentException ex) when (ex.ParamName == "publicKey")
+{
+    Console.WriteLine($"  2591-byte public key: {ex.GetType().Name}, {ex.ParamName}");
+}
 Console.WriteLine();
 
 Console.WriteLine("Done! All signing examples completed successfully.");

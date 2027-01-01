@@ -73,7 +73,7 @@ KeyStoreAlgorithmId[] signingAlgorithms =
     KeyStoreAlgorithms.Es256Der, KeyStoreAlgorithms.Es256P1363,
     KeyStoreAlgorithms.Es384Der, KeyStoreAlgorithms.Es384P1363,
     KeyStoreAlgorithms.Es512Der, KeyStoreAlgorithms.Es512P1363,
-    KeyStoreAlgorithms.Es256K,
+    KeyStoreAlgorithms.Es256K, KeyStoreAlgorithms.MlDsa87,
 ];
 KeyStoreAlgorithmId[] agreementAlgorithms =
 [
@@ -148,6 +148,14 @@ Console.WriteLine($"  P1363 verifies as P1363: " +
     cryptoProvider.Verify(KeyType.P256, info!.PublicKey, payload, joseSignature, EcdsaSignatureFormat.IeeeP1363));
 Console.WriteLine($"  P1363 verifies as DER:   " +
     cryptoProvider.Verify(KeyType.P256, info.PublicKey, payload, joseSignature, EcdsaSignatureFormat.Der));
+
+// A post-quantum key is used the same way: ask for the algorithm, then sign. Only the sizes change.
+KeyMutationResult postQuantumKey = await store.GenerateAsync(
+    new KeyGenerateRequest(new KeyOperationId(Guid.NewGuid().ToString("N")), "pq-signing-key", KeyType.MlDsa87));
+byte[] postQuantumSignature = await store.SignAsync(
+    new KeySignRequest("pq-signing-key", postQuantumKey.Info.InstanceId, KeyStoreAlgorithms.MlDsa87, payload));
+Console.WriteLine($"  ml-dsa-87   → {postQuantumSignature.Length} bytes, verifies: " +
+    cryptoProvider.Verify(KeyType.MlDsa87, postQuantumKey.Info.PublicKey, payload, postQuantumSignature));
 
 // An unadvertised combination is refused before any backend work — never
 // downgraded to a "close enough" curve, hash, or encoding.

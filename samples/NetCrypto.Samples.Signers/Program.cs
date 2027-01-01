@@ -35,7 +35,8 @@ ISigner pairSigner = new KeyPairSigner(keyPair, crypto);
 
 Console.WriteLine($"  KeyType:   {pairSigner.KeyType}");
 // MultibasePublicKey is the multicodec-prefixed, base58btc encoding used
-// by did:key and verification methods ("z6Mk..." marks Ed25519).
+// by did:key and verification methods ("z6Mk..." marks Ed25519). Only ML-DSA-87
+// keys are base64url instead ("u...").
 Console.WriteLine($"  Multibase: {pairSigner.MultibasePublicKey}");
 
 var sig1 = await pairSigner.SignAsync(message);

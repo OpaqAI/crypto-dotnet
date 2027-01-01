@@ -136,6 +136,37 @@ Check(unsupported is ArgumentException { ParamName: "jwk" } && unsupported.GetTy
         && unsupported.Message == otherUnsupported?.Message,
     "unsupported curve -> ArgumentException naming 'jwk', the same message whatever the 'crv'");
 
+// -------------------------------------------------------
+// 7. ML-DSA-87 — kty "AKP" (RFC 9964)
+// -------------------------------------------------------
+// A post-quantum key uses other members. 'kty' is "AKP", 'alg' is
+// required and says what the key is for, and the key bytes are in
+// 'pub' and 'priv' instead of 'x' and 'd'. There is no 'crv'.
+Console.WriteLine("=== 7. ML-DSA-87: kty AKP, alg, pub and priv ===");
+
+var mlDsa = keyGen.Generate(KeyType.MlDsa87);
+var mlDsaPublicJwk = mlDsa.ToPublicJwk();
+Console.WriteLine($"  public:  kty={mlDsaPublicJwk.Kty}, alg={mlDsaPublicJwk.Alg}, pub={mlDsaPublicJwk.Pub[..12]}... ({mlDsaPublicJwk.Pub.Length} characters)");
+Check(mlDsaPublicJwk.Kty == "AKP" && mlDsaPublicJwk.Alg == "ML-DSA-87" && mlDsaPublicJwk.Priv == null, "ML-DSA-87 maps to AKP/ML-DSA-87, without 'priv'");
+
+var (mlDsaType, mlDsaBytes) = JwkConverter.ExtractPublicKey(mlDsaPublicJwk);
+Check(mlDsaType == KeyType.MlDsa87 && mlDsaBytes.AsSpan().SequenceEqual(mlDsa.PublicKey), "AKP round-trip preserves type and bytes");
+
+// 'priv' is the 32-byte seed. To import a private JWK, decode that
+// member and let the generator derive the public key from it. Never
+// take the public key from 'pub' and the private key from 'priv'
+// without checking that they belong together (RFC 9964 §7.4).
+var mlDsaPrivateJwk = mlDsa.ToPrivateJwk();
+var mlDsaImported = keyGen.FromPrivateKey(KeyType.MlDsa87, Base64Url.Decode(mlDsaPrivateJwk.Priv));
+Check(mlDsaPrivateJwk.D == null && mlDsaImported.PublicKey.AsSpan().SequenceEqual(mlDsaBytes), "the seed in 'priv' gives the key in 'pub'");
+
+// Another 'alg' is refused. ML-KEM-1024 keys have no JWK form here yet:
+// that registration is still a draft.
+var otherAlgorithm = new JsonWebKey { Kty = "AKP", Alg = "ML-DSA-65", Pub = mlDsaPublicJwk.Pub };
+var refusedAlgorithm = Refusal(() => JwkConverter.ExtractPublicKey(otherAlgorithm));
+Console.WriteLine($"  alg ML-DSA-65: {Describe(refusedAlgorithm)}");
+Check(refusedAlgorithm is ArgumentException { ParamName: "jwk" }, "another AKP algorithm -> ArgumentException naming 'jwk'");
+
 Console.WriteLine();
 Console.WriteLine("Done! All JWK conversion examples completed successfully.");
 return 0;

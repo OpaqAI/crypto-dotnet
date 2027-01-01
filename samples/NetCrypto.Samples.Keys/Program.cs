@@ -31,8 +31,8 @@ foreach (var keyType in Enum.GetValues<KeyType>())
     // The codec mapping must round-trip, otherwise encoded keys could not be decoded back.
     Check(KeyTypeExtensions.FromMulticodec(codec) == keyType, $"{keyType}: multicodec round-trips");
     // Generated public keys always come out in the canonical stored length
-    // (raw for Edwards/Montgomery keys, compressed SEC1 for NIST/secp256k1, and the
-    // 1568-byte encapsulation key for ML-KEM-1024).
+    // (raw for Edwards/Montgomery keys, compressed SEC1 for NIST/secp256k1, the
+    // 1568-byte encapsulation key for ML-KEM-1024, and 2592 bytes for ML-DSA-87).
     Check(keyType.IsValidKeyLength(pair.PublicKey.Length), $"{keyType}: canonical public key length");
 }
 Console.WriteLine();
@@ -50,7 +50,8 @@ Console.WriteLine($"  KeyType:           {ed25519.KeyType}");
 Console.WriteLine($"  PublicKey (hex):   {Convert.ToHexString(ed25519.PublicKey)}");
 Console.WriteLine($"  PrivateKey:        (kept secret, {ed25519.PrivateKey.Length} bytes)");
 // MultibasePublicKey = base58btc("z") of multicodec-prefix + raw public key.
-// This is the wire format DID documents and did:key identifiers use.
+// This is the wire format DID documents and did:key identifiers use. ML-DSA-87 keys
+// are the exception: theirs is base64url("u"), as did:key requires for that type.
 Console.WriteLine($"  MultibasePublicKey: {ed25519.MultibasePublicKey}");
 Check(ed25519.MultibasePublicKey.StartsWith("z6Mk"), "Ed25519 multibase starts with z6Mk");
 
@@ -202,8 +203,8 @@ var hybrid = (byte[])ethUncompressed.Clone();
 hybrid[0] = (byte)((ethUncompressed[^1] & 1) == 0 ? 0x06 : 0x07); // the prefix states Y's parity
 Console.WriteLine($"  Hybrid (0x{hybrid[0]:X2}) secp256k1: {KeyType.Secp256k1.IsValidEcPoint(hybrid)}");
 Check(!KeyType.Secp256k1.IsValidEcPoint(hybrid), "hybrid secp256k1 encoding rejected");
-// Ed25519 and X25519 are not point-checked here (validation is length-only),
-// so for them the check returns true.
+// Ed25519, X25519 and ML-DSA-87 are not point-checked here (validation is length-only),
+// so for a key of the right length the check returns true.
 Check(KeyType.Ed25519.IsValidEcPoint(ed25519.PublicKey), "Ed25519 skips point validation");
 // A value outside the enum (from an unchecked cast or a stored integer) is a fault in the
 // call, not an answer about the key: it throws ArgumentException naming keyType rather than
