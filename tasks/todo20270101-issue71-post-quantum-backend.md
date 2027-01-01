@@ -131,7 +131,7 @@ second adversarial pass**. They are covered by the tests and the mutation runs a
 | L4. The missing-assembly test covered two of six operations | Covers all six |
 | L5. Three inaccurate statements in the timing review | Corrected |
 | L6. Windows support was out of date | Confirmed on Microsoft's pages and corrected. Issue #71 has the old statement. The decision does not change, because macOS has no support |
-| L7. The hidden compile assets were untested; a silent upgrade was undocumented | Test added, and both documents say it |
+| L7. The hidden compile assets were untested; a silent upgrade was undocumented | Test added. What the documents then said was too broad; the external review below corrected it |
 
 What it tried without success is listed in the pull request.
 
@@ -146,6 +146,16 @@ What it tried without success is listed in the pull request.
 Linux, which is now two legs. One test of #86 read the operating systems from the old matrix, and now reads
 them from the legs. The package with the new dependency passes #86's contents check. Nothing under `src/` or
 `tests/` changed in the merge. The pull request has the run on the merged revision.
+
+### External review at `aea051a` (2027-01-01)
+
+The reviewer asked to hold the merge, with three points. All three were right.
+
+| Point | Answer |
+|---|---|
+| 1. The adversarial pass covers `1b4ee34`, and `201e40e` changed product code after it | A second pass on the final product code, recorded below |
+| 2. "NuGet moves them to 2.7.0 without a warning" is only true if the other package's range allows 2.7.0 | Restored 16 sample consumers with SDK 10.0.405. `[2.6.2]` and `[2.6.2,2.7.0)` give NU1608, which fails with `TreatWarningsAsErrors`. An older central version with transitive pinning gives NU1109. The CHANGELOG and FR-24 now say so, and PRD §8 limits "not breaking" to the public API |
+| 3. `continue-on-error` on the RID step passed every test | The step's exact keys are pinned. The same gap existed for the samples and the API coverage check, and both are covered now. Other tests already covered the package checks and `release-checks`. 27 changes to a copy of `build.yml` all fail the tests; before, 11 of them passed |
 
 ### Not done
 

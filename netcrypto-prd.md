@@ -1905,11 +1905,22 @@ FR-20, which runs the vectors on each of the five RIDs.
 
 **What a consumer gets.** One more assembly of 5.2 MB, which takes a minimal published app from 18.0 MB to
 23.1 MB. Trimming and Native AOT work without new warnings: an app that does not use the seam keeps none of
-it, and a trimmed app that does keeps 0.24 MB. A project that references an older `BouncyCastle.Cryptography`
-directly gets NuGet's downgrade error NU1605 and must move to 2.7.0 or later. If only its other packages
-need an older version, NuGet moves them to 2.7.0 without a warning. The dependency is a minimum, so an
-application can also run a later version than the one reviewed here. The legacy
-`Portable.BouncyCastle` package can stay, because NetCrypto does not expose the types both packages define.
+it, and a trimmed app that does keeps 0.24 MB. The dependency is a minimum, so an application can also run a
+later version than the one reviewed here. The legacy `Portable.BouncyCastle` package can stay, because
+NetCrypto does not expose the types both packages define.
+
+An application that already uses an older `BouncyCastle.Cryptography` can fail to restore (tried with SDK
+10.0.405):
+
+| The application has | Result |
+|---|---|
+| A direct reference to an older version | Error NU1605 |
+| An older central version, with central package management and transitive pinning | Error NU1109 |
+| Another package whose range includes 2.7.0, such as `2.6.2` (a minimum) | 2.7.0, no warning |
+| Another package whose range excludes 2.7.0, such as `[2.6.2]` or `[2.6.2,2.7.0)` | 2.7.0 with warning NU1608. An error with `TreatWarningsAsErrors` |
+
+The first two must move to 2.7.0 or later. For the others, the consumer has to check the range the other
+package supports. With NU1608, 2.7.0 is outside what that package's author allowed.
 
 The timing and FIPS 140-3 review is in the appendix
 [Post-quantum backend review](#appendix--post-quantum-backend-review).
@@ -2274,8 +2285,9 @@ Key agreement in `CapableInMemoryKeyStore` reports a provider's `CryptographicEx
 public key itself, so a custom provider that accepted more peer keys than `DefaultCryptoProvider` no
 longer receives them (FR-7b). ([#110](https://github.com/OpaqAI/crypto-dotnet/issues/110))
 
-FR-24 adds a dependency and no public API, so it is not breaking by itself. Nothing public uses the backend
-until #70, so a 3.0.0 released before #70 would carry a dependency no consumer can reach.
+FR-24 adds no public API and changes none. Its dependency can still make the restore of an application that
+already uses BouncyCastle fail (FR-24, "What a consumer gets"). Nothing public uses the backend until #70,
+so a 3.0.0 released before #70 would carry a dependency no consumer can reach.
 ([#71](https://github.com/OpaqAI/crypto-dotnet/issues/71))
 
 `2.0.0` is a major release, so its breaking changes need no exception. Those that still apply are:
