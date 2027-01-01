@@ -117,7 +117,7 @@ public sealed record KeyStoreCapability(
     /// <inheritdoc cref="KeyStoreCapability" />
     /// <remarks>
     /// <para>
-    /// The <c>init</c> accessor also re-validates the operation–algorithm pairing against the
+    /// The <c>init</c> accessor also re-validates the operation and algorithm together against the
     /// current <see cref="Algorithm"/>: mutating the operation alone must not leave an algorithm
     /// on a Generate/Import/SignDigest capability, or strip the one a
     /// Sign/KeyAgreement capability requires. A consequence is that a <c>with</c> expression cannot change

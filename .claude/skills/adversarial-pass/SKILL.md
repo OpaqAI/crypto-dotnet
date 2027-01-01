@@ -1,6 +1,6 @@
 ---
 name: adversarial-pass
-description: Run the independent adversarial exploitation pass that AGENTS.md requires before any security-relevant change is declared done. Use when you have finished implementing a change to crypto, key handling, signing, key stores, codecs, the FFI boundary, or any wrapper/delegation over them — and before saying "done". Also use when auditing existing boundary code.
+description: Run the independent adversarial exploitation pass that AGENTS.md requires before any security-relevant change is declared done. Use when you have finished implementing a change to crypto, key handling, signing, key stores, codecs, or any wrapper/delegation over them — and before saying "done". Also use when auditing existing boundary code.
 ---
 
 # Adversarial pass
@@ -12,7 +12,7 @@ own round-trip tests prove the feature *works*; they do not prove it *cannot be 
 
 Any security-relevant change. In this repository that is almost everything under `src/`:
 crypto providers, key generation and the key model, signers and key stores, JWK conversion,
-codecs, KDFs, AEADs, and the native FFI.
+codecs, KDFs, and AEADs.
 
 **Triviality is not a waiver.** "Thin wrapper", "just delegates", "no new crypto", "it only
 exposes a constant" describes where the new *surface* is, not where the *risk* is. A wrapper
@@ -50,13 +50,13 @@ fed bad inputs certifies input handling, not boundary integrity.
 - **Boundary values.** Empty vs. 1-byte; zero scalars; curve-order boundaries (`n-1`, `n/2`,
   `n/2+1`); very large inputs (1 MB); embedded nulls.
 - **Success ≠ validity.** Check whether an operation that returns successfully actually
-  guarantees what the caller assumes. BBS `proof_gen` does not pre-validate the signature —
-  the real gate is `VerifyProof`.
+  guarantees what the caller assumes. `Secp256k1Recoverable.RecoverPublicKey` returns a key for
+  a signature nobody vouches for — the real gate is comparing that key with the expected one.
 
 ## Attack checklist — delegating and wrapping types
 
 Required whenever the change wraps or delegates across a trust boundary (`IKeyStore`, an HSM
-or KMS, an injected provider, the FFI). These three families are what an input-guard sweep
+or KMS, an injected provider). These three families are what an input-guard sweep
 structurally cannot find — see NFR-6.
 
 - **State mutation under a live handle.** Delete the delegated-to entity and recreate it with

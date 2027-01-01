@@ -35,8 +35,7 @@ Originating in NetCrypto or one of its dependencies, from any public method and 
 
 `IndexOutOfRangeException` · `NullReferenceException` · `System.FormatException` ·
 `OverflowException` · `KeyNotFoundException` (where not the documented contract) · any backend
-or platform type (`Nethermind.Crypto.Bls+BlsException`, NSec's `FormatException`, a platform
-`CryptographicException` from EC import)
+or platform type (NSec's `FormatException`, a platform `CryptographicException` from EC import)
 
 All must become `ArgumentException` / `ArgumentNullException` with the parameter name — or a
 documented `false` return for verify-style methods. `CryptographicException` is reserved for
@@ -57,8 +56,8 @@ callback throws.
 
 1. **Enumerate the surface.** Every public method that accepts caller bytes, a length, an
    index, or a string to parse.
-2. **Guard before the hand-off.** For anything forwarding bytes to a third-party, native, or
-   platform backend, validate length and other cheap invariants *before* the call, and map any
+2. **Guard before the hand-off.** For anything forwarding bytes to a third-party or platform
+   backend, validate length and other cheap invariants *before* the call, and map any
    residual backend exception to `ArgumentException(paramName)`. Trace size arithmetic,
    allocations, and copies as well as explicit throws when an acceptance criterion covers
    every argument fault.
@@ -95,4 +94,4 @@ Run this sweep after any verbatim migration, **before** declaring the phase done
 
 - Output-side validation at a trust boundary is NFR-6 — see the `adversarial-pass` skill.
 - Variable-length outputs: size buffers from an upper bound and add a large-end regression
-  test, per FR-5.
+  test.
