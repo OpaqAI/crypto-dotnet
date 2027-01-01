@@ -33,9 +33,9 @@ public static class EcPointValidator
     /// <summary>
     /// Throws <see cref="CryptographicException"/> if <paramref name="x"/> and <paramref name="y"/>
     /// do not represent a valid public-key point on the curve for <paramref name="keyType"/>.
-    /// For Ed25519, X25519, <see cref="KeyType.Bls12381G1"/> and <see cref="KeyType.Bls12381G2"/>,
-    /// which have no SEC1 point, the call is a no-op whatever the coordinates. A
-    /// <paramref name="keyType"/> outside the enum throws <see cref="ArgumentException"/>.
+    /// For Ed25519 and X25519, which have no SEC1 point, the call is a no-op whatever the
+    /// coordinates. A <paramref name="keyType"/> outside the enum throws
+    /// <see cref="ArgumentException"/>.
     /// </summary>
     /// <param name="keyType">An EC key type (P-256, P-384, P-521, or secp256k1).</param>
     /// <param name="x">Big-endian X coordinate. Zero-pads accepted.</param>
@@ -65,8 +65,6 @@ public static class EcPointValidator
                 break;
             case KeyType.Ed25519:
             case KeyType.X25519:
-            case KeyType.Bls12381G1:
-            case KeyType.Bls12381G2:
                 // No SEC1 point to validate: a no-op, unchanged.
                 break;
             default:

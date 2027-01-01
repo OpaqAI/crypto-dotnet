@@ -18,7 +18,6 @@ public static class KeyTypeExtensions
         KeyType.P256 or KeyType.Secp256k1 => 32,
         KeyType.P384 => 48,
         KeyType.P521 => 66,
-        KeyType.Bls12381G1 or KeyType.Bls12381G2 => 32,
         _ => throw new ArgumentException($"Unsupported key type: {keyType}", nameof(keyType)),
     };
 
@@ -30,8 +29,6 @@ public static class KeyTypeExtensions
         [KeyType.P384] = Multicodec.P384Pub,
         [KeyType.P521] = Multicodec.P521Pub,
         [KeyType.Secp256k1] = Multicodec.Secp256k1Pub,
-        [KeyType.Bls12381G1] = Multicodec.Bls12381G1Pub,
-        [KeyType.Bls12381G2] = Multicodec.Bls12381G2Pub,
     };
 
     private static readonly Dictionary<ulong, KeyType> KeyTypeByCode =
@@ -66,8 +63,6 @@ public static class KeyTypeExtensions
         KeyType.P384 => length == 49,       // compressed SEC1 point
         KeyType.P521 => length == 67,       // compressed SEC1 point (1 + 66, ceil(521/8) = 66)
         KeyType.Secp256k1 => length == 33,  // compressed SEC1 point
-        KeyType.Bls12381G1 => length == 48,
-        KeyType.Bls12381G2 => length == 96,
         _ => throw new ArgumentException($"Unsupported key type: {keyType}", nameof(keyType)),
     };
 
@@ -78,10 +73,10 @@ public static class KeyTypeExtensions
     /// A recognized uncompressed input has prefix <c>0x04</c> and the curve's required length
     /// (65, 97, or 133 bytes) for P-256, P-384, P-521 or secp256k1. The method validates the point
     /// and returns a new compressed array. For any other input to a key type in the enum,
-    /// including compressed input, the SEC1 infinity encoding, and every key of type Ed25519,
-    /// X25519, <see cref="KeyType.Bls12381G1"/> or <see cref="KeyType.Bls12381G2"/>, the method
-    /// returns the caller's original array without validating it. <paramref name="publicKey"/> is
-    /// checked for <c>null</c> before <paramref name="keyType"/> is checked.
+    /// including compressed input, the SEC1 infinity encoding, and every key of type Ed25519 or
+    /// X25519, the method returns the caller's original array without validating it.
+    /// <paramref name="publicKey"/> is checked for <c>null</c> before <paramref name="keyType"/> is
+    /// checked.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="publicKey"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">A recognized uncompressed point is invalid, naming
@@ -98,7 +93,7 @@ public static class KeyTypeExtensions
             KeyType.P521 => publicKey.Length == 133 ? NormalizeNistPoint(keyType, publicKey, 66) : publicKey,
             KeyType.Secp256k1 => publicKey.Length == 65 ? NormalizeSecp256k1Point(publicKey) : publicKey,
             // No SEC1 point encoding to compress: returned as given.
-            KeyType.Ed25519 or KeyType.X25519 or KeyType.Bls12381G1 or KeyType.Bls12381G2 => publicKey,
+            KeyType.Ed25519 or KeyType.X25519 => publicKey,
             _ => throw new ArgumentException($"Unsupported key type: {keyType}", nameof(keyType)),
         };
     }
@@ -115,9 +110,8 @@ public static class KeyTypeExtensions
     /// <returns>The uncompressed SEC1 encoding, 65/97/133 bytes with a 0x04 prefix.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="publicKey"/> is null. Checked
     /// before <paramref name="keyType"/>.</exception>
-    /// <exception cref="ArgumentException"><paramref name="keyType"/> is Ed25519, X25519,
-    /// <see cref="KeyType.Bls12381G1"/> or <see cref="KeyType.Bls12381G2"/>, which have no SEC1 point
-    /// encoding, or is outside the enum, naming <paramref name="keyType"/>; or
+    /// <exception cref="ArgumentException"><paramref name="keyType"/> is Ed25519 or X25519, which
+    /// have no SEC1 point encoding, or is outside the enum, naming <paramref name="keyType"/>; or
     /// <paramref name="publicKey"/> has an invalid length/prefix or is not a point on the curve,
     /// naming <paramref name="publicKey"/>.</exception>
     public static byte[] ToUncompressed(this KeyType keyType, byte[] publicKey)
@@ -130,7 +124,7 @@ public static class KeyTypeExtensions
             KeyType.P384 => ToUncompressedNist(keyType, publicKey, ECCurve.NamedCurves.nistP384, 48),
             KeyType.P521 => ToUncompressedNist(keyType, publicKey, ECCurve.NamedCurves.nistP521, 66),
             KeyType.Secp256k1 => ToUncompressedSecp256k1(publicKey),
-            KeyType.Ed25519 or KeyType.X25519 or KeyType.Bls12381G1 or KeyType.Bls12381G2 => throw new ArgumentException(
+            KeyType.Ed25519 or KeyType.X25519 => throw new ArgumentException(
                 $"Key type {keyType} has no SEC1 point encoding to decompress.", nameof(keyType)),
             _ => throw new ArgumentException($"Unsupported key type: {keyType}", nameof(keyType)),
         };
@@ -147,19 +141,10 @@ public static class KeyTypeExtensions
     /// 65 for secp256k1), the grammar <see cref="ToUncompressed"/> accepts. A hybrid encoding
     /// (prefix <c>0x06</c> or <c>0x07</c>) returns <c>false</c> even when it encodes a point on the
     /// curve.</description></item>
-    /// <item><description><see cref="KeyType.Bls12381G1"/> (48 bytes) and
-    /// <see cref="KeyType.Bls12381G2"/> (96 bytes): the canonical compressed encoding of a point in
-    /// the prime-order subgroup other than the identity, as draft-irtf-cfrg-bbs-signatures-10
-    /// §4.2.4.6 (<c>octets_to_pubkey</c>) and <c>KeyValidate</c> in draft-irtf-cfrg-bls-signature
-    /// require. Any other length returns <c>false</c>.</description></item>
     /// <item><description>Ed25519 and X25519: returns <c>true</c> for a 32-byte encoding and
     /// <c>false</c> for other lengths. This is a length check.</description></item>
     /// </list>
-    /// A <c>null</c> key returns <c>false</c> for the EC and BLS12-381 types. For the BLS12-381
-    /// types the check runs in the native blst library that Nethermind.Crypto.Bls ships. If that
-    /// package cannot initialize — blst is missing or cannot be loaded, or the application has set
-    /// its own <c>DllImport</c> resolver for that assembly — the resulting
-    /// <see cref="TypeInitializationException"/> is thrown rather than reported as <c>false</c>.
+    /// A <c>null</c> key returns <c>false</c> for the EC types.
     /// <para>
     /// A <paramref name="keyType"/> outside the enum is a fault in the call, not an answer about
     /// the bytes: it throws <see cref="ArgumentException"/>, never returns <c>false</c>. The key type
@@ -182,14 +167,6 @@ public static class KeyTypeExtensions
             case KeyType.X25519:
                 ArgumentNullException.ThrowIfNull(rawKey);
                 return keyType.IsValidKeyLength(rawKey.Length);
-
-            // Outside any catch-all: the BLS check answers for every input. It throws only when
-            // Nethermind.Crypto.Bls cannot initialize (blst missing or not loadable, or the host has
-            // already set a DllImport resolver for that assembly) — an environment fault that must
-            // not be reported as "this key is invalid".
-            case KeyType.Bls12381G1:
-            case KeyType.Bls12381G2:
-                return rawKey is not null && BlsPublicKeyValidator.Problem(keyType, rawKey) is null;
 
             case KeyType.P256:
                 return IsValidNistPoint(rawKey, ECCurve.NamedCurves.nistP256);

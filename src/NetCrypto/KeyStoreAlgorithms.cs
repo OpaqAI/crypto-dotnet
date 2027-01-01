@@ -7,9 +7,8 @@ namespace NetCrypto;
 /// <remarks>
 /// <para>
 /// A store advertises these through <see cref="KeyStoreCapability.Algorithm"/> and a caller
-/// selects one through <see cref="KeySignRequest.Algorithm"/>,
-/// <see cref="KeyAgreementRequest.Algorithm"/>, or
-/// <see cref="KeyBbsSignRequest.Algorithm"/>. An identifier a store does not advertise is
+/// selects one through <see cref="KeySignRequest.Algorithm"/> or
+/// <see cref="KeyAgreementRequest.Algorithm"/>. An identifier a store does not advertise is
 /// refused with <see cref="KeyStoreError.Unsupported"/> before any backend work — never
 /// silently downgraded to a different curve, hash, or encoding.
 /// </para>
@@ -17,7 +16,7 @@ namespace NetCrypto;
 /// Encoding is part of the identifier, not a separate knob, which is what makes
 /// <see cref="EcdsaSignatureFormat"/> reachable for a key that never leaves its store.
 /// secp256k1 deliberately has no DER variant: its signatures are always fixed-width 64-byte
-/// compact <c>R‖S</c>. Ed25519 and BLS wire formats are fixed by their algorithms.
+/// compact <c>R‖S</c>. The Ed25519 wire format is fixed by its algorithm.
 /// </para>
 /// <para>
 /// This list is not exhaustive for third-party stores. A backend is free to advertise
@@ -57,16 +56,6 @@ public static class KeyStoreAlgorithms
     /// </summary>
     public static KeyStoreAlgorithmId Es256K { get; } = new("es256k");
 
-    /// <summary>BLS12-381 basic signature with the public key in G1. Key type: <see cref="KeyType.Bls12381G1"/>.</summary>
-    public static KeyStoreAlgorithmId Bls12381G1Basic { get; } = new("bls12381g1-basic");
-
-    /// <summary>
-    /// BLS12-381 basic signature with the public key in G2. Key type:
-    /// <see cref="KeyType.Bls12381G2"/>. This is <em>plain BLS signing</em>, never advertised
-    /// or accepted as BBS — see <see cref="BbsBls12381Sha256"/>.
-    /// </summary>
-    public static KeyStoreAlgorithmId Bls12381G2Basic { get; } = new("bls12381g2-basic");
-
     /// <summary>Raw X25519 ECDH — returns the shared secret Z, no KDF. Key type: <see cref="KeyType.X25519"/>.</summary>
     public static KeyStoreAlgorithmId EcdhX25519 { get; } = new("ecdh-x25519");
 
@@ -78,19 +67,6 @@ public static class KeyStoreAlgorithms
 
     /// <summary>Raw P-521 ECDH — returns the 66-byte shared secret Z, no KDF. Key type: <see cref="KeyType.P521"/>.</summary>
     public static KeyStoreAlgorithmId EcdhP521 { get; } = new("ecdh-p521");
-
-    /// <summary>
-    /// BBS multi-message signature over BLS12-381-SHA-256
-    /// (draft-irtf-cfrg-bbs-signatures-10) — 80-byte signature. Key type:
-    /// <see cref="KeyType.Bls12381G2"/>, matching <see cref="BbsCiphersuite.Bls12381Sha256"/>.
-    /// </summary>
-    public static KeyStoreAlgorithmId BbsBls12381Sha256 { get; } = new("bbs-bls12381-sha256");
-
-    /// <summary>Blind BBS draft-05 holder binding with BLS12-381-SHA-256 and an 80-byte signature.</summary>
-    public static KeyStoreAlgorithmId BbsBlindBls12381Sha256 { get; } = new("bbs-blind-bls12381-sha256-draft05");
-
-    /// <summary>BBS Per Verifier Linkability draft-05 with the BLS12-381 SHA-256 ciphersuite.</summary>
-    public static KeyStoreAlgorithmId BbsPseudonymBls12381Sha256 { get; } = new("bbs-nym-bls12381-sha256-draft05");
 }
 
 /// <summary>
@@ -121,15 +97,10 @@ internal static class KeyStoreAlgorithmTable
         // secp256k1 ignores the format flag in the provider and always emits compact R‖S,
         // which is what IeeeP1363 names; recording it here keeps the table honest.
         new(KeyStoreAlgorithms.Es256K, KeyType.Secp256k1, KeyStoreOperation.Sign, EcdsaSignatureFormat.IeeeP1363),
-        new(KeyStoreAlgorithms.Bls12381G1Basic, KeyType.Bls12381G1, KeyStoreOperation.Sign, EcdsaSignatureFormat.Der),
-        new(KeyStoreAlgorithms.Bls12381G2Basic, KeyType.Bls12381G2, KeyStoreOperation.Sign, EcdsaSignatureFormat.Der),
         new(KeyStoreAlgorithms.EcdhX25519, KeyType.X25519, KeyStoreOperation.KeyAgreement, EcdsaSignatureFormat.Der),
         new(KeyStoreAlgorithms.EcdhP256, KeyType.P256, KeyStoreOperation.KeyAgreement, EcdsaSignatureFormat.Der),
         new(KeyStoreAlgorithms.EcdhP384, KeyType.P384, KeyStoreOperation.KeyAgreement, EcdsaSignatureFormat.Der),
         new(KeyStoreAlgorithms.EcdhP521, KeyType.P521, KeyStoreOperation.KeyAgreement, EcdsaSignatureFormat.Der),
-        new(KeyStoreAlgorithms.BbsBls12381Sha256, KeyType.Bls12381G2, KeyStoreOperation.BbsSign, EcdsaSignatureFormat.Der),
-        new(KeyStoreAlgorithms.BbsBlindBls12381Sha256, KeyType.Bls12381G2, KeyStoreOperation.BbsBlindSign, EcdsaSignatureFormat.Der),
-        new(KeyStoreAlgorithms.BbsPseudonymBls12381Sha256, KeyType.Bls12381G2, KeyStoreOperation.BbsPseudonymSign, EcdsaSignatureFormat.Der),
     ];
 
     private static readonly Dictionary<string, KeyStoreAlgorithmSpec> ById =
@@ -163,10 +134,6 @@ internal static class KeyStoreAlgorithmTable
         "es384-p1363" => new(96, Exact: true),
         "es512-p1363" => new(132, Exact: true),
         "es256k" => new(64, Exact: true),
-        // Signature and public key live in opposite groups: a G1 public key pairs with a
-        // 96-byte G2 signature, and a G2 public key with a 48-byte G1 signature.
-        "bls12381g1-basic" => new(96, Exact: true),
-        "bls12381g2-basic" => new(48, Exact: true),
         // DER is variable-width, so only an upper bound applies: 72, 104 and 141 bytes.
         "es256-der" => new(MaxDerEcdsaSignatureLength(32), Exact: false),
         "es384-der" => new(MaxDerEcdsaSignatureLength(48), Exact: false),
@@ -181,7 +148,7 @@ internal static class KeyStoreAlgorithmTable
     /// signatures <see cref="DefaultCryptoProvider"/> can refuse for being a DER spelling of a
     /// valid <c>(r, s)</c> other than the canonical one (issue #83). Read by identifier, not by
     /// <see cref="KeyStoreAlgorithmSpec.Format"/>, which this table also sets to
-    /// <see cref="EcdsaSignatureFormat.Der"/> for Ed25519 and BLS, whose providers ignore it.
+    /// <see cref="EcdsaSignatureFormat.Der"/> for Ed25519, whose provider ignores it.
     /// <see cref="CapableInMemoryKeyStore"/> and <see cref="KeyInstanceSigner"/> both read it, so
     /// their messages for a signature that does not verify name a DER cause for the same
     /// identifiers and for no others.

@@ -6,7 +6,7 @@ namespace NetCrypto;
 /// <see cref="ISigner"/>, abstracting over <see cref="Secp256k1Recoverable.Sign"/> so that
 /// HSM/key-store-held keys can produce EVM signatures too. The digest is signed as-is: no
 /// hashing is applied by the implementation. In this library the capability is secp256k1-only
-/// (Ed25519 and BLS signatures have no recovery-id concept).
+/// (Ed25519 signatures have no recovery-id concept).
 /// </summary>
 /// <remarks>
 /// <para>

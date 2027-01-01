@@ -20,9 +20,6 @@ public enum KeyStoreOperation
     /// <summary>Perform ECDH against a stored key and return the raw shared secret Z.</summary>
     KeyAgreement,
 
-    /// <summary>Produce a BBS multi-message signature with a stored BLS12-381 G2 key.</summary>
-    BbsSign,
-
     /// <summary>
     /// Sign a caller-supplied 32-byte digest as-is with a stored secp256k1 key, producing a
     /// <see cref="RecoverableSignature"/>: a 64-byte low-S <c>R‖S</c> and the raw recovery id.
@@ -31,12 +28,6 @@ public enum KeyStoreOperation
     /// <see cref="ICapableKeyStore.SignDigestAsync(KeySignDigestRequest, CancellationToken)"/>.
     /// </summary>
     SignDigest,
-
-    /// <summary>Blind-sign a holder commitment with a stored BLS12-381 G2 key.</summary>
-    BbsBlindSign,
-
-    /// <summary>Sign a draft-05 BBS pseudonym commitment and issuer contribution.</summary>
-    BbsPseudonymSign,
 }
 
 /// <summary>
@@ -55,9 +46,7 @@ public enum KeyStoreOperation
 /// <param name="Operation">The operation this capability describes.</param>
 /// <param name="Algorithm">
 /// The algorithm identifier, which also binds the observable encoding. Required for
-/// <see cref="KeyStoreOperation.Sign"/>, <see cref="KeyStoreOperation.KeyAgreement"/>, and
-/// <see cref="KeyStoreOperation.BbsSign"/>, <see cref="KeyStoreOperation.BbsBlindSign"/> and
-/// <see cref="KeyStoreOperation.BbsPseudonymSign"/>; must be <c>null</c> for
+/// <see cref="KeyStoreOperation.Sign"/> and <see cref="KeyStoreOperation.KeyAgreement"/>; must be <c>null</c> for
 /// <see cref="KeyStoreOperation.Generate"/>, <see cref="KeyStoreOperation.Import"/>, and
 /// <see cref="KeyStoreOperation.SignDigest"/>, which select no algorithm.
 /// </param>
@@ -67,11 +56,7 @@ public enum KeyStoreOperation
 /// <see cref="KeyStoreOperation.Generate"/> and <see cref="KeyStoreOperation.Import"/>;
 /// <see cref="KeySignRequest.Data"/> for <see cref="KeyStoreOperation.Sign"/>;
 /// <see cref="KeyAgreementRequest.PeerPublicKey"/> for
-/// <see cref="KeyStoreOperation.KeyAgreement"/>; the total of all
-/// <see cref="KeyBbsSignRequest.Messages"/> plus <see cref="KeyBbsSignRequest.Header"/> for
-/// <see cref="KeyStoreOperation.BbsSign"/>; that same byte count plus the commitment and its proof for
-/// <see cref="KeyStoreOperation.BbsBlindSign"/>; and the messages, header, commitment and issuer
-/// entropy for <see cref="KeyStoreOperation.BbsPseudonymSign"/>. Also bounds <see cref="KeySignDigestRequest.Digest32"/> for
+/// <see cref="KeyStoreOperation.KeyAgreement"/>; and <see cref="KeySignDigestRequest.Digest32"/> for
 /// <see cref="KeyStoreOperation.SignDigest"/>, which is always exactly 32 bytes, so a
 /// <see cref="KeyStoreOperation.SignDigest"/> capability carries exactly 32. Always positive and
 /// finite — neither <c>null</c> nor zero is available to mean "unbounded", because an unbounded
@@ -135,7 +120,7 @@ public sealed record KeyStoreCapability(
     /// The <c>init</c> accessor also re-validates the operation–algorithm pairing against the
     /// current <see cref="Algorithm"/>: mutating the operation alone must not leave an algorithm
     /// on a Generate/Import/SignDigest capability, or strip the one a
-    /// Sign/KeyAgreement/BbsSign capability requires. A consequence is that a <c>with</c> expression cannot change
+    /// Sign/KeyAgreement capability requires. A consequence is that a <c>with</c> expression cannot change
     /// <see cref="Operation"/> and <see cref="Algorithm"/> across that divide in either order —
     /// construct a new capability instead.
     /// </para>
@@ -232,10 +217,9 @@ public sealed record KeyStoreCapability(
 
     private static KeyStoreAlgorithmId? ValidateAlgorithm(KeyStoreOperation operation, KeyStoreAlgorithmId? algorithm)
     {
-        // Sign, KeyAgreement and the BBS operations name an algorithm; Generate, Import and SignDigest
-        // select none, so for them the identifier must be absent.
-        var required = operation is KeyStoreOperation.Sign or KeyStoreOperation.KeyAgreement
-            or KeyStoreOperation.BbsSign or KeyStoreOperation.BbsBlindSign or KeyStoreOperation.BbsPseudonymSign;
+        // Sign and KeyAgreement name an algorithm; Generate, Import and SignDigest select none, so for
+        // them the identifier must be absent.
+        var required = operation is KeyStoreOperation.Sign or KeyStoreOperation.KeyAgreement;
         if (required && algorithm is null)
             throw new ArgumentException($"Operation {operation} requires an algorithm identifier.", nameof(algorithm));
         if (!required && algorithm is not null)
@@ -381,10 +365,8 @@ public sealed record KeyStoreCapabilitySet(string Revision, IReadOnlyList<KeySto
 /// </summary>
 /// <remarks>
 /// Backends support different curves, operations, and encodings depending on how they are
-/// configured — an HSM partition without BLS, a KMS account without X25519. Without discovery
-/// the first sign or generate is the probe, and it fails at runtime in production. This
-/// generalizes the one capability probe NetCrypto already had,
-/// <see cref="IBbsCryptoProvider.IsAvailable"/>.
+/// configured — an HSM partition without secp256k1, a KMS account without X25519. Without
+/// discovery the first sign or generate is the probe, and it fails at runtime in production.
 /// </remarks>
 public interface IKeyStoreCapabilityProvider
 {

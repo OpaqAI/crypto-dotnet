@@ -14,8 +14,7 @@ public static class JwkConverter
     /// For EC key types the point is checked as the exceptions below describe, and <c>x</c> and
     /// <c>y</c> are always written at the curve's full coordinate width, leading zero bytes
     /// included (RFC 7518 §6.2.1.2–3), so <see cref="ExtractPublicKey"/> accepts the JWK. For OKP keys
-    /// the converter checks the encoding length: 32 bytes for Ed25519 and X25519, 48 for
-    /// BLS12-381 G1, or 96 for BLS12-381 G2. BLS point validation takes place on extraction.
+    /// (Ed25519 and X25519) the converter checks that the encoding is 32 bytes.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="publicKey"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException"><paramref name="keyType"/> is outside the enum, naming
@@ -35,8 +34,6 @@ public static class JwkConverter
         {
             KeyType.Ed25519 => CreateOkpJwk(keyType, "Ed25519", publicKey),
             KeyType.X25519 => CreateOkpJwk(keyType, "X25519", publicKey),
-            KeyType.Bls12381G1 => CreateOkpJwk(keyType, "BLS12381G1", publicKey),
-            KeyType.Bls12381G2 => CreateOkpJwk(keyType, "BLS12381G2", publicKey),
             KeyType.P256 => CreateEcJwk("P-256", publicKey),
             KeyType.P384 => CreateEcJwk("P-384", publicKey),
             KeyType.P521 => CreateEcJwk("P-521", publicKey),
@@ -127,12 +124,6 @@ public static class JwkConverter
     /// This is an encoding length check. Any algorithm-specific validation happens when the key is used.
     /// </para>
     /// <para>
-    /// <b>BLS12-381 keys</b> (OKP, <c>crv</c> <c>BLS12381G1</c> or <c>BLS12381G2</c>) are validated as
-    /// <see cref="IKeyGenerator.FromPublicKey"/> validates them: <c>x</c> must be the canonical
-    /// compressed encoding (48 or 96 bytes) of a point in the prime-order subgroup other than the
-    /// identity. Anything else is an <see cref="ArgumentException"/>.
-    /// </para>
-    /// <para>
     /// <b>Unsupported key type or curve.</b> An unsupported <c>kty</c>, or a <c>crv</c> that its
     /// <c>kty</c> does not support, is reported by naming the supported values; the message does not
     /// repeat the JWK's text. A later message that names the curve, such as the refusal of a coordinate,
@@ -144,10 +135,8 @@ public static class JwkConverter
     /// <exception cref="ArgumentNullException"><paramref name="jwk"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">A coordinate is missing or malformed, an EC <c>x</c> or
     /// <c>y</c> is not exactly the curve's coordinate width (empty, shorter or longer), the key type or curve is
-    /// unsupported, an Ed25519 or X25519 <c>x</c> has the wrong length, or a BLS12-381 <c>x</c> is invalid.
+    /// unsupported, or an Ed25519 or X25519 <c>x</c> has the wrong length.
     /// Each names <paramref name="jwk"/>.</exception>
-    /// <exception cref="TypeInitializationException">The default BLS validator reached the native
-    /// point check and Nethermind.Crypto.Bls could not initialize, for example because blst could not load.</exception>
     public static (KeyType KeyType, byte[] PublicKey) ExtractPublicKey(JsonWebKey jwk)
     {
         ArgumentNullException.ThrowIfNull(jwk);
@@ -166,23 +155,11 @@ public static class JwkConverter
             {
                 "Ed25519" => KeyType.Ed25519,
                 "X25519" => KeyType.X25519,
-                "BLS12381G1" => KeyType.Bls12381G1,
-                "BLS12381G2" => KeyType.Bls12381G2,
                 _ => throw new ArgumentException(
-                    "Unsupported OKP curve; expected one of Ed25519, X25519, BLS12381G1, BLS12381G2.", nameof(jwk))
+                    "Unsupported OKP curve; expected one of Ed25519, X25519.", nameof(jwk))
             };
             var publicKey = DecodeBase64UrlCoordinate(jwk.X, "x");
-            if (keyType is KeyType.Bls12381G1 or KeyType.Bls12381G2)
-            {
-                // Match FromPublicKey's length, encoding, point and subgroup checks.
-                if (BlsPublicKeyValidator.Problem(keyType, publicKey) is { } problem)
-                    throw new ArgumentException($"JWK 'x' is not a valid {crv} public key: {problem}.", nameof(jwk));
-            }
-            else
-            {
-                RequireOkpKeyLength(keyType, publicKey.Length, nameof(jwk));
-            }
-
+            RequireOkpKeyLength(keyType, publicKey.Length, nameof(jwk));
             return (keyType, publicKey);
         }
 

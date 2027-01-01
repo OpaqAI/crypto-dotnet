@@ -3,14 +3,13 @@ using System.Numerics;
 using System.Security.Cryptography;
 using NBitcoin.Secp256k1;
 using NSec.Cryptography;
-using Bls = Nethermind.Crypto.Bls;
 using SHA256 = System.Security.Cryptography.SHA256;
 
 namespace NetCrypto;
 
 /// <summary>
 /// Default implementation of <see cref="ICryptoProvider"/> supporting Ed25519, X25519,
-/// P-256, P-384, P-521, secp256k1, and BLS12-381 G1/G2.
+/// P-256, P-384, P-521, and secp256k1.
 /// </summary>
 public sealed class DefaultCryptoProvider : ICryptoProvider
 {
@@ -29,7 +28,6 @@ public sealed class DefaultCryptoProvider : ICryptoProvider
             KeyType.P384 => SignEcDsa(privateKey, data, ECCurve.NamedCurves.nistP384, HashAlgorithmName.SHA384, ecFormat),
             KeyType.P521 => SignEcDsa(privateKey, data, ECCurve.NamedCurves.nistP521, HashAlgorithmName.SHA512, ecFormat),
             KeyType.Secp256k1 => SignSecp256k1(privateKey, data),
-            KeyType.Bls12381G1 or KeyType.Bls12381G2 => SignBls(keyType, privateKey, data),
             // A member that cannot sign has its own arm, so the default is reached only by a value
             // outside the enum. Both raise the same exception (#113).
             KeyType.X25519 => throw RawKeyGuard.UnsupportedOperation(keyType, KeyStoreOperation.Sign),
@@ -54,7 +52,6 @@ public sealed class DefaultCryptoProvider : ICryptoProvider
             KeyType.Secp256k1 => VerifySecp256k1(publicKey, data, signature),
             KeyType.X25519 => throw new ArgumentException(
                 "X25519 is a key agreement algorithm, not a verification algorithm.", nameof(keyType)),
-            KeyType.Bls12381G1 or KeyType.Bls12381G2 => VerifyBls(keyType, publicKey, data, signature),
             _ => throw new ArgumentException($"Unsupported key type for verification: {keyType}", nameof(keyType))
         };
     }
@@ -100,7 +97,7 @@ public sealed class DefaultCryptoProvider : ICryptoProvider
             KeyType.P384 => DeriveNistSharedSecret(privateKey, publicKey, ECCurve.NamedCurves.nistP384),
             KeyType.P521 => DeriveNistSharedSecret(privateKey, publicKey, ECCurve.NamedCurves.nistP521),
             // As in Sign: the members that cannot agree have their own arm.
-            KeyType.Ed25519 or KeyType.Secp256k1 or KeyType.Bls12381G1 or KeyType.Bls12381G2 =>
+            KeyType.Ed25519 or KeyType.Secp256k1 =>
                 throw RawKeyGuard.UnsupportedOperation(keyType, KeyStoreOperation.KeyAgreement),
             _ => throw RawKeyGuard.UnsupportedOperation(keyType, KeyStoreOperation.KeyAgreement)
         };
@@ -358,7 +355,7 @@ public sealed class DefaultCryptoProvider : ICryptoProvider
         // Reject an out-of-range scalar up front. A correctly-sized D that is 0 or >= the curve
         // order n is not a valid private key; without this it would fail at ImportParameters time
         // with the same opaque platform CryptographicException. Normalizing it to a
-        // parameter-named ArgumentException matches the BLS/secp256k1 paths (NFR-3 consistency).
+        // parameter-named ArgumentException matches the secp256k1 path (NFR-3 consistency).
         // Compared as fixed-length big-endian bytes rather than through BigInteger, which would
         // put an unwipeable copy of the private scalar on the managed heap (issue #17).
         if (!IsScalarInRange(privateKey, EcCurveOrderBytes(curve)))
@@ -621,110 +618,5 @@ public sealed class DefaultCryptoProvider : ICryptoProvider
         SHA256.HashData(data, hash);
 
         return pubKey.SigVerify(sig, hash);
-    }
-
-    // --- BLS12-381 (Nethermind.Crypto.Bls) ---
-
-    // BLS DSTs per ciphersuite (draft-irtf-cfrg-bls-signatures).
-    // The G_ suffix in the DST name indicates which group the hash-to-curve targets:
-    //   G2 DST → hash-to-G2 → sig in G2 (96 bytes), pubkey in G1 (48 bytes) → KeyType.Bls12381G1
-    //   G1 DST → hash-to-G1 → sig in G1 (48 bytes), pubkey in G2 (96 bytes) → KeyType.Bls12381G2
-    private static readonly byte[] BlsDstG2 = "BLS_SIG_BLS12381G2_XMD:SHA-256_SSWU_RO_NUL_"u8.ToArray();
-    private static readonly byte[] BlsDstG1 = "BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_NUL_"u8.ToArray();
-
-    private static byte[] SignBls(KeyType keyType, ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> data)
-    {
-        // Nethermind's SecretKey.FromBendian throws BlsException on a wrong-length or otherwise
-        // invalid (zero / out-of-range) scalar; convert both to a parameter-named
-        // ArgumentException so bad input never leaks a backend exception type (NFR-3).
-        Span<byte> storage = stackalloc byte[32];
-        try
-        {
-            var sk = new Bls.SecretKey(storage);
-            RawKeyGuard.LoadBlsSecretKey(sk, privateKey);
-            if (keyType == KeyType.Bls12381G1)
-            {
-                // G1 public key variant: signature lives in G2 → use G2 DST
-                var msgPoint = new Bls.P2();
-                msgPoint.HashTo(data, BlsDstG2, ReadOnlySpan<byte>.Empty);
-                var sig = msgPoint.SignWith(sk);
-                return sig.Compress();
-            }
-            else
-            {
-                // G2 public key variant: signature lives in G1 → use G1 DST
-                var msgPoint = new Bls.P1();
-                msgPoint.HashTo(data, BlsDstG1, ReadOnlySpan<byte>.Empty);
-                var sig = msgPoint.SignWith(sk);
-                return sig.Compress();
-            }
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(storage);
-        }
-    }
-
-    private static bool VerifyBls(KeyType keyType, ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature)
-    {
-        int keyLength = keyType == KeyType.Bls12381G1 ? 48 : 96;
-        int signatureLength = keyType == KeyType.Bls12381G1 ? 96 : 48;
-        if (publicKey.Length != keyLength || signature.Length != signatureLength)
-            return false;
-
-        // blst reads the encoding flags again after managed validation. Keep both inputs
-        // stable from the compression-bit check through native decoding.
-        Span<byte> keyBytes = stackalloc byte[keyLength];
-        Span<byte> signatureBytes = stackalloc byte[signatureLength];
-        publicKey.CopyTo(keyBytes);
-        signature.CopyTo(signatureBytes);
-        if ((keyBytes[0] & 0x80) == 0 || (signatureBytes[0] & 0x80) == 0)
-            return false;
-
-        try
-        {
-            if (keyType == KeyType.Bls12381G1)
-            {
-                // G1 public key, G2 signature → G2 DST
-                var pk = new Bls.P1Affine();
-                pk.Decode(keyBytes);
-                var sig = new Bls.P2Affine();
-                sig.Decode(signatureBytes);
-
-                if (!pk.InGroup() || !sig.InGroup())
-                    return false;
-
-                var pairing = new Bls.Pairing(true, BlsDstG2);
-                var err = pairing.Aggregate(pk, sig, data, ReadOnlySpan<byte>.Empty);
-                if (err != Bls.ERROR.SUCCESS)
-                    return false;
-
-                pairing.Commit();
-                return pairing.FinalVerify(default);
-            }
-            else
-            {
-                // G2 public key, G1 signature → G1 DST
-                var pk = new Bls.P2Affine();
-                pk.Decode(keyBytes);
-                var sig = new Bls.P1Affine();
-                sig.Decode(signatureBytes);
-
-                if (!pk.InGroup() || !sig.InGroup())
-                    return false;
-
-                var pairing = new Bls.Pairing(true, BlsDstG1);
-                var err = pairing.Aggregate(pk, sig, data, ReadOnlySpan<byte>.Empty);
-                if (err != Bls.ERROR.SUCCESS)
-                    return false;
-
-                pairing.Commit();
-                return pairing.FinalVerify(default);
-            }
-        }
-        catch (Bls.BlsException)
-        {
-            return false;
-        }
     }
 }

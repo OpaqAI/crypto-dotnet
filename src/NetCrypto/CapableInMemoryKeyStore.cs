@@ -24,14 +24,14 @@ namespace NetCrypto;
 /// every member; a mutation ledger keyed
 /// by <c>(namespace, kind, operation id)</c> holding a canonical request fingerprint next to
 /// each receipt; <see cref="TransferableKeyMaterial"/> acceptance with pinned-buffer
-/// zeroization; the ECDSA encoding identifiers wired through the format-bearing
+/// zeroization; and the ECDSA encoding identifiers wired through the format-bearing
 /// <see cref="ICryptoProvider.Sign(KeyType, ReadOnlySpan{byte}, ReadOnlySpan{byte}, EcdsaSignatureFormat)"/>
-/// overload; and BBS advertised only when the process can actually perform it.
+/// overload.
 /// </para>
 /// <para>
-/// For signing and key agreement, each injected provider receives a temporary copy of the private key. The
+/// For signing and key agreement, the injected provider receives a temporary copy of the private key. The
 /// store wipes that copy on success or failure and keeps the stored key isolated from writes.
-/// Provider-backed signing (including BBS) and agreement require the raw key length: 48 bytes
+/// Provider-backed signing and agreement require the raw key length: 48 bytes
 /// for P-384, 66 for P-521 and 32 for the other supported types. For a supported operation, a different
 /// length is rejected before provider invocation and reported as
 /// <see cref="KeyStoreError.Unavailable"/>. Every key this store holds was generated or imported
@@ -42,7 +42,7 @@ namespace NetCrypto;
 /// place, and the store checks its result like any other.
 /// </para>
 /// <para>
-/// Request-based signing, BBS signing, and agreement report provider argument faults naming
+/// Request-based signing and agreement report provider argument faults naming
 /// <c>privateKey</c> and provider-thrown <see cref="KeyStoreException"/> instances as
 /// <see cref="KeyStoreError.Unavailable"/> with no outer retry hint. The original exception is
 /// retained for diagnosis. For agreement, a provider argument fault naming <c>publicKey</c>
@@ -58,7 +58,7 @@ namespace NetCrypto;
 /// <para>
 /// <b>Cancellation.</b> Discovery, the queries (both <see cref="GetInfoAsync(string, CancellationToken)"/>
 /// overloads, <see cref="GetMutationOutcomeAsync"/> and <see cref="ListKeysAsync"/>), signing,
-/// recoverable digest signing, BBS signing, key agreement, and signer creation
+/// recoverable digest signing, key agreement, and signer creation
 /// (<see cref="CreateSignerAsync(string, KeyInstanceId, KeyStoreAlgorithmId, CancellationToken)"/>)
 /// check the token after the checks the store makes on the call itself (arguments, store disposal, algorithm, capability, input bounds) and
 /// before they copy the input for the provider, read a stored key, generate a key, or invoke a
@@ -101,27 +101,19 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
     internal const int MaxAliasBytes = 512;
     internal const int MaxSignInputBytes = 1024 * 1024;
     internal const int MaxAgreementInputBytes = 256;
-    internal const int MaxBbsInputBytes = DefaultBbsCryptoProvider.DefaultMaxBbsInputBytes;
-    internal const int MaxBbsMessageCount = 4096;
 
     /// <summary>The <see cref="KeyStoreOperation.SignDigest"/> bound: a digest is always exactly 32 bytes.</summary>
     internal const int MaxDigestInputBytes = 32;
 
-    // The configured provider determines which stable BBS capability snapshot the store uses.
-    private static readonly KeyStoreCapabilitySet CapabilitiesWithBbs = BuildCapabilities(bbsAvailable: true, blindBbsAvailable: false);
-    private static readonly KeyStoreCapabilitySet CapabilitiesWithBlindBbs = BuildCapabilities(bbsAvailable: true, blindBbsAvailable: true);
-    private static readonly KeyStoreCapabilitySet CapabilitiesWithPseudonyms =
-        BuildCapabilities(bbsAvailable: true, blindBbsAvailable: true, pseudonymsAvailable: true);
-    private static readonly KeyStoreCapabilitySet CapabilitiesWithoutBbs = BuildCapabilities(bbsAvailable: false, blindBbsAvailable: false);
+    // Every store advertises the same capabilities, whichever providers it was given.
+    private static readonly KeyStoreCapabilitySet Capabilities = BuildCapabilities();
 
     private readonly InMemoryKeyStoreBackend _backend;
     private readonly bool _ownsBackend;
     private readonly KeyStoreNamespaceId _namespaceId;
     private readonly IKeyGenerator _keyGenerator;
     private readonly ICryptoProvider _cryptoProvider;
-    private readonly IBbsCryptoProvider? _bbsProvider;
     private readonly TimeProvider _timeProvider;
-    private readonly KeyStoreCapabilitySet _capabilities;
     private volatile bool _disposed;
 
     /// <summary>
@@ -132,9 +124,6 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
     /// generator could.
     /// </summary>
     internal Action<KeyPair>? OwnedCopyCreated { get; init; }
-
-    // Test hook for observing the lifetime of the store-owned issuance snapshot.
-    internal Action<byte[]>? IssuerEntropyCopied { get; init; }
 
     /// <summary>
     /// Test hook: replaces the producer
@@ -152,16 +141,10 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
     /// </summary>
     /// <param name="keyGenerator">Used to mint keys for <see cref="KeyStoreOperation.Generate"/>.</param>
     /// <param name="cryptoProvider">Used for signing and key agreement.</param>
-    /// <param name="bbsProvider">
-    /// Used for <see cref="KeyStoreOperation.BbsSign"/>. When <c>null</c>, or when its
-    /// <see cref="IBbsCryptoProvider.IsAvailable"/> is <c>false</c>, BBS is simply not
-    /// advertised and BBS requests are refused with <see cref="KeyStoreError.Unsupported"/>.
-    /// </param>
     /// <exception cref="ArgumentNullException">A required dependency is <c>null</c>.</exception>
-    public CapableInMemoryKeyStore(
-        IKeyGenerator keyGenerator, ICryptoProvider cryptoProvider, IBbsCryptoProvider? bbsProvider = null)
+    public CapableInMemoryKeyStore(IKeyGenerator keyGenerator, ICryptoProvider cryptoProvider)
         : this(new InMemoryKeyStoreBackend(), new KeyStoreNamespaceId(DefaultNamespaceValue),
-            keyGenerator, cryptoProvider, bbsProvider, timeProvider: null, ownsBackend: true)
+            keyGenerator, cryptoProvider, timeProvider: null, ownsBackend: true)
     {
     }
 
@@ -177,7 +160,6 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
     /// <param name="namespaceId">The least-privilege scope this instance may touch.</param>
     /// <param name="keyGenerator">Used to mint keys for <see cref="KeyStoreOperation.Generate"/>.</param>
     /// <param name="cryptoProvider">Used for signing and key agreement.</param>
-    /// <param name="bbsProvider">Used for <see cref="KeyStoreOperation.BbsSign"/>; may be <c>null</c>.</param>
     /// <param name="timeProvider">
     /// Supplies the timestamps on mutation receipts. Defaults to
     /// <see cref="TimeProvider.System"/>. Read at most once per request-based mutation call, under
@@ -199,9 +181,8 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
         KeyStoreNamespaceId namespaceId,
         IKeyGenerator keyGenerator,
         ICryptoProvider cryptoProvider,
-        IBbsCryptoProvider? bbsProvider = null,
         TimeProvider? timeProvider = null)
-        : this(backend, namespaceId, keyGenerator, cryptoProvider, bbsProvider, timeProvider, ownsBackend: false)
+        : this(backend, namespaceId, keyGenerator, cryptoProvider, timeProvider, ownsBackend: false)
     {
     }
 
@@ -210,7 +191,6 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
         KeyStoreNamespaceId namespaceId,
         IKeyGenerator keyGenerator,
         ICryptoProvider cryptoProvider,
-        IBbsCryptoProvider? bbsProvider,
         TimeProvider? timeProvider,
         bool ownsBackend)
     {
@@ -219,22 +199,8 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
         _cryptoProvider = cryptoProvider ?? throw new ArgumentNullException(nameof(cryptoProvider));
         KeyStoreIdentifier.Require(namespaceId.Value, nameof(namespaceId), "namespace id");
         _namespaceId = namespaceId;
-        _bbsProvider = bbsProvider;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _ownsBackend = ownsBackend;
-        // BBS is advertised only when this store can both produce and independently verify the
-        // result. Asking the injected producer to verify its own output is not an integrity check:
-        // a provider that fabricates a signature can bless it too. In the supported no-native
-        // mode the reference store therefore omits BBS even when a third-party producer reports
-        // itself available; a real adapter may advertise it when it supplies its own independent
-        // trust path outside this reference implementation.
-        _capabilities = bbsProvider switch
-        {
-            DefaultBbsCryptoProvider { IsPseudonymAvailable: true } => CapabilitiesWithPseudonyms,
-            DefaultBbsCryptoProvider { IsHolderBindingAvailable: true } => CapabilitiesWithBlindBbs,
-            { IsAvailable: true } when BbsVerificationProvider.IsAvailable => CapabilitiesWithBbs,
-            _ => CapabilitiesWithoutBbs,
-        };
     }
 
     /// <inheritdoc />
@@ -247,7 +213,7 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ct.ThrowIfCancellationRequested();
-        return Task.FromResult(_capabilities);
+        return Task.FromResult(Capabilities);
     }
 
     // ---------------------------------------------------------------- mutations
@@ -702,7 +668,7 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
     /// algorithm is reported
     /// ahead of a cancelled token; that the key's type matches the algorithm is checked once the
     /// key is read. A stored public key the signer cannot verify against (for an EC key type, not a
-    /// valid SEC1 point on the curve; for Ed25519 or BLS12-381, a length its type does not allow) is
+    /// valid SEC1 point on the curve; for Ed25519, a length its type does not allow) is
     /// reported as <see cref="KeyStoreError.Unavailable"/>. Generate and import store only the
     /// canonical public key they derived from the private key, so this guards the store's own state.
     /// </remarks>
@@ -745,234 +711,6 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
             }
 
             return Task.FromResult(signer);
-        }
-    }
-
-    /// <inheritdoc />
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled before the store read the key, including while the call waited for the store's lock; or the provider threw it after <paramref name="ct"/> was cancelled. An invalid request, including any message in it, a store or backend disposed before the store read the key, including while the call waited for the lock, reports its own fault first.</exception>
-    public Task<byte[]> SignBbsAsync(KeyBbsSignRequest request, CancellationToken ct = default) =>
-        SignBbsCore(request, KeyStoreOperation.BbsSign, default, ct);
-
-    /// <inheritdoc />
-    public Task<byte[]> SignBbsBlindAsync(KeyBbsBlindSignRequest request, CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        if (request.CommitmentWithProof.Length != DefaultBbsCryptoProvider.HolderBindingCommitmentLength)
-            throw new ArgumentException("A blind BBS holder commitment and proof must be 144 bytes.", nameof(request));
-        return SignBbsCore(new KeyBbsSignRequest(request.Alias, request.InstanceId, request.Algorithm,
-            request.Messages, request.Header), KeyStoreOperation.BbsBlindSign, request.CommitmentWithProof, ct);
-    }
-
-    /// <inheritdoc />
-    public Task<byte[]> SignBbsPseudonymAsync(KeyBbsPseudonymSignRequest request, CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        if (request.Profile is not (BbsPseudonymProfile.Pseudonym or BbsPseudonymProfile.HolderBindingPseudonym))
-            throw new ArgumentException("The pseudonym profile is unsupported.", nameof(request));
-        if (request.CommitmentWithProof.Length != DefaultBbsCryptoProvider.PseudonymCommitmentLength(request.Profile))
-            throw new ArgumentException("The commitment length does not match the pseudonym profile.", nameof(request));
-        if (request.IssuerEntropy.Length != DefaultBbsCryptoProvider.PseudonymEntropyLength)
-            throw new ArgumentException("Issuer entropy must contain 32 bytes.", nameof(request));
-        return SignBbsCore(new KeyBbsSignRequest(request.Alias, request.InstanceId, request.Algorithm,
-            request.Messages, request.Header), KeyStoreOperation.BbsPseudonymSign, request.CommitmentWithProof,
-            ct, request.Profile, request.IssuerEntropy);
-    }
-
-    private Task<byte[]> SignBbsCore(KeyBbsSignRequest request, KeyStoreOperation keyOperation,
-        ReadOnlyMemory<byte> commitmentWithProof, CancellationToken ct,
-        BbsPseudonymProfile profile = default, ReadOnlyMemory<byte> issuerEntropy = default)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        var (requestType, inputDescription) = keyOperation switch
-        {
-            KeyStoreOperation.BbsBlindSign =>
-                (nameof(KeyBbsBlindSignRequest), "blind BBS message, header and commitment input"),
-            KeyStoreOperation.BbsPseudonymSign =>
-                (nameof(KeyBbsPseudonymSignRequest), "BBS pseudonym message, header, commitment and issuer entropy input"),
-            _ => (nameof(KeyBbsSignRequest), "BBS message and header input"),
-        };
-        ArgumentNullException.ThrowIfNull(request.Messages, nameof(request));
-        KeyStoreIdentifier.RequireAlias(request.Alias, MaxAliasBytes, nameof(request), $"{requestType}.{nameof(KeyBbsSignRequest.Alias)}");
-        KeyStoreIdentifier.Require(request.InstanceId.Value, nameof(request), $"{requestType}.{nameof(KeyBbsSignRequest.InstanceId)}");
-
-        // Read Count exactly once, and check it here — before the capability lookup, so an
-        // argument fault stays an argument fault rather than being masked by "unsupported" on a
-        // platform that cannot do BBS at all (NFR-3: validate the caller's input first). The
-        // count needs its own bound: Messages is a caller-supplied list whose Count is untrusted
-        // (it may lie in either direction), the snapshot allocates from it, and MaxInputBytes
-        // cannot help because a count of zero-byte messages stays "within" any byte bound — an
-        // absurd Count must fail here, never as an OutOfMemoryException at the allocation.
-        // Zero is not absurd: an empty message set is valid BBS input (draft-10 §3.5.1), signed
-        // over the header alone, and takes the same path as any other request from here on.
-        int count;
-        try
-        {
-            count = request.Messages.Count;
-        }
-        catch (Exception ex)
-        {
-            throw new ArgumentException(
-                $"{requestType}.{nameof(KeyBbsSignRequest.Messages)} has an unreadable Count property.",
-                nameof(request), ex);
-        }
-        if (count < 0)
-            throw new ArgumentException(
-                $"{requestType}.{nameof(KeyBbsSignRequest.Messages)} reports a negative Count ({count}).",
-                nameof(request));
-        if (count > MaxBbsMessageCount)
-            throw new ArgumentException(
-                $"A BBS signature covers at most {MaxBbsMessageCount} messages in this store, got {count}.",
-                nameof(request));
-        ObjectDisposedException.ThrowIf(_disposed, this);
-
-        var spec = ResolveAlgorithm(request.Algorithm, keyOperation, nameof(request),
-            $"{requestType}.{nameof(KeyBbsSignRequest.Algorithm)}");
-        var capability = RequireCapability(spec.KeyType, keyOperation, spec.Algorithm);
-
-        // Bound before copying. A 32 MiB message must not allocate a second 32 MiB buffer merely
-        // to discover that it violates the advertised 1 MiB limit. Messages is a caller-supplied
-        // IReadOnlyList, so read Count once and each indexed element once; an indexer that cannot
-        // honor its own Count is malformed request shape, not a leaked IndexOutOfRangeException.
-        long total = (long)request.Header.Length + commitmentWithProof.Length + issuerEntropy.Length;
-        RequireWithinBound(total, capability.MaxInputBytes, nameof(request), inputDescription);
-
-        var messages = new byte[count][];
-        for (var i = 0; i < count; i++)
-        {
-            ReadOnlyMemory<byte> message;
-            try
-            {
-                message = request.Messages[i];
-            }
-            catch (Exception ex)
-            {
-                throw new ArgumentException(
-                    $"{requestType}.{nameof(KeyBbsSignRequest.Messages)} does not contain " +
-                    $"the {count} elements reported by its Count property.", nameof(request), ex);
-            }
-
-            // Sum in a long before the copy. Count is capped at 4096, so even int-sized elements
-            // cannot overflow long; the check stops reading the list at the first excess.
-            total += message.Length;
-            RequireWithinBound(total, capability.MaxInputBytes, nameof(request), inputDescription);
-            messages[i] = message.ToArray();
-        }
-
-        // After the whole message list has been validated, before the header snapshot and the
-        // provider's copies.
-        ThrowIfDisposedOrCancelled(ct);
-
-        var header = request.Header.ToArray();
-        if (keyOperation is KeyStoreOperation.BbsBlindSign or KeyStoreOperation.BbsPseudonymSign)
-        {
-            var entropyCopy = issuerEntropy.ToArray();
-            try
-            {
-                if (keyOperation == KeyStoreOperation.BbsPseudonymSign)
-                    IssuerEntropyCopied?.Invoke(entropyCopy);
-                return Task.FromResult(SignBlindBbsCore(request, spec, messages, header, commitmentWithProof.ToArray(),
-                    profile, entropyCopy, ct));
-            }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(entropyCopy);
-            }
-        }
-
-        // The producing provider receives its own deep copy. byte[] elements remain mutable even
-        // when exposed through IReadOnlyList<byte[]>; sharing them with the independent verifier
-        // would let a hostile provider rewrite the payload, sign the rewrite, and pass the
-        // return-path check against its own altered bytes.
-        var providerMessages = new byte[count][];
-        for (var i = 0; i < count; i++)
-            providerMessages[i] = messages[i].ToArray();
-        // The header gets the same treatment, for the same reason (NFR-6.3): the provider sees it
-        // as a read-only span, but the array behind a span can be written to through
-        // MemoryMarshal just as the array behind a ReadOnlyMemory can be recovered. Verifying
-        // against the buffer the provider was handed would check its rewrite, not the request —
-        // and over an empty message list the header is the whole signed statement. This stops a
-        // provider that writes to what it was handed; it cannot stop one that does address
-        // arithmetic from there to this method's own snapshot (FR-7b rule 11).
-        var providerHeader = (byte[])header.Clone();
-
-        var bbs = _bbsProvider
-            ?? throw new KeyStoreException(KeyStoreError.Unsupported, "This store has no BBS provider configured.");
-
-        using var operation = OperationScope.Enter();
-        lock (_backend.Gate)
-        {
-            ThrowIfDisposedOrCancelled(ct);
-            var entry = RequireEntry(request.Alias, request.InstanceId);
-            RequireKeyMatchesAlgorithm(entry, spec);
-
-            var signature = RouteToProvider(
-                entry.KeyPair, KeyStoreOperation.BbsSign,
-                privateKey => bbs.Sign(privateKey, providerMessages, providerHeader),
-                nameof(request),
-                "BBS signing",
-                ct,
-                // The store validates the shape of the messages and header before forwarding them.
-                callerInputParameterName: null);
-
-            var checkedSignature = CheckedResult(signature, BbsSignatureLength, "BBS signature");
-
-            // NFR-6.2 for the BBS path, with the same trust separation as the ECDSA path. The
-            // capability gate guarantees this independent verifier is available before any BBS
-            // request reaches here; there is deliberately no same-provider fallback.
-            bool verified;
-            try
-            {
-                verified = BbsVerificationProvider.Verify(
-                    entry.Info.PublicKey, checkedSignature, messages, header);
-            }
-            catch (Exception ex)
-            {
-                throw new KeyStoreException(
-                    KeyStoreError.Unavailable,
-                    "The BBS provider returned a signature that could not be checked against the public " +
-                    $"key this store advertises for alias '{entry.Info.Alias}'.", ex);
-            }
-
-            if (!verified)
-                throw new KeyStoreException(
-                    KeyStoreError.Unavailable,
-                    "The BBS provider returned a signature that does not verify under the public key this " +
-                    $"store advertises for alias '{entry.Info.Alias}'.");
-
-            return Task.FromResult(checkedSignature);
-        }
-    }
-
-    private byte[] SignBlindBbsCore(KeyBbsSignRequest request, KeyStoreAlgorithmSpec spec,
-        byte[][] messages, byte[] header, byte[] commitmentWithProof,
-        BbsPseudonymProfile profile, byte[] issuerEntropy, CancellationToken ct)
-    {
-        // Blind signing uses the built-in producer. The holder verifies the signature on
-        // receipt, and the store independently checks the issuer key before issuing.
-        var bbs = (DefaultBbsCryptoProvider)_bbsProvider!;
-        using var operation = OperationScope.Enter();
-        lock (_backend.Gate)
-        {
-            ThrowIfDisposedOrCancelled(ct);
-            var entry = RequireEntry(request.Alias, request.InstanceId);
-            RequireKeyMatchesAlgorithm(entry, spec);
-            var pseudonym = spec.Operation == KeyStoreOperation.BbsPseudonymSign;
-            var signature = RouteToProvider(entry.KeyPair, spec.Operation,
-                privateKey =>
-                {
-                    if (!DefaultBbsCryptoProvider.MatchesIssuerPublicKey(privateKey, entry.Info.PublicKey))
-                    {
-                        throw new CryptographicException(
-                            $"The stored BBS private key does not match the public key advertised for alias '{entry.Info.Alias}'.");
-                    }
-
-                    return spec.Operation == KeyStoreOperation.BbsBlindSign
-                        ? bbs.SignHolderBinding(privateKey, commitmentWithProof, messages, header)
-                        : bbs.SignPseudonym(privateKey, profile, commitmentWithProof, issuerEntropy, messages, header);
-                },
-                nameof(request), pseudonym ? "BBS pseudonym signing" : "blind BBS signing", ct, nameof(commitmentWithProof),
-                alternateCallerInputParameterName: nameof(issuerEntropy));
-            return CheckedResult(signature, BbsSignatureLength, pseudonym ? "BBS pseudonym signature" : "blind BBS signature");
         }
     }
 
@@ -1045,12 +783,9 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
 
     // ---------------------------------------------------------------- internals
 
-    private const int BbsSignatureLength = 80;
-
     // Verification oracles for the NFR-6 return-path check. Deliberately NOT the injected
-    // providers: a provider that produced a forged signature would happily verify it too.
+    // provider: one that produced a forged signature would happily verify it too.
     private static readonly DefaultCryptoProvider VerificationProvider = new();
-    private static readonly DefaultBbsCryptoProvider BbsVerificationProvider = new();
     private static readonly DefaultKeyGenerator KeyVerificationGenerator = new();
 
     // Replacement fallback would encode every unpaired surrogate — and U+FFFD itself — to the
@@ -1416,10 +1151,10 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
         return now;
     }
 
-    private KeyStoreCapability RequireCapability(
+    private static KeyStoreCapability RequireCapability(
         KeyType keyType, KeyStoreOperation operation, KeyStoreAlgorithmId? algorithm)
     {
-        return _capabilities.Find(keyType, operation, algorithm)
+        return Capabilities.Find(keyType, operation, algorithm)
             ?? throw new KeyStoreException(
                 KeyStoreError.Unsupported,
                 $"This store does not advertise {operation} for {keyType}" +
@@ -1517,12 +1252,10 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
     /// <see cref="ArgumentException"/> to cover off-curve and low-order peer points.
     /// Signing operations report this exception as a backend failure.
     /// </param>
-    /// <param name="alternateCallerInputParameterName">An additional provider parameter that the
-    /// store should attribute to the request.</param>
     private byte[] RouteToProvider(
         KeyPair keyPair, KeyStoreOperation operation, Func<ReadOnlySpan<byte>, byte[]> use,
         string paramName, string what, CancellationToken ct, string? callerInputParameterName,
-        bool callerSuppliedKeyMaterial = false, string? alternateCallerInputParameterName = null)
+        bool callerSuppliedKeyMaterial = false)
     {
         try
         {
@@ -1538,8 +1271,7 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
         {
             throw;
         }
-        catch (ArgumentException ex) when (ex.ParamName is not null
-            && (ex.ParamName == callerInputParameterName || ex.ParamName == alternateCallerInputParameterName))
+        catch (ArgumentException ex) when (ex.ParamName is not null && ex.ParamName == callerInputParameterName)
         {
             throw new ArgumentException(
                 $"The request is invalid for the stored key's algorithm ({what}).", paramName, ex);
@@ -1654,16 +1386,12 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
     {
         KeyStoreOperation.Sign => MaxSignInputBytes,
         KeyStoreOperation.KeyAgreement => MaxAgreementInputBytes,
-        KeyStoreOperation.BbsSign => MaxBbsInputBytes,
-        KeyStoreOperation.BbsBlindSign => MaxBbsInputBytes,
-        KeyStoreOperation.BbsPseudonymSign => MaxBbsInputBytes,
         _ => throw new ArgumentOutOfRangeException(nameof(operation), operation,
             "Not an operation that selects an algorithm: Generate, Import and SignDigest select none, so no " +
             "algorithm table entry can carry them."),
     };
 
-    private static KeyStoreCapabilitySet BuildCapabilities(
-        bool bbsAvailable, bool blindBbsAvailable, bool pseudonymsAvailable = false)
+    private static KeyStoreCapabilitySet BuildCapabilities()
     {
         var capabilities = new List<KeyStoreCapability>();
 
@@ -1679,8 +1407,6 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
             KeyType.P256,
             KeyType.P384,
             KeyType.Secp256k1,
-            KeyType.Bls12381G1,
-            KeyType.Bls12381G2,
             KeyType.P521,
         ];
         foreach (var keyType in generateAndImport)
@@ -1691,13 +1417,6 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
 
         foreach (var spec in KeyStoreAlgorithmTable.All)
         {
-            // BBS is advertised exactly when the native implementation is loadable — the
-            // generalization of IBbsCryptoProvider.IsAvailable this contract is built on.
-            if ((spec.Operation == KeyStoreOperation.BbsSign && !bbsAvailable) ||
-                (spec.Operation == KeyStoreOperation.BbsBlindSign && !blindBbsAvailable) ||
-                (spec.Operation == KeyStoreOperation.BbsPseudonymSign && !pseudonymsAvailable))
-                continue;
-
             capabilities.Add(new KeyStoreCapability(
                 spec.KeyType, spec.Operation, spec.Algorithm, CapabilityBoundOf(spec.Operation)));
         }
