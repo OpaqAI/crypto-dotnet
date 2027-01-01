@@ -201,7 +201,7 @@ A second adoption item follows for `didcomm-dotnet`: deleting its internal A256G
 1. **XChaCha20-Poly1305 (XC20P)** — include in v1 (requires a libsodium-backed dependency; NSec exposes ChaCha20-Poly1305 but the *X* variant needs checking) or defer until `didcomm-dotnet` confirms it will support the XC20P suite at all? **→ Resolved (PRD, 2026-06-09): in scope for v1.** Inspection of `didcomm-dotnet` showed NSec exposes `AeadAlgorithm.XChaCha20Poly1305` directly (its `XChaCha20Poly1305Aead` is a thin pass-through), so no new dependency is needed and the suite is already in use downstream.
 2. **Recoverable secp256k1 source** — NBitcoin.Secp256k1's recoverable-signature support is the expected path; confirm coverage of recovery-id conventions used by EVM (v ∈ {27, 28} / EIP-155 adjusted) or whether that adjustment belongs in the wallet layer.
 3. **Keccak-256 source** — Nethermind ecosystem implementation vs. a minimal vendored implementation; decide on dependency-weight grounds.
-4. **Release artifacts** — whether they get checksummed/signed.
+4. **Release artifacts** — whether they get checksummed/signed. **→ Resolved (issue #86, 2027-01-01): yes.** From 3.0.0 on, `SHA512SUMS.txt` and both packages have a GitHub build attestation. An SBOM and an author signature are still open (issue #69).
 
 **Risks:**
 

@@ -1,8 +1,8 @@
 # PRD FR-21 / FR-22 — tag-triggered (v*) pack & publish.
 #
-# Packs a single NetCrypto.nupkg, publishes its SHA-256 checksum as a release asset,
-# smoke-tests the packed package on Linux, macOS and Windows, and only then pushes to
-# NuGet (gated on all prior jobs).
+# Packs a single NetCrypto.nupkg, smoke-tests it on Linux, macOS and Windows, attests its
+# SHA-512 digests, and only then pushes it to NuGet and creates the GitHub release. Every job
+# that downloads the package first checks it against the digests in `pack`'s job output.
 name: release
 
 on:
@@ -10,8 +10,8 @@ on:
     tags: ['v*']
 
 # Least privilege at the workflow level: build, test and upload jobs have
-# read-only contents access. Admission also reads workflow runs. Only publish
-# can create the GitHub release or request a NuGet OIDC token.
+# read-only contents access. Admission also reads workflow runs. Only publish can
+# create the GitHub release or get a NuGet key: NuGet's policy requires its environment.
 permissions:
   contents: read
 
@@ -37,6 +37,8 @@ jobs:
     name: pack + checksums
     needs: release-metadata
     runs-on: ubuntu-latest
+    outputs:
+      sha512: ${{ steps.digests.outputs.sha512 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -53,35 +55,32 @@ jobs:
           dotnet pack src/NetCrypto/NetCrypto.csproj --configuration Release -warnaserror \
             -p:NetCryptoVersion="${VERSION}" --output artifacts
 
-      # FR-21: NetCrypto ships no native library of its own. The first check keeps the second
-      # from passing on a listing that could not be read.
-      - name: Check that the package has no runtimes folder
-        shell: bash
-        run: |
-          set -euo pipefail
-          entries=$(unzip -Z1 "artifacts/NetCrypto.${VERSION}.nupkg")
-          echo "${entries}"
-          grep -Fx "lib/net10.0/NetCrypto.dll" <<< "${entries}" > /dev/null || { echo "MISSING lib/net10.0/NetCrypto.dll"; exit 1; }
-          if grep -i "^runtimes/" <<< "${entries}"; then
-            echo "The package must not contain a runtimes folder."
-            exit 1
-          fi
+      - name: Check the package contents
+        run: python3 .github/check-package.py artifacts "${VERSION}"
 
-      - name: SHA-256 checksum (1 entry, FR-21 AC)
+      # NuGet's contentHash leaves out the signature nuget.org adds, so it is the SHA-512 of the
+      # file as packed here. The job output lists all three files that the later jobs use.
+      - name: Write SHA512SUMS.txt and the digests for the later jobs
+        id: digests
         shell: bash
         run: |
           set -euo pipefail
-          (cd artifacts && sha256sum "NetCrypto.${VERSION}.nupkg") > artifacts/SHA256SUMS.txt
-          [ "$(wc -l < artifacts/SHA256SUMS.txt)" -eq 1 ]
-          cat artifacts/SHA256SUMS.txt
+          cd artifacts
+          packages=("NetCrypto.${VERSION}.nupkg" "NetCrypto.${VERSION}.snupkg")
+          content_hash=$(openssl dgst -sha512 -binary "${packages[0]}" | openssl base64 -A)
+          sha512sum -b "${packages[@]}" > SHA512SUMS.txt
+          echo "# NuGet contentHash of NetCrypto ${VERSION}: ${content_hash}" >> SHA512SUMS.txt
+          cat SHA512SUMS.txt
+          digests=$(sha512sum -b "${packages[@]}" SHA512SUMS.txt)
+          printf 'sha512<<EOF\n%s\nEOF\n' "${digests}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package
           path: |
-            artifacts/*.nupkg
-            artifacts/*.snupkg
-            artifacts/SHA256SUMS.txt
+            artifacts/NetCrypto.${{ env.VERSION }}.nupkg
+            artifacts/NetCrypto.${{ env.VERSION }}.snupkg
+            artifacts/SHA512SUMS.txt
           if-no-files-found: error
 
   # FR-22 — install the packed nupkg from a local feed into a minimal console app and
@@ -107,6 +106,21 @@ jobs:
         with:
           name: package
           path: localfeed
+
+      # Any job in the run can replace the artifact, but not `pack`'s output. Comparing the whole
+      # text also catches a missing, extra or renamed file.
+      - name: Check the files against the digests from pack
+        working-directory: localfeed
+        shell: bash
+        env:
+          EXPECTED: ${{ needs.pack.outputs.sha512 }}
+          LC_ALL: C   # one sort order on every runner
+        run: |
+          set -euo pipefail
+          shopt -s dotglob
+          actual=$(sha512sum -b -- *)
+          echo "${actual}"
+          [ "${actual}" = "${EXPECTED}" ] || { echo "These are not exactly the files pack handed on."; exit 1; }
 
       - name: Build + run smoke app against the packed package
         shell: bash
@@ -135,17 +149,35 @@ jobs:
             '</configuration>' > nuget.config
           dotnet add package NetCrypto --version "${VERSION}"
           dotnet run --configuration Release
+          # Consumers compare this hash (README, "Verifying a release"), so NuGet has to agree with pack.
+          content_hash=$(sed -n 's/.*"contentHash": "\([^"]*\)".*/\1/p' "$NUGET_PACKAGES"/netcrypto/*/.nupkg.metadata)
+          grep -Fx "# NuGet contentHash of NetCrypto ${VERSION}: ${content_hash}" ../localfeed/SHA512SUMS.txt
+
+  # Signs a public statement that this workflow, at this tag, built the files with these digests.
+  # It is a job of its own, without the `nuget-release` environment, so that the action cannot get
+  # a NuGet key. It takes the digests from `pack`'s output and downloads nothing.
+  attest:
+    name: attest
+    needs: [pack, smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write       # identify this workflow to Sigstore
+      attestations: write   # store the attestation in this repository
+    steps:
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: ${{ needs.pack.outputs.sha512 }}
 
   publish:
     name: publish (NuGet + release assets)
-    needs: [pack, smoke]
+    needs: [pack, smoke, attest]
     environment: nuget-release
     runs-on: ubuntu-latest
     permissions:
       contents: write   # create the GitHub release
       id-token: write   # request the GitHub OIDC token for NuGet Trusted Publishing
-    # This job's token can publish, so it runs only the two actions it needs. `dotnet` and `gh`
-    # come from the runner image, and no step reads the repository.
+    # This job's token can publish, so it runs only the two actions it needs. `dotnet`, `jq`
+    # and `gh` come from the runner image, and no step reads the repository.
     steps:
       # Gets the package that `pack` built and `smoke` ran. `gh run download` would need the
       # `actions: read` permission, which this job does not have.
@@ -153,6 +185,21 @@ jobs:
         with:
           name: package
           path: artifacts
+
+      # Any job in the run can replace the artifact, but not `pack`'s output. Comparing the whole
+      # text also catches a missing, extra or renamed file.
+      - name: Check the files against the digests from pack
+        working-directory: artifacts
+        shell: bash
+        env:
+          EXPECTED: ${{ needs.pack.outputs.sha512 }}
+          LC_ALL: C   # one sort order on every runner
+        run: |
+          set -euo pipefail
+          shopt -s dotglob
+          actual=$(sha512sum -b -- *)
+          echo "${actual}"
+          [ "${actual}" = "${EXPECTED}" ] || { echo "These are not exactly the files pack handed on."; exit 1; }
 
       # NuGet Trusted Publishing (OIDC): exchange the GitHub OIDC token for a short-lived
       # (1-hour) NuGet API key — no long-lived secret stored in the repo. Requires an
@@ -167,12 +214,33 @@ jobs:
           # nuget.org profile name (not an email) of the OpaqAI member who created the policy
           user: moisesja
 
+      # nuget.org takes each version once, and packing again gives a different file. So if it refuses
+      # the package, go on only if it already has this very one: NuGet computes the content hash of
+      # what it downloads into a new folder. `dotnet` skips the symbols of a package that is already
+      # there, so they have a push of their own.
       - name: Push to NuGet (gated on all prior jobs)
+        shell: bash
         run: |
-          dotnet nuget push artifacts/*.nupkg \
-            --api-key "${{ steps.nuget-login.outputs.NUGET_API_KEY }}" \
-            --source https://api.nuget.org/v3/index.json \
-            --skip-duplicate
+          set -euo pipefail
+          version=${GITHUB_REF_NAME#v}
+          source=https://api.nuget.org/v3/index.json
+          push() {
+            dotnet nuget push "artifacts/NetCrypto.${version}.$1" --source "${source}" \
+              --api-key "${{ steps.nuget-login.outputs.NUGET_API_KEY }}" "$2"
+          }
+          stop() { echo "::error::$1 This run did not create a GitHub release."; exit 1; }
+
+          if ! push nupkg --no-symbols; then
+            packages=$(mktemp -d)
+            content_hash=$(
+              dotnet package download "NetCrypto@${version}" --prerelease --source "${source}" \
+                --output "${packages}" >&2 &&
+                jq -er .contentHash "${packages}"/netcrypto/*/.nupkg.metadata
+            ) || stop "The push failed, and NetCrypto ${version} could not be read from nuget.org. If the push error above is a 409 conflict or a lost connection, nuget.org may still be processing the package: wait, then choose Re-run failed jobs. Otherwise fix that error first."
+            grep -Fx "# NuGet contentHash of NetCrypto ${version}: ${content_hash}" artifacts/SHA512SUMS.txt ||
+              stop "nuget.org already has a different NetCrypto ${version}, with content hash ${content_hash}. Running this again cannot help. If that version has no GitHub release, release a new version."
+          fi
+          push snupkg --skip-duplicate
 
       - name: Create GitHub release with checksums (FR-21)
         env:
@@ -180,5 +248,7 @@ jobs:
           GH_REPO: ${{ github.repository }}   # there is no checkout to read it from
         run: |
           gh release create "${GITHUB_REF_NAME}" --verify-tag \
-            artifacts/SHA256SUMS.txt artifacts/*.nupkg artifacts/*.snupkg \
+            artifacts/SHA512SUMS.txt \
+            "artifacts/NetCrypto.${GITHUB_REF_NAME#v}.nupkg" \
+            "artifacts/NetCrypto.${GITHUB_REF_NAME#v}.snupkg" \
             --title "NetCrypto ${GITHUB_REF_NAME}" --generate-notes

@@ -1,7 +1,8 @@
 # PRD FR-20 — runs on every PR and push to main.
 # One leg per supported RID builds the solution, runs the full suite and every sample, and
-# checks that the samples cover the public API. A separate job tests the release scripts and
-# checks that every action is pinned to a full commit SHA.
+# checks that the samples cover the public API. The Linux legs also pack, and check the package
+# contents and README's hash program. A separate job tests the release scripts and checks that
+# every action is pinned to a full commit SHA.
 name: build
 
 on:
@@ -69,6 +70,35 @@ jobs:
       - name: API coverage check
         shell: bash
         run: dotnet run --project tools/ApiCoverageCheck --configuration Release --no-build -- samples
+
+      # FR-21: release.yml refuses a package with any other contents. This finds it before the tag.
+      - name: Package contents check
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet pack src/NetCrypto/NetCrypto.csproj --configuration Release --no-build \
+            -p:NetCryptoVersion=0.0.0 --output artifacts
+          python3 .github/check-package.py artifacts 0.0.0
+
+      # FR-21: the program README gives consumers must print the hash that release.yml records. This runs
+      # it as written. Warnings are errors, because NuGet only warns when it replaces a missing version.
+      - name: README content hash check
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          TreatWarningsAsErrors: "true"
+        run: |
+          set -euo pipefail
+          package=${PWD}/artifacts/NetCrypto.0.0.0.nupkg
+          folder=$(mktemp -d)
+          # shellcheck disable=SC2016  # the backticks are README's code fences
+          sed -n '/^## Verifying a release$/,/^## / { /^```csharp$/,/^```$/ { /^```/!p; }; }' README.md \
+            > "${folder}/content-hash.cs"
+          cd "${folder}"
+          actual=$(dotnet run content-hash.cs "${package}" | tee /dev/stderr | tail -n 1)
+          expected=$(openssl dgst -sha512 -binary "${package}" | openssl base64 -A)
+          [ "${actual}" = "${expected}" ] || { echo "README's program does not print ${expected}"; exit 1; }
 
   # The admission and metadata checks release.yml runs before it packs, and the action pins
   # both workflows rely on.

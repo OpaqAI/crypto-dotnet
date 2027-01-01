@@ -64,7 +64,7 @@ ML-KEM key-check groups: NIST added them in the next release. They come from
 - [x] Timings per operation
 - [x] `input-validation-sweep` on the seam
 - [x] `adversarial-pass` by an independent agent, finished before the pull request opens
-- [ ] Pull request: `Refs #71`, no closing reference, all five RIDs green (see the pull request)
+- [x] Pull request #161: `Refs #71`, no closing reference, all five RIDs green on `59b02ba`
 
 ## Review
 
@@ -139,6 +139,13 @@ What it tried without success is listed in the pull request.
 
 - The ML-KEM key-check vectors come from a later NIST commit, as planned above.
 - The matrix leg for Intel macOS is `macos-15-intel`, which GitHub retires on 2027-11-29.
+
+### Merge of `main` after #159
+
+`build.yml` and FR-20 conflicted with the package checks of issue #86. Both stay: those two steps run on
+Linux, which is now two legs. One test of #86 read the operating systems from the old matrix, and now reads
+them from the legs. The package with the new dependency passes #86's contents check. Nothing under `src/` or
+`tests/` changed in the merge. The pull request has the run on the merged revision.
 
 ### Not done
 

@@ -2094,7 +2094,7 @@ Matrix, one leg per supported RID:
 
 Each leg first compares the RID that `dotnet --info` reports with the one it is named for, and fails if they differ: a runner label can move to another architecture. GitHub [retires `macos-15-intel` on November 29, 2027](https://github.com/actions/runner-images/issues/15456). `macos-26-intel` is the next Intel image; it was not chosen yet because jobs on it [sometimes freeze](https://github.com/actions/runner-images/issues/15596).
 
-Steps per leg: `dotnet build -warnaserror`; `dotnet test`; run every sample; the FR-17 API coverage check. A separate Linux job runs the unit tests of the release admission and metadata scripts (FR-21) and the action-pinning check below.
+Steps per leg: `dotnet build -warnaserror`; `dotnet test`; run every sample; the FR-17 API coverage check. A separate Linux job runs the unit tests of the release admission and metadata scripts (FR-21) and the action-pinning check below. The Linux legs also pack, and check the package contents and the README's hash program (FR-21).
 
 **Pinned actions.** A tag or branch can be moved to different code without a commit here. Every `uses:` in the workflows, and in any action under `.github/`, therefore names fixed code: a full 40-character commit SHA, an image digest for `docker://`, or `$/.github/…` for an action or workflow in this repository. The exact version follows a SHA in a comment. `.github/check-pinned-actions.py` fails on any other reference, including a tag on a reusable workflow. It also refuses `./` paths. In a step, GitHub resolves those in the workspace, where an earlier step may have put other code; `$/` is always this repository at the running commit. The check reads the files with a YAML parser and fails on a file it cannot parse. The parser is PyYAML, pinned by version and hash in `.github/requirements.txt`. CI installs it into a virtual environment that does not see the runner image's packages, and the job fails if the install does. README gives contributors the same commands. PyYAML is a tool for CI and is not a dependency of the package (§1.3).
 
@@ -2145,17 +2145,37 @@ for `moisesja/crypto-dotnet`, and legacy long-lived keys for `NetCrypto` must be
 policy to govern all publishing. The policy goes inactive if its creator, the `user` named in
 `release.yml`, leaves the OpaqAI nuget.org organization.
 
+`.github/check-package.py` requires the `.nupkg` and the `.snupkg` to hold exactly the expected
+entries, each once. It compares names, not contents. `build.yml` runs it too, on the Linux legs. There
+it also runs the README's program for consumers, as written, on the package it packed.
+
+`pack` then writes `SHA512SUMS.txt`: the SHA-512 of both files, and NuGet's `contentHash` of the
+package. NuGet leaves the signature that nuget.org adds out of that hash, so a consumer can compare it
+with the package they downloaded. `pack` gives the SHA-512 of all three files as a job output. Any job
+can replace the artifact, but not that output, so `smoke` and `publish` first compare every file they
+downloaded with it. A changed, missing, extra or renamed file fails the job.
+
+The `attest` job runs after `smoke` and signs those digests in a GitHub build attestation. It has no
+environment, so the policy above refuses it a NuGet key, and it downloads nothing. `publish` runs only
+if it succeeded, so an attestation can exist for a release that was then rejected. The README gives
+consumers the steps, and says what the attestation proves. Its signature is ECDSA P-256 over SHA-256,
+which is not post-quantum.
+
 The publish job's token can publish, so the job runs two actions only. `actions/download-artifact`
 fetches the package that the earlier jobs built and ran, and `NuGet/login` exchanges the OIDC token.
-It has no checkout: `gh` finds the repository from `GH_REPO`, and `dotnet` and `gh` come from the
-runner image.
+It has no checkout: `gh` finds the repository from `GH_REPO`, and `dotnet`, `jq` and `gh` come from
+the runner image.
 
 The publish job authenticates and pushes to NuGet before creating the GitHub release and
-attaching assets. A failed NuGet step leaves GitHub release creation pending. The NuGet push
-skips duplicate package versions on retry. GitHub release creation requires the tag to already
+attaching assets. A failed NuGet step leaves GitHub release creation pending. If the package push
+fails, the job gets NuGet's content hash of that version from nuget.org, and goes on only if
+`SHA512SUMS.txt` has the same one. So "Re-run failed jobs" completes a release that stopped part way,
+and "Re-run all jobs", which packs a different file, stops before the GitHub release. The job also
+stops if it cannot read the hash. The symbols have a push of their own, because `dotnet` does not
+send them when the package is already there. GitHub release creation requires the tag to already
 exist. An existing release or draft requires a manual check of its tag and assets before completion.
 
-Run `dotnet pack`; publish the SHA-256 checksum of the `.nupkg` as a release asset; push to NuGet gated on all prior jobs.
+Run `dotnet pack`; publish the `.nupkg`, the `.snupkg` and `SHA512SUMS.txt` as release assets; push to NuGet gated on all prior jobs.
 
 **Acceptance criteria:**
 - [ ] For tagged commits whose workflow includes release admission, a tag outside `main` or
@@ -2166,13 +2186,17 @@ Run `dotnet pack`; publish the SHA-256 checksum of the `.nupkg` as a release ass
   Verify deployment approval and NuGet's environment requirement without publishing a package.
   Record the disposition of legacy API keys for `NetCrypto`.
 - [ ] The publish job uses `actions/download-artifact` and `NuGet/login`, and no other action.
-- [ ] The package contains `lib/net10.0/NetCrypto.dll` and no `runtimes/` folder: NetCrypto ships no native library of its own. The package step fails otherwise.
-- [ ] Checksum file lists one entry, the `.nupkg`.
+- [ ] The package step fails on any missing or unexpected entry in the `.nupkg` or the `.snupkg`. The list has no `runtimes/` folder: NetCrypto ships no native library of its own.
+- [ ] A changed, missing, extra or renamed file in the artifact fails `smoke` and `publish` before they use it.
+- [ ] `SHA512SUMS.txt` has the SHA-512 of both packages and the NuGet `contentHash`. Its attestation verifies with the README's command, which names the workflow and the tag.
+- [ ] The README's program prints the content hash of the package `build.yml` packed. A package name or version that does not exist, or another hash, fails the build.
+- [ ] `publish` creates the GitHub release only if nuget.org took the package, or already has one with the same content hash. "Re-run failed jobs" completes a release whose package went up before the symbols failed, the GitHub release failed, or the client lost the answer. This holds for prerelease versions too.
+- [ ] The `attest` job has only `id-token: write` and `attestations: write`, and no environment. `publish` needs it.
 - [ ] Repo after release contains no new binaries (`git status` clean).
 
 ### FR-22 — Package smoke test
 
-Post-pack jobs on `ubuntu-latest`, `macos-latest` (arm64), `windows-latest` install the freshly packed `.nupkg` from a local feed into a minimal console project. It generates a key of every type, signs and verifies, agrees on a shared secret, and exercises JWK and multicodec conversion, recoverable secp256k1, XChaCha20-Poly1305 and the reference key store. Any failed check gives a nonzero exit code. NetCrypto has no native library of its own, but NSec and the platform cryptography under the base class library do, so the package is still run on all three operating systems.
+Post-pack jobs on `ubuntu-latest`, `macos-latest` (arm64), `windows-latest` install the freshly packed `.nupkg` from a local feed into a minimal console project. It generates a key of every type, signs and verifies, agrees on a shared secret, and exercises JWK and multicodec conversion, recoverable secp256k1, XChaCha20-Poly1305 and the reference key store. Any failed check gives a nonzero exit code. Last, it compares the content hash that NuGet computed with the one in `SHA512SUMS.txt`. NetCrypto has no native library of its own, but NSec and the platform cryptography under the base class library do, so the package is still run on all three operating systems.
 
 **Acceptance criteria:**
 - [ ] Smoke test exits 0 on all three runner platforms.
