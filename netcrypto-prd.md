@@ -141,9 +141,12 @@ to store key types by name. The first five members keep 0 to 4.
   (the two multicodec codes, a genuine Multikey of each type, JWKs under `OKP` and `EC` with the
   removed curve names in several spellings, public and private, the numbers 6 and 7, and the removed
   algorithm ids), every path that takes a key in throws the exception type, parameter name and message
-  it gives for an unsupported value nobody ever defined. A key of the removed type that held 5, read
-  back as 5, is refused for its length on every such path. NetCid still decodes both Multikeys, so the
-  refusal is `FromMulticodec`'s.
+  it gives for an unsupported value nobody ever defined. So do the operation numbers 5 to 7. NetCid
+  still decodes both Multikeys, so the refusal is `FromMulticodec`'s. A key of the removed type that
+  held 5, read back as 5, is refused for its length wherever it is imported or used. `MultibasePublicKey`
+  does not refuse it, because it encodes the key an object holds without checking it: the string names
+  P-521 over 48 bytes, and `Multikey.TryDecode` refuses it. A stored `KeyGenerateRequest` with 5 holds
+  no key material, so it asks for a P-521 key. The changelog tells callers about both.
 
 - [ ] One test, driven by `Enum.GetValues<KeyType>()` and three values outside the enum (−1, one past
   the largest member, `int.MaxValue`), runs every dispatcher. Each member gets the answers its

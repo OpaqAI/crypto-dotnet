@@ -38,14 +38,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking change.** Removing the members above renumbered two enums. **If you stored either as a number,
   convert the stored values before you upgrade, and store the name from now on.**
   - `KeyType.P521` is 5; it was 7. The number 5 was `Bls12381G1`, and 6 and 7 are now outside the enum, so
-    they are refused. Ed25519, X25519, P256, P384 and Secp256k1 keep 0 to 4. A stored BLS12-381 G1 key read
-    back as 5 is taken for a P-521 key and refused for its length.
+    they are refused. Ed25519, X25519, P256, P384 and Secp256k1 keep 0 to 4.
+  - **A stored BLS12-381 G1 value, number 5, is now read as P-521.** Importing, signing, verifying, key
+    agreement, JWK conversion and `KeyInstanceSigner` refuse the key for its length. Two things do not fail:
+    a stored `KeyGenerateRequest` for a G1 key creates a P-521 key, and `MultibasePublicKey` on a `KeyPair`,
+    `PublicKeyReference` or `StoredKeyInfo` read back this way gives a different string from before. That
+    string names P-521 over 48 bytes, and NetCid's `Multikey.TryDecode` refuses it.
   - `KeyStoreOperation.SignDigest` is 4; it was 5. The number 4 was `BbsSign`, and 5 to 7 are now outside
     the enum.
 
   `System.Text.Json` writes an enum as its number unless you add `JsonStringEnumConverter`, so a serialized
   `KeyGenerateRequest` or `KeyStoreCapability` is affected. Code compiled against 2.x has the old numbers
-  built in: recompile it against 3.0.0. (#151)
+  built in, and so has any package you use that was built against 2.x. Without a recompile such code can get
+  wrong answers instead of errors: its `Bls12381G1` means P-521, and its lookup of the `SignDigest`
+  capability finds nothing. Recompile everything that uses NetCrypto against 3.0.0. (#151)
 - **Breaking change.** Both `CapableInMemoryKeyStore` constructors lose their optional `bbsProvider`
   parameter. In the constructor that takes a backend, `timeProvider` moves up into its place, so a call that
   passed a `bbsProvider`, or passed `timeProvider` as the sixth argument, no longer compiles; pass
