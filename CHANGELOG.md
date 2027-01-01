@@ -81,6 +81,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     accepts fewer should throw `ArgumentException` naming `publicKey`, which is still reported against
     `request`. (#110)
 
+### Security
+
+- Every GitHub Action the build and release workflows use is pinned to a full commit SHA, and CI fails on
+  one that is not. The job that publishes to NuGet runs two actions instead of four, and no longer checks out
+  the repository. Dependabot proposes updates to the pinned actions. (#68)
+
 ## [2.0.0] - 2026-12-15
 
 ### Added

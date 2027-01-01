@@ -1,0 +1,15 @@
+# PRD FR-20 — proposes updates to the pinned actions, and to the Python package the CI scripts use, as
+# pull requests. NuGet packages are not covered.
+# "/" covers .github/workflows. An action added under .github/actions needs its own directory entry.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+
+  # .github/requirements.txt (PyYAML).
+  - package-ecosystem: pip
+    directory: /.github
+    schedule:
+      interval: weekly
