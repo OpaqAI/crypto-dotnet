@@ -392,10 +392,13 @@ remains.
 Before approving the deployment, verify that the run's head SHA is the intended release commit
 on `main` and that `release-metadata` succeeded. By then the `attest` job has published the
 attestation, and rejecting the deployment does not remove it. The workflow pushes to NuGet before
-creating the GitHub release and attaching its checksums. If a retry finds an existing GitHub release
-or draft, verify its tag and assets before completing it manually. Retry with **Re-run failed jobs**.
-**Re-run all jobs** packs again and gives a different file, so once the package is on nuget.org the
-new `SHA512SUMS.txt` would not match it.
+creating the GitHub release and attaching its checksums. If the `publish` job fails, retry with
+**Re-run failed jobs**. If nuget.org already has the version, the retry goes on only when NuGet's
+content hash of it is the one in `SHA512SUMS.txt`. Right after a push nuget.org may not serve the
+package yet, and the job stops: wait, then choose **Re-run failed jobs** again. Do not choose
+**Re-run all jobs** once the package is on nuget.org. It packs a different file, so `publish` stops
+before the GitHub release, and you then need a new version. If a retry finds an existing GitHub
+release or draft, verify its tag and assets before completing it manually.
 [GitHub deployment environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
 
 ## Architecture notes

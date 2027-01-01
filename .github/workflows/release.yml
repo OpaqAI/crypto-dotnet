@@ -176,8 +176,8 @@ jobs:
     permissions:
       contents: write   # create the GitHub release
       id-token: write   # request the GitHub OIDC token for NuGet Trusted Publishing
-    # This job's token can publish, so it runs only the two actions it needs. `dotnet` and `gh`
-    # come from the runner image, and no step reads the repository.
+    # This job's token can publish, so it runs only the two actions it needs. `dotnet`, `jq`
+    # and `gh` come from the runner image, and no step reads the repository.
     steps:
       # Gets the package that `pack` built and `smoke` ran. `gh run download` would need the
       # `actions: read` permission, which this job does not have.
@@ -214,12 +214,32 @@ jobs:
           # nuget.org profile name (not an email) of the OpaqAI member who created the policy
           user: moisesja
 
+      # nuget.org takes each version once, and packing again gives a different file. So if it refuses
+      # the package, go on only if it already has this very one: NuGet computes the content hash of
+      # what it downloads into a new folder. `dotnet` skips the symbols of a package that is already
+      # there, so they have a push of their own.
       - name: Push to NuGet (gated on all prior jobs)
+        shell: bash
         run: |
-          dotnet nuget push "artifacts/NetCrypto.${GITHUB_REF_NAME#v}.nupkg" \
-            --api-key "${{ steps.nuget-login.outputs.NUGET_API_KEY }}" \
-            --source https://api.nuget.org/v3/index.json \
-            --skip-duplicate
+          set -euo pipefail
+          version=${GITHUB_REF_NAME#v}
+          source=https://api.nuget.org/v3/index.json
+          push() {
+            dotnet nuget push "artifacts/NetCrypto.${version}.$1" --source "${source}" \
+              --api-key "${{ steps.nuget-login.outputs.NUGET_API_KEY }}" "$2"
+          }
+          stop() { echo "::error::$1 No GitHub release was created."; exit 1; }
+
+          if ! push nupkg --no-symbols; then
+            packages=$(mktemp -d)
+            content_hash=$(
+              dotnet package download "NetCrypto@${version}" --source "${source}" --output "${packages}" >&2 &&
+                jq -er .contentHash "${packages}"/netcrypto/*/.nupkg.metadata
+            ) || stop "The push failed, and NetCrypto ${version} could not be read from nuget.org. If the push error above is a 409 conflict or a lost connection, nuget.org may still be processing the package: wait, then choose Re-run failed jobs. Otherwise fix that error first."
+            grep -Fx "# NuGet contentHash of NetCrypto ${version}: ${content_hash}" artifacts/SHA512SUMS.txt ||
+              stop "nuget.org already has a different NetCrypto ${version}, with content hash ${content_hash}. Running this again cannot help: release a new version."
+          fi
+          push snupkg --skip-duplicate
 
       - name: Create GitHub release with checksums (FR-21)
         env:

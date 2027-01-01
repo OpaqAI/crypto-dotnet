@@ -53,7 +53,6 @@ class ReleaseWorkflowTests(unittest.TestCase):
         release = publish.index("          gh release create ")
         self.assertLess(login, push)
         self.assertLess(push, release)
-        self.assertIn("--skip-duplicate", publish[push:release])
         self.assertIn("--verify-tag", publish[release:])
 
 
@@ -67,11 +66,12 @@ class HandOffTests(unittest.TestCase):
     def setUpClass(cls):
         cls.workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         cls.jobs = cls.workflow["jobs"]
+        cls.build_jobs = yaml.safe_load(BUILD.read_text(encoding="utf-8"))["jobs"]
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
+        self.root = Path(folder.name).resolve()   # macOS has a link in the path
         self.stubs = self.root / "stubs"
         self.stubs.mkdir()
         packed = self.root / "artifacts"
@@ -83,7 +83,8 @@ class HandOffTests(unittest.TestCase):
         self.digests = re.fullmatch(r"sha512<<EOF\n(.*)\nEOF\n", output, re.S)[1]
 
     def step(self, job, name):
-        return next(step for step in self.jobs[job]["steps"] if step.get("name", "").startswith(name))
+        steps = {**self.jobs, **self.build_jobs}[job]["steps"]
+        return next(step for step in steps if step.get("name", "").startswith(name))
 
     def run_step(self, job, name, **env):
         step = self.step(job, name)
@@ -94,7 +95,7 @@ class HandOffTests(unittest.TestCase):
 
     def run_shell(self, shell, script, folder=".", **env):
         env = {**os.environ, "GITHUB_OUTPUT": str(self.root / "output"), "GITHUB_REF_NAME": "v3.0.0",
-               "RUNNER_TEMP": str(self.root), "HOME": str(self.root),
+               "RUNNER_TEMP": str(self.root), "HOME": str(self.root), "TMPDIR": str(self.root),
                "PATH": f"{self.stubs}{os.pathsep}{os.environ['PATH']}", **env}
         return subprocess.run([*shell, "-c", script], cwd=self.root / folder, env=env, capture_output=True, text=True)
 
@@ -132,11 +133,10 @@ class HandOffTests(unittest.TestCase):
                          'python3 .github/check-package.py artifacts "${VERSION}"')
 
     def test_every_pull_request_checks_the_package_contents(self):
-        job = yaml.safe_load(BUILD.read_text(encoding="utf-8"))["jobs"]["build-test"]
-        step = next(step for step in job["steps"] if step.get("name") == "Package contents check")
+        step = self.step("build-test", "Package contents check")
         self.assertEqual(set(step), {"name", "if", "shell", "run"})
         self.assertEqual(step["if"], "runner.os == 'Linux'")
-        self.assertIn("ubuntu-latest", job["strategy"]["matrix"]["os"])
+        self.assertIn("ubuntu-latest", self.build_jobs["build-test"]["strategy"]["matrix"]["os"])
         self.assertEqual(step["run"].splitlines()[-1], "python3 .github/check-package.py artifacts 0.0.0")
 
     def check_files(self, job, expected=None):
@@ -239,12 +239,69 @@ class HandOffTests(unittest.TestCase):
         for name in ("NetCrypto.9.9.9.nupkg", "Other.3.0.0.nupkg", "NetCrypto.9.9.9.snupkg"):
             (self.root / "artifacts" / name).write_bytes(b"extra")
         for command in ("dotnet", "gh"):
-            self.stub(command, f'printf "%s\\n" "$@" > "$RUNNER_TEMP/{command}.log"')
+            self.stub(command, f'printf "%s\\n" "$@" >> "$RUNNER_TEMP/{command}.log"')
         self.run_step("publish", "Push to NuGet").check_returncode()
         self.run_step("publish", "Create GitHub release").check_returncode()
-        for command, names in {"dotnet": [self.NUPKG], "gh": [self.SUMS, self.NUPKG, self.SNUPKG]}.items():
+        for command, names in {"dotnet": [self.NUPKG, self.SNUPKG], "gh": [self.SUMS, self.NUPKG, self.SNUPKG]}.items():
             sent = [arg for arg in (self.root / f"{command}.log").read_text().splitlines() if "artifacts" in arg]
             self.assertEqual(sent, [f"artifacts/{name}" for name in names])
+
+    def test_release_follows_only_if_nuget_has_this_package(self):
+        # `dotnet` as it behaves with a real feed: a duplicate is a failure without --skip-duplicate, and
+        # the symbols go up with a package only if that push works. $PUBLISHED is what nuget.org has.
+        self.stub("dotnet", """
+            echo "$*" | sed 's/ --output .*//' >> "$RUNNER_TEMP/commands.log"
+            result() { case "$1 $2" in works*|"duplicate --skip-duplicate") ;; *) exit 1 ;; esac; }
+            case "$1 $2 $3" in
+            "nuget push "*.nupkg) result "$PACKAGE" "${*: -1}" ;;
+            "nuget push "*.snupkg) result "$SYMBOLS" "${*: -1}" ;;
+            "package download "*) folder=${*: -1}
+                rmdir "$folder" || exit 1   # it has to be there, and empty
+                mkdir -p "$folder/netcrypto/3.0.0"
+                echo "$PUBLISHED" > "$folder/netcrypto/3.0.0/.nupkg.metadata"
+                echo "a message"
+                exit "$DOWNLOAD" ;;
+            esac""")
+        self.stub("gh", 'echo "gh $1 $2" >> "$RUNNER_TEMP/commands.log"')
+        nuget = "--source https://api.nuget.org/v3/index.json"
+        package = f"nuget push artifacts/{self.NUPKG} {nuget} --api-key EXPRESSION --no-symbols"
+        symbols = f"nuget push artifacts/{self.SNUPKG} {nuget} --api-key EXPRESSION --skip-duplicate"
+        download = f"package download NetCrypto@3.0.0 {nuget}"
+        release = "gh release create"
+        same = f'{{"contentHash": "{self.CONTENT_HASH}"}}'
+        other = f'{{"contentHash": "{base64.b64encode(hashlib.sha512(b"other").digest()).decode()}"}}'
+        wait, give_up = "choose Re-run failed jobs", "release a new version"
+        for name, package_push, symbol_push, published, downloads, commands, message in [
+                ("first run", "works", "works", "", "1", [package, symbols, release], None),
+                ("the release failed before", "duplicate", "duplicate", same, "0",
+                 [package, download, symbols, release], None),
+                ("the symbols failed before", "duplicate", "works", same, "0",
+                 [package, download, symbols, release], None),
+                ("nuget.org took it, but the client saw an error", "fails", "works", same, "0",
+                 [package, download, symbols, release], None),
+                ("the symbols fail", "works", "fails", "", "1", [package, symbols], ""),
+                ("the symbols fail again", "duplicate", "fails", same, "0", [package, download, symbols], ""),
+                ("another package is there", "duplicate", "works", other, "0", [package, download], give_up),
+                ("another package is there, and the push fails", "fails", "works", other, "0",
+                 [package, download], give_up),
+                ("a duplicate that cannot be read yet", "duplicate", "works", "", "1", [package, download], wait),
+                ("the push fails and nothing is there", "fails", "works", "", "1", [package, download], wait),
+                ("the download fails part way", "duplicate", "works", same, "1", [package, download], wait),
+                ("no hash was recorded", "duplicate", "works", "{}", "0", [package, download], wait),
+                ("an empty hash was recorded", "duplicate", "works", '{"contentHash": ""}', "0",
+                 [package, download], give_up)]:
+            with self.subTest(name):
+                result = self.run_step("publish", "Push to NuGet", PACKAGE=package_push, SYMBOLS=symbol_push,
+                                       PUBLISHED=published, DOWNLOAD=downloads)
+                if result.returncode == 0:   # as GitHub does, see the test for `if` above
+                    self.run_step("publish", "Create GitHub release").check_returncode()
+                log = self.root / "commands.log"
+                self.assertEqual(log.read_text().splitlines(), commands, result.stdout + result.stderr)
+                log.unlink()
+                self.assertEqual(result.returncode == 0, message is None)
+                errors = re.findall(r"(?m)^::error::.*", result.stdout)
+                self.assertEqual(len(errors), 1 if message else 0)
+                self.assertIn(message or "", "".join(errors))
 
     def test_smoke_compares_the_hash_nuget_recorded(self):
         (self.root / "artifacts").rename(self.root / "localfeed")
@@ -267,10 +324,14 @@ class HandOffTests(unittest.TestCase):
         readme = (WORKFLOW.parents[2] / "README.md").read_text(encoding="utf-8")
         section = re.search(r"(?ms)^## Verifying a release\n(.*?)^## ", readme)[1]
         # Hash the downloaded file, and print nothing else. A package can choose text that `dotnet nuget
-        # verify` prints, and files in the packages folder.
-        self.assertEqual(re.findall(r"```csharp\n(?:#:package \S+@[\d.]+\n)+(.*?)```", section, re.S), [
-            "using var package = new NuGet.Packaging.PackageArchiveReader(args[0]);\n"
-            "Console.Write(package.GetContentHash(CancellationToken.None));\n"])
+        # verify` prints, and files in the packages folder. build.yml runs the program for real, which
+        # covers the two version numbers.
+        [program] = re.findall(r"```csharp\n(.*?)```", section, re.S)
+        self.assertEqual(re.sub(r"@\d+\.\d+\.\d+\n", "@VERSION\n", program),
+                         "#:package NuGet.Packaging@VERSION\n"
+                         "#:package System.Security.Cryptography.Pkcs@VERSION\n"
+                         "using var package = new NuGet.Packaging.PackageArchiveReader(args[0]);\n"
+                         "Console.Write(package.GetContentHash(CancellationToken.None));\n")
         [script] = re.findall(r"```bash\n(.*?)```", section, re.S)
         for command, does in {
                 "curl": "",
@@ -299,6 +360,31 @@ class HandOffTests(unittest.TestCase):
                     "--cert-identity https://github.com/OpaqAI/crypto-dotnet/.github/workflows/"
                     f"{WORKFLOW.name}@refs/tags/v3.0.0"])
                 log.unlink()
+
+    def test_every_pull_request_runs_the_readme_program(self):
+        names = [step.get("name") for step in self.build_jobs["build-test"]["steps"]]
+        self.assertEqual(names[names.index("Package contents check") + 1], "README content hash check")
+        step = self.step("build-test", "README content hash check")
+        self.assertEqual(set(step), {"name", "if", "shell", "env", "run"})
+        self.assertEqual(step["if"], "runner.os == 'Linux'")
+        self.assertEqual(step["env"], {"TreatWarningsAsErrors": "true"})
+
+        readme = (WORKFLOW.parents[2] / "README.md").read_text(encoding="utf-8")
+        (self.root / "README.md").write_text(readme, encoding="utf-8")
+        (self.root / "artifacts/NetCrypto.0.0.0.nupkg").write_bytes(b"package")
+        self.stub("dotnet", """ls -A > "$RUNNER_TEMP/files.log"; cp content-hash.cs "$RUNNER_TEMP/program.log"
+            [ "$*" = "run content-hash.cs $RUNNER_TEMP/artifacts/NetCrypto.0.0.0.nupkg" ] || exit 1
+            printf 'a build message\\n%s' "$COMPUTED"; exit "$STATUS" """)
+        other = base64.b64encode(hashlib.sha512(b"other").digest()).decode()
+        for computed, status, passes in [(self.CONTENT_HASH, "0", True), (self.CONTENT_HASH, "1", False),
+                                         (other, "0", False), ("", "0", False)]:
+            with self.subTest(computed=computed, status=status):
+                result = self.run_step("build-test", "README content hash check", COMPUTED=computed, STATUS=status)
+                self.assertEqual(result.returncode == 0, passes, result.stdout + result.stderr)
+                self.assertEqual((self.root / "files.log").read_text(), "content-hash.cs\n")
+                program = (self.root / "program.log").read_text(encoding="utf-8")
+                self.assertTrue(program.startswith("#:package NuGet.Packaging@"))
+                self.assertIn(f"```csharp\n{program}```\n", readme)
 
 
 if __name__ == "__main__":
