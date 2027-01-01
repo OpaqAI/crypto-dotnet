@@ -69,8 +69,9 @@ Nothing authenticates the file, and the line cannot match the package nuget.org 
 - [x] `build.yml`: package check on the Linux leg
 - [x] Workflow tests that run the steps' own shell
 - [x] PRD FR-20 to FR-22, README, changelog, concept question 4
-- [ ] Gates below
-- [ ] Pull request against `main`
+- [x] Pull request against `main`: [#159](https://github.com/OpaqAI/crypto-dotnet/pull/159)
+- [x] The two points of its external review, see "External review"
+- [ ] Re-review, and an independent adversarial test of the README steps
 
 ## Acceptance evidence
 
@@ -94,16 +95,16 @@ The SBOM and author signing (#69), repository settings, tag protection, and vers
 ## Review
 
 Local runs are on macOS arm64, with the commands in README, "Building from source". No C# changed, so
-the .NET suite was not run here. CI runs on a pull request, so it has not run on this branch.
+the .NET suite was not run here. CI runs it on the pull request.
 
 ### Gates
 
 | Gate | Result |
 | --- | --- |
-| Script tests | 40 tests, OK |
+| Script tests | 42 tests, OK |
 | `check-pinned-actions.py` | `All 13 action references in 2 files are pinned.` |
 | actionlint 1.7.12 with shellcheck | no findings |
-| Mutations: 65 edits to the workflows, `check-package.py` and the README, one at a time in a copy | every one fails a test |
+| Mutations: 97 edits to the workflows, `check-package.py` and the README, one at a time in a copy | every one fails a test |
 | `check-package.py` on a package packed here (SDK 10.0.405) and on a runner (SDK 11.0.101) | both match the list |
 | `check-package.py` on the published 2.0.0 package | refused: the five `runtimes/` files |
 
@@ -141,7 +142,7 @@ the same name between the checks. The run is red because the last three cases mu
 | 1 | The README took the hash from text that `dotnet nuget verify` prints, and a package chooses some of that text. A false match was possible | Reproduced, steps rewritten |
 | 1 | A second run in the same folder, or pasting into zsh, gave a false alarm | Fixed |
 | 1 | Tests missed the workflow's permissions and triggers, the smoke systems, a step added to `publish`, and the check in `build.yml` | Tests added |
-| 1 | "Re-run all jobs" after the push gives a list that cannot match nuget.org | Documented in the README. It fails safe for consumers |
+| 1 | "Re-run all jobs" after the push gives a list that cannot match nuget.org | Documented in the README. The external review then asked for a guard, see below |
 | 1 | A zip made by hand can show NuGet other entries than Python sees | Limit stated. It needs control of the `pack` job, which also controls the digests |
 | 2 | The rewritten steps read the hash from the packages folder, where a package has put its own files. A false match was possible | Reproduced, steps rewritten to hash the downloaded file |
 | 2 | The stand-in for `gh` in the tests ignored its arguments | The test compares every command in full |
@@ -151,13 +152,51 @@ Neither round got a changed, extra, renamed or missing file through to `publish`
 tag or branch past the verify command. The hostile packages from both rounds do not match the final
 steps. That was my own check, not an independent one.
 
+### External review
+
+[The review](https://github.com/OpaqAI/crypto-dotnet/pull/159#pullrequestreview-6584745758) of `dc8cb50`
+asked for one change and named one coverage gap. It did no adversarial testing.
+
+**Duplicate-version retry.** `publish` now pushes the package without `--skip-duplicate`. If that fails, it
+downloads the version from nuget.org into a new folder with `dotnet package download`, and goes on only if
+the content hash NuGet records is the one in `SHA512SUMS.txt`. Otherwise it stops before the GitHub
+release and says what to do. One part differs from the suggestion to push again with `--skip-duplicate`:
+after a duplicate, `dotnet` does not send the symbols, so they have a push of their own.
+
+These are the step's own lines with the real `dotnet`, a feed on loopback and a stand-in for `gh`. Each case
+ran with 3.0.0 and 3.0.0-rc.1, on macOS (SDK 10.0.405) and
+[on a runner](https://github.com/OpaqAI/crypto-dotnet/actions/runs/53172192351) (SDK 11.0.101), from a
+temporary workflow on a branch that is now deleted.
+
+| Package push | On the feed | Symbol push | GitHub release |
+| --- | --- | --- | --- |
+| works | nothing | works | created |
+| 409 | the same package | works | created |
+| 409 | the same package | 409 | created |
+| 500 | the same package | works | created |
+| works | the same package | 500 | not created; a retry is the second row |
+| 409 | another package | not tried | not created |
+| 409 | not readable yet | not tried | not created |
+| 500 or 403 | nothing | not tried | not created |
+| feed unreachable | | not tried | not created |
+
+An independent correctness review, which was not an adversarial pass, found that a prerelease could never
+complete a retry, because `dotnet package download` needs `--prerelease` for one. Reproduced with
+`1.0.0-preview.2` on nuget.org, and fixed. It also found two sentences that said too much.
+
+**README hash program.** `build.yml` takes it out of the README and runs it on the package the Linux leg
+packed. With the real `dotnet`, these fail: another package name, a version that does not exist (above or
+below the newest), a second line that is wrong, missing or names a vulnerable version, and another hash.
+NuGet only warns when it replaces a missing version, so the step makes warnings errors. The unit test now
+names both packages.
+
 ### Not shown
 
 - The attestation itself. It first runs at a real release. If it fails, `publish` does not run and
   nothing is published. A public workflow with the same action, commit and two permissions
   [succeeded](https://github.com/PegaProx/project-pegaprox/actions/runs/49568102686).
-- The consumer's steps on Windows and Linux.
-- The `build.yml` package check on a runner. It works locally.
+- The consumer's steps on Windows. On Linux only the hash program runs, in `build.yml`.
+- A retry at a real release: nuget.org's own answers, and GitHub's "Re-run failed jobs".
 
 ### Slip
 
