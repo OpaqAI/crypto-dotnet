@@ -68,8 +68,8 @@ issue's table describes 1.9.1, before #151 removed the native jobs and `rust-aud
 
 4. **The check parses YAML.** `.github/check-pinned-actions.py` walks every `uses` key that a YAML
    parser finds in the workflows and in any `action.yml` under `.github/`. Text matching would miss
-   quoted keys, flow style, anchors and escapes. It needs PyYAML, which the other scripts do not. If
-   the runner image ever drops it, the check fails; it does not pass.
+   quoted keys, flow style, anchors and escapes. It needs PyYAML, which the other scripts do not. At
+   first it relied on the runner image's copy; see "External review" for what replaced that.
    - Accepted: `owner/repo[/path]@<40 lower-case hex>`, `docker://image@sha256:<64 hex>`, and
      `$/.github/…` naming a file the check has also read.
    - Refused: everything else, a file it cannot parse, and a run that finds no workflow. `./` is
@@ -108,7 +108,8 @@ issue's table describes 1.9.1, before #151 removed the native jobs and `rust-aud
 
 ## Review
 
-Local runs are on macOS arm64 with Python 3.12.7 and PyYAML 6.0.3. No C# changed, so the .NET suite
+These are the results before the external review, on macOS arm64 with Python 3.12.7 and PyYAML 6.0.3.
+"External review" below has the later ones. No C# changed, so the .NET suite
 was not run locally; CI runs it on the pull request.
 
 ### Gates
@@ -136,7 +137,8 @@ It had a read-only token, no OIDC permission, and talked only to a mock server o
   `setup-dotnet` found 10.0.405 already installed beside it.
 - `gh release create --verify-tag --generate-notes` 2.108.0 with `GH_REPO` checked the tag, created a
   draft, uploaded three assets and published it. Without `GH_REPO` it fails (run locally).
-- PyYAML 6.0.3 is present for the system Python 3.14.4. The image's documentation does not list it.
+- PyYAML 6.0.3 is present for the system Python 3.14.4. The image's documentation does not list it,
+  which is the weakness the external review raised.
 
 Not shown: the real NuGet token exchange, a real release, and `download-artifact` v8 on macOS and
 Windows. All three run for the first time at the next tag. `smoke` uses the download on all three
@@ -168,6 +170,47 @@ parser, where a control with a known hole was caught both times; tags, aliases, 
 documents and odd encodings; all five pins resolved again; and the publish job's retry behaviour.
 
 Left as they are: a folder or a dangling symlink with a workflow's name ends in a traceback, exit 1.
+
+### External review
+
+[The review at `2954407`](https://github.com/OpaqAI/crypto-dotnet/pull/156) found no blocker and asked
+for one change: PyYAML was an undeclared dependency. Without the runner image's copy, the check and two
+test files stop with `ModuleNotFoundError`. Accepted.
+
+- `.github/requirements.txt` pins PyYAML 6.0.5 with the hashes of 24 wheels: Python 3.12 to 3.15 on
+  Linux, macOS and Windows, x64 and Arm64. The hashes come from PyPI. I downloaded all 24 wheels and
+  each one matched, including the one CI installs (`33a42822…`, Python 3.14 on Linux x64).
+- `release-checks` installs it into a virtual environment with `--require-hashes` and
+  `--only-binary :all:`, then runs the check and the tests with that Python. README has the same four
+  commands, and a test compares them with the job.
+- `release.yml` is unchanged. The two scripts it runs import only the standard library.
+- Between 6.0.3 and 6.0.5, PyYAML's Python code changed only in `constructor.py`, a flag in `nodes.py`
+  and the version. The check uses `yaml.compose`, which does not run the constructor, so the earlier
+  comparisons with GitHub's parser still apply.
+
+| Gate | Result |
+| --- | --- |
+| The job's own steps, from a clean environment | pass on macOS with Python 3.12.7 and 3.14.7, and on Ubuntu 26.04 with 3.14.4 and a system PyYAML 6.0.3 that the environment did not see |
+| Wrong hash | the install exits 1, and no later step runs; the check on its own then stops with `ModuleNotFoundError` |
+| Requirement removed | the install exits 0, and the check step fails the job |
+| Mutations | 53 edits, 52 fail a test. The other prints `\` instead of `/` in paths, which only Windows can show |
+| Runner probe, `23f760d`, since removed | [run 53162767066](https://github.com/OpaqAI/crypto-dotnet/actions/runs/53162767066): README's commands on macOS with Python 3.15.3, the first three on Windows with 3.12.10, and a wrong hash refused on Linux |
+| actionlint | no findings |
+
+An independent agent checked the first version, `9923f59`. I reran its cases against the fixes myself;
+it did not review the fixes.
+
+| Finding | Outcome |
+| --- | --- |
+| README said the tests run on Windows. Seven cases fail there, because they replace `gh` with a script that Windows does not start | README says which commands work there |
+| `PYTHONPATH`, or a file such as `.github/yaml.py`, could stand in for the installed package | Every command uses `-I`. The test files still import from their own folder, so the docstring's limit on edits to `.github` stands |
+| No wheel for Python 3.15, which the macOS runner has | PyYAML 6.0.5 instead of 6.0.3 |
+| A comment said a missing requirement fails the install step. It fails the next one | Comment corrected |
+| The commands left `__pycache__` in `git status` | Ignored |
+| The test accepted another action in place of `checkout` | Fixed |
+| Nothing tests `requirements.txt` itself; a changed hash looks like a routine update | pip enforces the format. The file tells reviewers to compare hashes with PyPI |
+
+Not run: macOS Intel, Windows Arm64, and Alpine or other musl systems, which the hashes do not cover.
 
 ### Open, for the owner or a later issue
 
