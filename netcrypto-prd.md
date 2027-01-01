@@ -267,6 +267,10 @@ signing method can throw `ThreadInterruptedException` while waiting to take the 
 FR-12b covers the digest path's public-half snapshot and result verification. The in-memory
 key-store backend gate continues to serialize operations on its stored pairs.
 
+**The data and the signature (issue #155, 3.0.0).** `KeyPairSigner.SignAsync` copies both, as NFR-6.3
+specifies: the injected provider never receives the caller's buffer, and the caller never receives
+the provider's array. The signer still does not verify the signature.
+
 **Acceptance criteria:**
 - [ ] Migrated tests (incl. `tests/NetDid.Core.Tests/KeyStore/`) pass unmodified, except those
   for the members 2.0.0 removed, which are deleted or ported to their request-based replacements
@@ -491,7 +495,9 @@ correct):
     signature reaches the caller, the store verifies it under the public key it itself advertises
     for that key instance, through a verifier **independent of the injected provider** — otherwise
     a provider that forged the signature would also bless it. Failure is `Unavailable`. The
-    provider gets its own temporary private-key copy as specified by NFR-6.3. No managed library can
+    provider gets its own temporary private-key copy and its own copy of the data, both as specified
+    by NFR-6.3, so `SignAsync` verifies against a copy of the data the provider has never had (issue
+    #155, 3.0.0). No managed library can
     stop code that computes its way to memory it was not handed (`Unsafe.Subtract` needs no `unsafe`
     keyword and no reflection); an injected provider is trusted not to.
     Pairs generated through `GenerateAsync(KeyGenerateRequest)` and imported through
@@ -1943,11 +1949,24 @@ Validating *input* certifies input handling, not boundary integrity. A delegatin
    copies the store's signature before verifying it, once its length passes the algorithm's
    fixed length or DER bound (FR-7b rule 11). It refuses `SignAsync` data over its
    capability's `MaxInputBytes` before making either copy.
+   `CapableInMemoryKeyStore.SignAsync` and `KeyPairSigner.SignAsync` follow this rule for the data too
+   (issue #155, 3.0.0). The store takes one snapshot of the caller's data and verifies the signature
+   against it. The provider gets a clone of that snapshot, made once the key has been found and matches
+   the algorithm, so a provider that overwrites its input and signs the result is refused as
+   `Unavailable`. Before 3.0.0 the store gave the provider the array it then verified against, and that
+   provider passed. `KeyPairSigner.SignAsync` gives the provider a copy of the caller's data, made once
+   the signer's and the pair's own checks have passed, and returns a copy of the provider's signature.
+   It makes no check, so this protects the caller's memory and does not detect a provider that signs
+   other data. Key agreement needs only one copy of the peer key: the store checks it before the
+   provider receives it and never reads it again. Copies of data and digests are not cleared, because
+   FR-18 covers key material only. All of these copies stop a provider that writes to the memory it was
+   handed, and nothing more (FR-7b rule 11).
 
 **Acceptance criteria:**
 - [ ] For each delegating type, a test-double backend proves: a malformed result for a valid input is rejected; a wrong-but-well-formed result (correct shape, different key) is rejected; a well-behaved backend's output still round-trips.
 - [ ] Backing-state mutation under a live handle (delete + recreate the entity under the same alias) makes the stale handle throw rather than emit output attributable to a different identity.
 - [ ] Neither a backend retaining its returned buffer nor one mutating a buffer it was handed can change what the caller observes — asserted by a double that writes to both after returning.
+- [ ] On every signing algorithm the store advertises, a provider that overwrites the data it was handed and signs the result makes `CapableInMemoryKeyStore.SignAsync` throw `KeyStoreException(Unavailable)`, and a provider that overwrites it after signing honestly, or from another thread during the store's check, does not affect the result. On every signing key type, no provider can change the caller's buffer through `KeyPairSigner.SignAsync`, or the signature once it is returned. Each test fails with its copy removed (issue #155).
 
 ---
 

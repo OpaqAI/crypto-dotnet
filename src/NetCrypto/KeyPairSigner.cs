@@ -92,10 +92,21 @@ public sealed class KeyPairSigner : ISigner, IRecoverableDigestSigner, IDisposab
 
     /// <inheritdoc />
     /// <remarks>
+    /// <para>
     /// Unlike <see cref="SignDigestAsync"/>, this method does not check that the key pair's public
     /// half belongs to its private half. <see cref="ISigner"/> makes no such promise, and the check
     /// would cost either a verification per signature or a public-key derivation per signer. A
     /// pair from <see cref="DefaultKeyGenerator"/> always matches.
+    /// </para>
+    /// <para>
+    /// The injected <see cref="ICryptoProvider"/> signs its own copy of <paramref name="data"/>, so
+    /// it cannot change the caller's buffer by writing to what it was handed. The caller gets a copy
+    /// of the signature, so the provider cannot change that afterwards either. This protects the
+    /// caller's memory only. This method does not verify the signature, so it does not detect a
+    /// provider that signs other data. To have every signature checked, hold the key in a store and
+    /// sign through <see cref="KeyInstanceSigner"/>. The copy of the data is as long as the data, and
+    /// it is not cleared after use, because the data to sign is not key material.
+    /// </para>
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The signer is disposed at entry, which is
     /// reported before any check on the key itself, or the key pair is disposed when the snapshot
@@ -111,9 +122,15 @@ public sealed class KeyPairSigner : ISigner, IRecoverableDigestSigner, IDisposab
         ObjectDisposedException.ThrowIf(_disposed, this);
         ct.ThrowIfCancellationRequested();
 
-        var sig = _keyPair.WithProviderKey(KeyStoreOperation.Sign,
-            privateKey => _crypto.Sign(_keyPair.KeyType, privateKey, data.Span));
-        return Task.FromResult(sig);
+        // NFR-6.3, both directions: the provider signs its own copy of the data, never the caller's
+        // buffer, and the caller gets a copy of the signature, never the array the provider made.
+        // The data is copied inside the provider call, so every fault found before that call is
+        // still reported before anything is copied.
+        var signature = _keyPair.WithProviderKey(KeyStoreOperation.Sign,
+            privateKey => _crypto.Sign(_keyPair.KeyType, privateKey, data.ToArray()));
+
+        // A copy, not a check: what the provider returned, null included, is not judged here.
+        return Task.FromResult((byte[])signature?.Clone()!);
     }
 
     /// <inheritdoc />

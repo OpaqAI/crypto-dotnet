@@ -18,10 +18,12 @@ separate approval. It stops and goes back to the owner only if the work has to l
 
 ## Design
 
-- **Store:** one snapshot of the caller's data, which the store keeps and verifies against, and a clone of it
-  for the provider. The clone comes from the snapshot, not from a second read of the caller's memory, so the
-  two are equal even if the caller changes its buffer meanwhile. Both copies are made where the one copy is
-  made today: after validation, the size bound, disposal and cancellation, and before the lock.
+- **Store:** one snapshot of the caller's data, taken where it is taken today, which the store keeps and
+  verifies against. The provider gets a clone of it, made just before the provider is called. The clone comes
+  from the snapshot, not from a second read of the caller's memory, so the two are equal even if the caller
+  changes its buffer meanwhile. `SignDigestAsync` makes both copies before it takes the lock. For 32 bytes the
+  place does not matter. Here the data can be 1 MiB, and a request refused for its key or while waiting for the
+  lock should not cost a second copy (lesson L28).
 - **`KeyPairSigner.SignAsync`:** the provider gets a copy, made inside the provider call, where the caller's
   buffer is read today. The signer's disposal, the token, the pair's disposal, the key type and the key length
   are still reported before anything is copied.
