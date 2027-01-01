@@ -414,8 +414,10 @@ public class CapableKeyStoreHardeningTests
         (await store.ListKeysAsync()).Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task AGeneratedPairWithMismatchedPublicAndPrivateHalves_IsRejectedBeforeCommit()
+    [Theory]
+    [InlineData(KeyType.Ed25519)]
+    [InlineData(KeyType.MlKem1024)]
+    public async Task AGeneratedPairWithMismatchedPublicAndPrivateHalves_IsRejectedBeforeCommit(KeyType keyType)
     {
         var generator = new MismatchedPairGenerator();
         var copies = new CopyRecorder();
@@ -427,7 +429,7 @@ public class CapableKeyStoreHardeningTests
         };
 
         var act = () => store.GenerateAsync(
-            new KeyGenerateRequest(CapableStoreTestSupport.NewOperationId(), "k", KeyType.Ed25519));
+            new KeyGenerateRequest(CapableStoreTestSupport.NewOperationId(), "k", keyType));
 
         var thrown = (await act.Should().ThrowAsync<KeyStoreException>()).Which;
         thrown.Error.Should().Be(KeyStoreError.Unavailable);
@@ -438,14 +440,16 @@ public class CapableKeyStoreHardeningTests
         CapableStoreTestSupport.ShouldBeWiped(copies.Copies[0], "the store wipes the copy it rejects");
     }
 
-    [Fact]
-    public async Task AnImportedPairWithMismatchedPublicAndPrivateHalves_IsRejectedBeforeCommit()
+    [Theory]
+    [InlineData(KeyType.Ed25519)]
+    [InlineData(KeyType.MlKem1024)]
+    public async Task AnImportedPairWithMismatchedPublicAndPrivateHalves_IsRejectedBeforeCommit(KeyType keyType)
     {
         using var backend = new InMemoryKeyStoreBackend();
         using var store = new CapableInMemoryKeyStore(
             backend, new KeyStoreNamespaceId("ns"), new MismatchedPairGenerator(),
             CapableStoreTestSupport.CryptoProvider);
-        using var source = CapableStoreTestSupport.KeyGenerator.Generate(KeyType.Ed25519);
+        using var source = CapableStoreTestSupport.KeyGenerator.Generate(keyType);
         var material = TransferableKeyMaterial.FromKeyPair(source);
 
         var act = () => store.ImportAsync(

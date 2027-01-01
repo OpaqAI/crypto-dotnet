@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using FluentAssertions;
+using NetCrypto.Tests.NonFunctional;
 
 namespace NetCrypto.Tests.Crypto;
 
@@ -204,6 +205,23 @@ public class KemProviderTests
         pair.PublicKey.Should().HaveCount(1568);
         using var restored = Generator.FromPrivateKey(KeyType.MlKem1024, pair.PrivateKey);
         restored.PublicKey.Should().Equal(pair.PublicKey);
+    }
+
+    [Fact]
+    public void TheProvider_OnlyPassesTheSecretOn_SoNoCopyIsLeftThatTheCallerCannotClear()
+    {
+        // A copy the provider made would stay in memory after the caller cleared the secret, and no output
+        // shows it. So this reads the compiled code: each method may use these members and no others.
+        ReferencedBy(nameof(DefaultKemProvider.Encapsulate)).Should().Equal(
+            "DefaultKemProvider.RequireKemKeyType", "MlKem1024.Default", "MlKem1024.Encapsulate",
+            "ValueTuple`2.Item1", "ValueTuple`2.Item2", "KemEncapsulation..ctor");
+        ReferencedBy(nameof(DefaultKemProvider.Decapsulate)).Should().Equal(
+            "DefaultKemProvider.RequireKemKeyType", "MlKem1024.Default", "MlKem1024.Decapsulate");
+
+        static IEnumerable<string> ReferencedBy(string method) =>
+            RandomSourceWiringTests.Instructions(typeof(DefaultKemProvider).GetMethod(method)!)
+                .Where(instruction => instruction.Member is not null)
+                .Select(instruction => $"{instruction.Member!.DeclaringType!.Name}.{instruction.Member.Name}");
     }
 
     [Fact]

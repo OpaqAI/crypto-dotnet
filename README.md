@@ -174,7 +174,8 @@ names. The three new members replace alias-only `IKeyStore` members:
 - `DecapsulateAsync(KeyDecapsulateRequest)` recovers the shared secret from an ML-KEM-1024 ciphertext with a
   stored key. **If your backend cannot do this, advertise nothing for it and throw `KeyStoreException` with
   `KeyStoreError.Unsupported`.** If your store forwards to another store, forward this member too, or remove the
-  `Decapsulate` capabilities from what you advertise. If you support it, advertise it with
+  `Decapsulate` capabilities from what you advertise, and `Generate` and `Import` for `KeyType.MlKem1024` too unless
+  callers can use those keys some other way. If you support it, advertise it with
   `KeyStoreAlgorithms.MlKem1024` and `MaxInputBytes` 1568, and refuse a ciphertext of any other length as an
   argument fault naming `request`. Nothing else can be wrong with a ciphertext, so a later failure is
   `Unavailable`. If your backend can tell that a ciphertext did not match the key, do not report or log it:
@@ -472,8 +473,9 @@ release or draft, verify its tag and assets before completing it manually.
 ## Architecture notes
 
 - **Single provider, swappable via DI (Posture 1).** `DefaultCryptoProvider` implements
-  `ICryptoProvider` for all key types; consumers with special requirements (e.g. a
-  FIPS 140-3-validated module) replace the registration — `AddNetCrypto()` uses `TryAdd`,
+  `ICryptoProvider` for every key type that signs or agrees on a key, and `DefaultKemProvider` implements
+  `IKemProvider` for ML-KEM-1024. Consumers with special requirements (e.g. a
+  FIPS 140-3-validated module) replace the registration of each one they use — `AddNetCrypto()` uses `TryAdd`,
   so a registration made before it wins. The designated evolution path is a per-`KeyType`
   provider registry behind the unchanged `ICryptoProvider` facade; no registry exists in v1.
 - **Random bytes, and where a replacement stops.** `IRandomSource` is for the values a consumer

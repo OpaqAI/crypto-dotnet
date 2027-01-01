@@ -460,8 +460,9 @@ type that needs it. It goes in its own commits.
 5. [x] `IKemProvider`, its default and the registration.
 6. [x] Store operation, capability rules, external-store test project.
 7. [x] Vectors, boundary tests, samples, docs, PRD, changelog.
-8. [ ] `input-validation-sweep`, then `adversarial-pass` by an independent agent.
-9. [ ] Pull request 1. Then the same steps for `MlDsa87` in pull request 2.
+8. [x] `input-validation-sweep`, then `adversarial-pass` by an independent agent.
+9. [x] Pull request 1, ML-KEM-1024.
+10. [ ] The same steps for `MlDsa87` in pull request 2 (#70).
 
 ## 10. Choices, decided 1 January 2027
 
@@ -501,4 +502,48 @@ the sibling repositories. It reported eleven findings. Each was checked against 
 - The draft's rule on `KeyStoreCapability` bounds was dropped rather than repaired.
 - Corrected: the FIPS 204 §3.6.2 reading and the Wycheproof counts.
 
-(Phase 2 is filled in at the end.)
+**Phase 2, pull request 1, 1 January 2027.** ML-KEM-1024 is in, as FR-25 describes it. All runs below were on macOS arm64;
+the pull request's checks cover Linux and Windows.
+
+*Gates.* The Release build has no warning. 3,428 + 51 tests pass, all ten samples exit 0, `ApiCoverageCheck` is clean, and
+the README's script checks, its hash program and the package contents check pass. The NetCid 1.8.0 upgrade was tested alone
+first (3,038 tests). Merging with #160 (`96f5e52`) in a scratch copy gave no conflict, and that tree passed before the
+last test and documentation commit.
+
+*Guards undone one at a time.* 52 cases, and each makes at least one test fail. One of the first 44 survived: no test passed
+`null` to `IsValidEcPoint` for ML-KEM. The last eight come from the attack's findings below.
+
+*Input validation sweep.* 188 calls with absent, wrong-shape and valid-looking input across every public member that takes
+the new type. One mismatch, older than this change: `KeyStoreCapability` names `algorithm` where its parameter is
+`Algorithm`. Left as it is.
+
+*Adversarial pass.* An independent agent attacked `4e9fa9f` and completed. It found no way to forge, recover, leak or
+confuse a key or a secret, and no wrong exception type. Its nine findings, all low or informational unless noted:
+
+| | Finding | Answer |
+|---|---|---|
+| 1 | Six behaviors were right but no test held them: a broken stored key, two check orders, no extra copy of the secret, mismatched ML-KEM halves, the exact failure message | Tests added, each shown to fail with its guard undone |
+| 2 | `pinned: true` in `KeyPair` is untested, and a test comment says wrongly that it cannot be observed | Older than this change; follow-up |
+| 3 | The garbage collector can leave a copy of a returned secret | Documented as best effort |
+| 4 | `JsonSerializer.Serialize(keyPair)` writes the private key, now also an ML-KEM seed (low to medium) | Confirmed; older than this change; follow-up |
+| 5, 6 | A hostile backend could dispose the store during a call, or write through the seed span | Not reachable: the store runs the library's own fixed backend (FR-24 rule 5) |
+| 7 | Four documentation passages did not mention ML-KEM | Fixed |
+| 8 | Printing a `StoredKeyInfo` encodes the long Multikey string | Documented |
+| 9 | A forwarding store that drops `Decapsulate` would still offer to make keys nobody can use | Changelog and README say to drop those too |
+
+What it tried that found nothing:
+- A hostile backend: 8 result sizes, 23 exception types, and a missing or older BouncyCastle.
+- State changes during a call, and a race of 10,827 rounds: 319,693 secrets, none from a cleared seed or another key.
+- Caller memory changed during a call, in both directions.
+- 6,625 checks of exception type, parameter and order, among them every one of the 1,024 coefficients.
+- Capabilities: the 36 advertised combinations work, and 433 others are `Unsupported`.
+- Secrets in JSON, `ToString()` and messages of the new types.
+- Telling implicit rejection from success by time: 92.53, 92.52 and 92.54 µs.
+- Randomness: a registered source is never called, and 6,000 encapsulations differ.
+- 24 other spellings of a public key, all refused.
+- Consumer stores written from the changelog's instructions.
+
+Not tested by it: Linux, Windows, x64, what stays on the stack, finer side channels, and the claim that NuGet moves a
+transitive BouncyCastle up without a warning.
+
+*Changed after `4e9fa9f`.* Tests, documentation and XML comments only. No statement in `src/` changed.

@@ -137,7 +137,7 @@ The backend works the same on all five supported platforms and is tested on each
 
 ## 5. Architecture posture
 
-**Single provider, swappable via DI (Posture 1).** One `DefaultCryptoProvider` implements `ICryptoProvider` for all key types; consumers with special requirements replace the DI registration. Two commitments follow:
+**Single provider, swappable via DI (Posture 1).** One `DefaultCryptoProvider` implements `ICryptoProvider` for every key type that signs or agrees on a key, and one `DefaultKemProvider` implements `IKemProvider` for ML-KEM-1024. Consumers with special requirements replace the DI registration of each one they use. Two commitments follow:
 
 1. The per-algorithm decomposition inside `DefaultCryptoProvider` (Ed25519, NIST ECDSA, secp256k1) stays cleanly separated, as it largely is today.
 2. The designated evolution path, should a validated-crypto (FIPS 140-3) requirement materialize, is a per-`KeyType` provider registry behind the *unchanged* `ICryptoProvider` facade — an internal, non-breaking restructuring plus an additive registration API. No registry is built in v1.

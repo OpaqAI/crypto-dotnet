@@ -47,7 +47,8 @@ public interface IKemProvider
     /// <param name="ciphertext">The ciphertext: 1568 bytes for ML-KEM-1024. A public key has the same
     /// length, so passing one here by mistake gives a secret, not an error.</param>
     /// <returns>The shared secret, 32 bytes for ML-KEM-1024, in a new array. The caller owns it: clear it
-    /// with <see cref="CryptographicOperations.ZeroMemory"/> after use.</returns>
+    /// with <see cref="CryptographicOperations.ZeroMemory"/> after use. Clearing is best effort, as
+    /// <see cref="KeyPair"/> describes.</returns>
     /// <exception cref="ArgumentException"><paramref name="keyType"/> is not a KEM key type, checked first;
     /// or <paramref name="privateKey"/> or <paramref name="ciphertext"/> has the wrong length for it. The
     /// exception names the parameter.</exception>

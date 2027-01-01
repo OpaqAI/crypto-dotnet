@@ -1298,3 +1298,17 @@ For a value outside an enum, use a number that is reserved for good (here 6 or 7
 the enum. When you add a member, search the tests for its number first: `grep -rn "(KeyType)8" tests`.
 
 → Rule: none new. Related: [[L64]].
+
+## L68 — A list of guards to undo leaves out what its author did not see as a guard
+
+For #72 the author undid 44 guards one at a time, and after one fix every case failed a test. The independent pass then
+made 28 changes of its own, and nine survived, eight of them in the new code: among them a `catch` narrowed to one
+exception type, two checks in the other order, an extra copy of a secret, a comparison skipped for one key type, and a
+changed message.
+
+Most of the 44 cases removed a check. These eight changed one instead, or changed what happens around it.
+
+When you undo guards, also: narrow and widen each `catch`, swap each pair of checks whose order the contract states, return
+a copy where the contract says there is none, and limit a shared check to the older types.
+
+→ Rule: none new. It sharpens AGENTS.md's "Prove the regression test is genuine". Related: [[L18]], [[L41]].

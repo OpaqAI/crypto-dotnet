@@ -262,8 +262,9 @@ public sealed class KeyPair : IDisposable
     /// <see cref="KeyType"/> is outside the enum: that is checked first, as
     /// <see cref="JwkConverter.ToPublicJwk(KeyPair)"/> describes.</exception>
     /// <exception cref="ArgumentException">As for <see cref="JwkConverter.ToPublicJwk(KeyPair)"/>:
-    /// <see cref="KeyType"/> is outside the enum, naming <c>keyType</c>, or <see cref="PublicKey"/> is
-    /// refused, naming <c>publicKey</c>.</exception>
+    /// <see cref="KeyType"/> is outside the enum or is <see cref="NetCrypto.KeyType.MlKem1024"/>, which has no
+    /// JWK form here, naming <c>keyType</c>; or <see cref="PublicKey"/> is refused, naming
+    /// <c>publicKey</c>.</exception>
     /// <exception cref="System.Security.Cryptography.CryptographicException">As for
     /// <see cref="JwkConverter.ToPublicJwk(KeyType, byte[])"/>.</exception>
     public JsonWebKey ToPublicJwk() => JwkConverter.ToPublicJwk(this);

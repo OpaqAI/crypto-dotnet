@@ -149,15 +149,18 @@ public class DecapsulateRequestTests
     [InlineData("ed25519")]
     [InlineData("ML-KEM-1024")]
     [InlineData("ml-kem-768")]
-    public async Task AnAlgorithmThatIsNotAnAdvertisedKem_IsUnsupported(string algorithm)
+    public async Task AnAlgorithmThatIsNotAnAdvertisedKem_IsUnsupported_WhateverTheCiphertextLength(string algorithm)
     {
         using var store = CapableStoreTestSupport.NewStore();
         var (alias, info) = await SeedKemAsync(store);
 
-        var act = () => store.DecapsulateAsync(
-            new KeyDecapsulateRequest(alias, info.InstanceId, new KeyStoreAlgorithmId(algorithm), new byte[1568]));
-
-        (await act.Should().ThrowExactlyAsync<KeyStoreException>()).Which.Error.Should().Be(KeyStoreError.Unsupported);
+        // 1088 is the right length for ML-KEM-768. A length can only be wrong for an algorithm that is known.
+        foreach (var length in new[] { 1568, 1088 })
+        {
+            var act = () => store.DecapsulateAsync(
+                new KeyDecapsulateRequest(alias, info.InstanceId, new KeyStoreAlgorithmId(algorithm), new byte[length]));
+            (await act.Should().ThrowExactlyAsync<KeyStoreException>()).Which.Error.Should().Be(KeyStoreError.Unsupported);
+        }
     }
 
     [Theory]
@@ -247,9 +250,49 @@ public class DecapsulateRequestTests
 
         var thrown = (await act.Should().ThrowExactlyAsync<KeyStoreException>()).Which;
         thrown.Error.Should().Be(KeyStoreError.Unavailable);
+        thrown.Message.Should().Be("The key store could not complete decapsulation.", "the cause is the inner exception");
         thrown.RetryAfter.Should().BeNull();
         thrown.InnerException.Should().BeOfType<CryptographicException>().Which.InnerException.Should().BeSameAs(original);
         (await store.GetInfoAsync(alias, info.InstanceId)).Should().NotBeNull("the key is still there");
+    }
+
+    [Theory]
+    [InlineData(false, typeof(ArgumentException))]
+    [InlineData(true, typeof(ObjectDisposedException))]
+    public async Task AStoredKeyThatCannotBeUsed_IsUnavailable_NotAFaultInTheRequestOrADisposedStore(
+        bool disposed, Type original)
+    {
+        // No public path stores such a key. If one is ever there, the library's own exception about it
+        // must not read as the caller's mistake, or as this store being disposed.
+        using var backend = new InMemoryKeyStoreBackend();
+        using var store = new CapableInMemoryKeyStore(
+            backend, new KeyStoreNamespaceId("ns"), CapableStoreTestSupport.KeyGenerator, CapableStoreTestSupport.CryptoProvider);
+        using var valid = CapableStoreTestSupport.KeyGenerator.Generate(KeyType.MlKem1024);
+        var pair = new KeyPair
+        {
+            KeyType = KeyType.MlKem1024,
+            PublicKey = valid.PublicKey,
+            PrivateKey = disposed ? valid.PrivateKey : RandomNumberGenerator.GetBytes(10),
+        };
+        var instanceId = CapableStoreTestSupport.PlantUnchecked(backend, "ns", "kem", pair);
+        if (disposed)
+            pair.Dispose();
+
+        var act = () => store.DecapsulateAsync(Request("kem", instanceId, new byte[1568]));
+
+        var thrown = (await act.Should().ThrowExactlyAsync<KeyStoreException>()).Which;
+        thrown.Error.Should().Be(KeyStoreError.Unavailable);
+        thrown.InnerException.Should().BeOfType(original);
+    }
+
+    [Fact]
+    public async Task TheSecretIsTheBackendsOwnArray_SoNoCopyIsLeftThatTheCallerCannotClear()
+    {
+        var secret = RandomNumberGenerator.GetBytes(32);
+        using var store = StoreOver(new StubPostQuantumBackend { ReplacesOutput = true, Output = secret });
+        var (alias, info) = await SeedKemAsync(store);
+
+        (await store.DecapsulateAsync(Request(alias, info.InstanceId, new byte[1568]))).Should().BeSameAs(secret);
     }
 
     [Theory]
@@ -313,12 +356,15 @@ public class DecapsulateRequestTests
         using var cts = new CancellationTokenSource();
         await cts.CancelAsync();
 
-        // The alias and the instance id come before disposal; the ciphertext after it.
+        // The alias and the instance id come before disposal; the algorithm and the ciphertext after it.
         await FluentActions.Awaiting(() => store.DecapsulateAsync(Request("", new KeyInstanceId("i"), new byte[1568]), cts.Token))
             .Should().ThrowExactlyAsync<ArgumentException>().WithParameterName("request");
         await FluentActions.Awaiting(() => store.DecapsulateAsync(Request("k", default, new byte[1568]), cts.Token))
             .Should().ThrowExactlyAsync<ArgumentException>().WithParameterName("request");
         await FluentActions.Awaiting(() => store.DecapsulateAsync(Request("k", new KeyInstanceId("i"), new byte[1]), cts.Token))
+            .Should().ThrowExactlyAsync<ObjectDisposedException>();
+        await FluentActions.Awaiting(() => store.DecapsulateAsync(
+                new KeyDecapsulateRequest("k", new KeyInstanceId("i"), new KeyStoreAlgorithmId("ml-kem-768"), new byte[1568]), cts.Token))
             .Should().ThrowExactlyAsync<ObjectDisposedException>();
 
         using var live = CapableStoreTestSupport.NewStore();

@@ -82,7 +82,8 @@ public sealed record StoredKeyInfo
     /// <para>
     /// <b>ML-KEM-1024.</b> The W3C has not chosen a text form for these keys, so this string may change in a
     /// later version, and did:key does not define them: compare <see cref="PublicKey"/>, and do not publish
-    /// the string as a did:key. Encoding one takes milliseconds, so keep the string.
+    /// the string as a did:key. Encoding one takes milliseconds, so keep the string. Printing or serializing
+    /// this record encodes it too.
     /// </para>
     /// </remarks>
     public string MultibasePublicKey => MultikeyText.Encode(KeyType, _publicKey);

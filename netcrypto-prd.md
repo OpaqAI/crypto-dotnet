@@ -1987,7 +1987,8 @@ The timing and FIPS 140-3 review is in the appendix
    `KemEncapsulation` holds the two arrays it was given, and clearing what `GetSharedSecret()` returns clears the only
    copy it has. The secret is behind a method, not a property, so that serializing the object, or a logger that
    writes an object's properties, does not write it. The class is not disposable: disposing it while a cipher still
-   holds the array would leave that cipher with an all-zero key and no error.
+   holds the array would leave that cipher with an all-zero key and no error. Clearing is best effort: the array is
+   not pinned, so the garbage collector may have moved it and left the old bytes.
 5. **No parameter supplies randomness.** FIPS 203 §6 keeps the internal interfaces away from applications. Whoever
    knows the random bytes of an encapsulation knows its secret. FR-23 rule 1 governs how they are drawn.
 6. **Backend failures.** `CryptographicException` from the provider, as FR-24 rule 5 says.

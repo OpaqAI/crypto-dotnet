@@ -9,7 +9,7 @@ public enum KeyStoreError
     /// <summary>
     /// The requested (key type, operation, algorithm) combination is not advertised by this
     /// store, or the request's algorithm does not match the addressed key. Raised
-    /// <em>before</em> any key creation, signing, or agreement — never as a silent downgrade.
+    /// <em>before</em> any key creation, signing, agreement, or decapsulation — never as a silent downgrade.
     /// Not retryable; route the operation to a store that advertises it.
     /// </summary>
     Unsupported,

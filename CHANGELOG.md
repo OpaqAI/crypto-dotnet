@@ -65,6 +65,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `new KeyStoreException(KeyStoreError.Unsupported, "...")` from the method. Nothing else changes.
   - **Your store forwards to another store:** forward this method too. If you cannot, remove the
     `KeyStoreOperation.Decapsulate` capabilities from what you advertise. Otherwise you promise an operation that fails.
+    Remove `Generate` and `Import` for `KeyType.MlKem1024` too, unless callers can use those keys some other way.
   - **Your store supports it:** advertise `KeyStoreCapability(KeyType.MlKem1024, KeyStoreOperation.Decapsulate,
     KeyStoreAlgorithms.MlKem1024, 1568)`. Refuse a ciphertext of another length with `ArgumentException` naming `request`, and
     report any later failure as `Unavailable`. Never report that a ciphertext did not match the key.

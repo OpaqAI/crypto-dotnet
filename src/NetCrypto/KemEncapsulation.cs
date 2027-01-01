@@ -8,7 +8,8 @@ namespace NetCrypto;
 /// <remarks>
 /// The secret is behind a method, not a property, so that serializing this object, or logging its
 /// properties, does not write it. It is not cleared for you: clear the array
-/// <see cref="GetSharedSecret"/> returns when you have used it.
+/// <see cref="GetSharedSecret"/> returns when you have used it. Clearing is best effort, as
+/// <see cref="KeyPair"/> describes: the garbage collector may have moved the array and left the old bytes.
 /// </remarks>
 public sealed class KemEncapsulation
 {
