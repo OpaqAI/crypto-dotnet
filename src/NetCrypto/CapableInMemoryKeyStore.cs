@@ -156,6 +156,15 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
     internal Action<KeyType, byte[]>? PeerKeyCheckOverride { get; init; }
 
     /// <summary>
+    /// Test hook: called in place of the signature check
+    /// <see cref="SignAsync(KeySignRequest, CancellationToken)"/> makes, with the array the provider was
+    /// handed and the check itself, which the hook must run. The library never sets it. The store runs the
+    /// same check either way. Without the hook a test cannot write to the provider's array at a known
+    /// moment of the check, so it could not show that the check never reads that array.
+    /// </summary>
+    internal Action<byte[], Action>? AroundSignatureCheck { get; init; }
+
+    /// <summary>
     /// Creates a store with its own private backend in the default namespace — the shape most
     /// tests want.
     /// </summary>
@@ -590,7 +599,12 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
                 callerInputParameterName: null);
 
             var checkedSignature = CheckedSignature(signature, spec);
-            RequireSpeaksForTheAdvertisedKey(entry, spec, data, checkedSignature);
+            void Check() => RequireSpeaksForTheAdvertisedKey(entry, spec, data, checkedSignature);
+            if (AroundSignatureCheck is { } around)
+                around(providerData, Check);
+            else
+                Check();
+
             return Task.FromResult(checkedSignature);
         }
     }

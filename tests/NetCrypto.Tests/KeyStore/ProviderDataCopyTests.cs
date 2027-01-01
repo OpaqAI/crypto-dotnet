@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using FluentAssertions;
 
@@ -11,8 +10,17 @@ namespace NetCrypto.Tests.KeyStore;
 /// <see cref="CapableInMemoryKeyStore"/> checks the signature against.
 /// </summary>
 /// <remarks>
+/// <para>
 /// A provider receives a <see cref="ReadOnlySpan{T}"/>, which is not a barrier:
 /// <see cref="MemoryMarshal"/> turns it into a writable one without the <c>unsafe</c> keyword.
+/// </para>
+/// <para>
+/// Two kinds of case are here. The regression cases fail when the copy they cover is removed. The
+/// controls pass with or without the copies, and guard against a wrong way to make them: the list of
+/// algorithms, the single read of the caller's data, the order of faults on both members, the store's
+/// half of the throwing provider, the absence of a signature check in <see cref="KeyPairSigner"/>, and
+/// the test hook.
+/// </para>
 /// </remarks>
 public class ProviderDataCopyTests
 {
@@ -91,45 +99,72 @@ public class ProviderDataCopyTests
         callerData.Should().Equal(Requested);
     }
 
-    [Fact]
-    public async Task Store_AProviderThatKeepsItsInputAndWritesToItDuringTheCheck_ChangesNothing()
+    [Theory]
+    [MemberData(nameof(SigningAlgorithms))]
+    public async Task Store_AnotherThreadThatOverwritesTheProvidersArrayDuringTheCheck_ChangesNothing(string id)
     {
-        // The writer alternates between the two texts for as long as the call runs, so a store
-        // that compared its array before the check, instead of keeping a separate one, would fail
-        // too. 1 MiB makes the check long enough for the writer to land inside it.
-        var requested = new byte[CapableInMemoryKeyStore.MaxSignInputBytes];
-        var swapped = new byte[requested.Length];
-        Array.Fill(swapped, (byte)0xFF);
-        using var writer = new BackgroundWriter(requested, swapped);
+        // The store is inside its check, which cannot end before this test runs the verification. A
+        // second thread, which does not hold the store's lock, overwrites the array the provider was
+        // handed, and only then does the verification start. Every byte now differs from the requested
+        // data and stays different until the verification has ended, so a verifier that read even one
+        // byte of that array, at any moment, would refuse the signature. Racing the verification could
+        // not show more than that, and would depend on timing. The provider itself leaves the array
+        // alone, so this write is the only thing that can make the case fail.
+        var spec = Spec(id);
+        var different = Requested.Select(value => (byte)~value).ToArray();
+        var verifications = 0;
+        var crypto = new ScriptedSigner((inner, keyType, privateKey, data, format) =>
+            inner.Sign(keyType, privateKey, data, format));
+        using var store = new CapableInMemoryKeyStore(CapableStoreTestSupport.KeyGenerator, crypto)
+        {
+            AroundSignatureCheck = (providerData, verify) =>
+            {
+                providerData.Should().Equal(Requested, "nothing has written to the provider's array yet");
+                var writer = new Thread(() => different.CopyTo(providerData, 0)) { IsBackground = true };
+                writer.Start();
+                writer.Join(TimeSpan.FromSeconds(30)).Should().BeTrue("the write must finish before the verification starts");
+
+                verify();
+
+                verifications++;
+                providerData.Should().Equal(different, "the array stayed overwritten for the whole verification");
+            },
+        };
+        var (request, publicKey, callerData) = await SeedAsync(store, spec);
+
+        var signature = await store.SignAsync(request);
+
+        verifications.Should().Be(1);
+        Verifies(spec, publicKey, Requested, signature).Should().BeTrue();
+        callerData.Should().Equal(Requested);
+    }
+
+    [Fact]
+    public async Task Store_TheTestHook_GetsTheArrayTheProviderWroteTo()
+    {
+        // The case above means nothing if the hook hands over some other array. The hook puts the
+        // requested data back before the verification, so this does not depend on the copies.
+        byte[]? handedOver = null;
         var crypto = new ScriptedSigner((inner, keyType, privateKey, data, format) =>
         {
             var signature = inner.Sign(keyType, privateKey, data, format);
-            writer.Start(ArrayBehind(data));
+            Swapped.CopyTo(Writable(data));
             return signature;
         });
-        using var store = new CapableInMemoryKeyStore(CapableStoreTestSupport.KeyGenerator, crypto);
-        var (alias, instanceId) = await store.SeedAsync("k", KeyType.Ed25519);
-        var publicKey = (await store.GetInfoAsync(alias))!.PublicKey;
-        var callerData = (byte[])requested.Clone();
-
-        for (var round = 0; round < 5; round++)
+        using var store = new CapableInMemoryKeyStore(CapableStoreTestSupport.KeyGenerator, crypto)
         {
-            byte[] signature;
-            try
+            AroundSignatureCheck = (providerData, verify) =>
             {
-                signature = await store.SignAsync(
-                    new KeySignRequest(alias, instanceId, KeyStoreAlgorithms.Ed25519, callerData));
-            }
-            finally
-            {
-                writer.Stop();
-            }
+                handedOver = (byte[])providerData.Clone();
+                Requested.CopyTo(providerData, 0);
+                verify();
+            },
+        };
+        var (request, _, _) = await SeedAsync(store, Spec("ed25519"));
 
-            writer.Passes.Should().BePositive("the writer ran during the call");
-            CapableStoreTestSupport.CryptoProvider.Verify(KeyType.Ed25519, publicKey, requested, signature)
-                .Should().BeTrue();
-            callerData.AsSpan().SequenceEqual(requested).Should().BeTrue();
-        }
+        await store.SignAsync(request);
+
+        handedOver.Should().Equal(Swapped);
     }
 
     [Fact]
@@ -368,25 +403,6 @@ public class ProviderDataCopyTests
     private static Span<byte> Writable(ReadOnlySpan<byte> lent) =>
         MemoryMarshal.CreateSpan(ref MemoryMarshal.GetReference(lent), lent.Length);
 
-    /// <summary>
-    /// The array a span covers from its first byte, which is how a provider keeps its input after
-    /// it has returned. Only for arrays on the large object heap: the span keeps the array alive,
-    /// and the collector does not move it between reading its address and taking the reference.
-    /// </summary>
-    private static byte[] ArrayBehind(ReadOnlySpan<byte> lent)
-    {
-        lent.Length.Should().BeGreaterThan(85_000);
-        ref var first = ref MemoryMarshal.GetReference(lent);
-
-        // An array's data follows its method table pointer and its pointer-sized length slot.
-        var address = Unsafe.ByteOffset(ref Unsafe.NullRef<byte>(), ref first) - 2 * IntPtr.Size;
-        var array = Unsafe.As<nint, byte[]>(ref address);
-
-        Unsafe.AreSame(ref MemoryMarshal.GetArrayDataReference(array), ref first).Should().BeTrue();
-        array.Length.Should().Be(lent.Length);
-        return array;
-    }
-
     private delegate byte[] SignScript(
         ICryptoProvider inner, KeyType keyType, ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> data,
         EcdsaSignatureFormat format);
@@ -418,43 +434,6 @@ public class ProviderDataCopyTests
 
         public byte[] DeriveSharedSecret(KeyType keyType, ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> publicKey)
             => _inner.DeriveSharedSecret(keyType, privateKey, publicKey);
-    }
-
-    /// <summary>Writes two texts in turn over one array, on its own thread, until stopped.</summary>
-    private sealed class BackgroundWriter(byte[] first, byte[] second) : IDisposable
-    {
-        private Thread? _thread;
-        private volatile bool _stop;
-        private int _passes;
-
-        internal int Passes => Volatile.Read(ref _passes);
-
-        /// <summary>Returns once the first text has been overwritten at least once.</summary>
-        internal void Start(byte[] target)
-        {
-            _stop = false;
-            _passes = 0;
-            _thread = new Thread(() =>
-            {
-                while (!_stop)
-                {
-                    second.CopyTo(target, 0);
-                    Interlocked.Increment(ref _passes);
-                    first.CopyTo(target, 0);
-                }
-            })
-            { IsBackground = true };
-            _thread.Start();
-            SpinWait.SpinUntil(() => Passes > 0, TimeSpan.FromSeconds(30));
-        }
-
-        internal void Stop()
-        {
-            _stop = true;
-            _thread?.Join();
-        }
-
-        public void Dispose() => Stop();
     }
 
     /// <summary>Memory whose contents differ from one read to the next, and which counts the reads.</summary>
