@@ -40,6 +40,14 @@ bool valid = crypto.Verify(keyPair.KeyType, keyPair.PublicKey, data, signature);
 Console.WriteLine(keyPair.MultibasePublicKey); // z6Mk... (multicodec + base58btc)
 ```
 
+**A `KeyPair` has no JSON form.** `System.Text.Json` throws `NotSupportedException` for one, also inside another
+object, because its JSON would contain the private key. Write `ToPublicJwk()` or `PublicKey` instead. To export the
+private key on purpose, use `ToPrivateJwk()` or `WithPrivateKey`, and restore a pair with
+`IKeyGenerator.FromPrivateKey`. ML-KEM-1024 keys have no JWK form. Only System.Text.Json refuses. Newtonsoft.Json,
+`XmlSerializer`, `DataContractSerializer`, loggers that write an object's properties, and the debugger still get the
+private key, so never hand them a `KeyPair`. The [CHANGELOG](CHANGELOG.md) shows how to read a pair that an earlier
+version wrote as JSON.
+
 To read a `MultibasePublicKey` back, use `NetCid.Multikey.TryDecode(value, out var codec, out var key)`.
 It is the strict inverse, so one key has one string: it refuses any other base, a non-minimal varint,
 a non-key multicodec, a wrong length and an EC key that is not compressed. It does not check the

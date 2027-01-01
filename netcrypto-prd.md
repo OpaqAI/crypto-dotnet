@@ -142,6 +142,35 @@ to store key types by name. The first five members keep 0 to 4. **6 and 7 are no
 takes the next number from 8 on, written explicitly: `MlKem1024` is 8 and `MlDsa87` is 9.
 Reusing 7 would turn a stored 2.x generate request for a P-521 key into one for a key of the new type.
 
+**No JSON form for a `KeyPair` (issue #165, 3.0.0).** System.Text.Json throws `NotSupportedException` when it writes a
+`KeyPair` or reads one, at any depth. Before 3.0.0 it wrote the private key in base64. The owner chose to refuse rather
+than to write the public half only, because an application that stores keys this way would then lose the private key
+without noticing.
+
+1. An attribute on `KeyPair` names `KeyPairJsonConverter`, which always throws. It reads neither the pair nor the
+   JSON, so no message contains key bytes. The messages name what to use instead: `ToPublicJwk()`, `PublicKey`,
+   `ToPrivateJwk()`, `WithPrivateKey` and `IKeyGenerator.FromPrivateKey`.
+2. The converter is public, sealed and hidden from editor completion. System.Text.Json's source generator has to create
+   it from the consumer's project. With an internal converter a generated context does not compile for a list of pairs,
+   and in two configurations it leaves the pair out of the JSON without an error.
+3. A `null` is still written and read as `null`.
+4. An application's own converter, in the serializer options or on its own property, comes first. That is the
+   application's decision, and NetCrypto does not prevent it.
+5. Newtonsoft.Json, `XmlSerializer`, `DataContractSerializer`, loggers that write an object's properties, and the
+   debugger still get the private key from `PrivateKey`. The docs say so.
+6. `PrivateKey` is the only public property of NetCrypto that returns a private key or a shared secret. Every other
+   type keeps one behind a method, where serializers and loggers do not look. The `JsonWebKey` from
+   `ToPrivateJwk()` does contain the private key and can be written as JSON: it is the way to export one.
+
+- [ ] For every member of `Enum.GetValues<KeyType>()`, System.Text.Json refuses a pair in both directions: by itself, as
+  `object`, in a record, an anonymous type, a list, an array, a dictionary, a tuple, a field and a `JsonNode`, with a
+  custom resolver modifier, and with source-generated contexts in a project that sees only the public API. Two different
+  pairs give the same message, and no output contains the private key.
+- [ ] No other public type that holds the key writes it, and a test lists every public property that returns bytes.
+- [ ] The changelog has a program that reads the JSON of earlier versions. A test compiles and runs it as published, on
+  what 2.0.0 wrote for each of its eight key types. It restores the six that still exist with the right key type,
+  P-521 from the number 7 included, and refuses 5 and 6.
+
 - [ ] **Keys of a removed type are refused like any unsupported key (issue #151).** With literal inputs
   (the two multicodec codes, a genuine Multikey of each type, JWKs under `OKP` and `EC` with the
   removed curve names in several spellings, public and private, the numbers 6 and 7, and the removed
@@ -2168,6 +2197,7 @@ No type from `NSec.*`, `NBitcoin.*` or `Org.BouncyCastle.*` in any public signat
 
 ### NFR-2 — Serialization
 Any JSON handling uses `System.Text.Json` (or `Microsoft.IdentityModel.Tokens` 8.x). **AC:** dependency-graph check from AC-1.
+A `KeyPair` has no JSON form (FR-1), and no other type writes a secret it holds (FR-1, FR-25 rule 4).
 
 ### NFR-3 — Input validation
 Every public method validates lengths/nulls and throws `ArgumentException`/`ArgumentNullException` with the parameter name before any crypto operation. An `ArgumentException` for a value the method does not support, such as a key type the operation cannot use, a JWK `kty` or `crv`, or an unknown multicodec, also names a parameter; its `ParamName` is never `null` (issue #113). A wrong-length raw key/scalar handed to a backend (NSec, NBitcoin, platform EC import) must surface as a **parameter-named `ArgumentException`**, never a leaked backend type; the fuzz-lite suite carries **no** "known deviation" allow-list, and any non-contract exception fails it rather than being pinned.

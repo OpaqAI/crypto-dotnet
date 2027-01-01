@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text.Json;
 using NetCid;
 using NetCrypto;
 
@@ -247,6 +248,34 @@ catch (ObjectDisposedException) { destroyed = true; }
 Console.WriteLine("  Disposed: key material wiped, further access throws");
 Check(destroyed, "disposed KeyPair refuses to hand out key material");
 Check(borrowedLength == 32, "borrow saw the real 32-byte Ed25519 seed");
+Console.WriteLine();
+
+// -------------------------------------------------------
+// 7. JSON — a KeyPair refuses it, so a key cannot slip out
+// -------------------------------------------------------
+Console.WriteLine("=== 7. JSON — a KeyPair is refused, its JWK is not ===");
+
+// Serializing a key pair would write the private key into a file, a response or a log.
+// System.Text.Json therefore throws, also for an object that merely contains a pair. An
+// attribute on KeyPair names the converter that does this, KeyPairJsonConverter.
+//
+// Only System.Text.Json refuses. Newtonsoft.Json, XmlSerializer, DataContractSerializer and
+// loggers that write an object's properties still get the private key: never hand them a KeyPair.
+try
+{
+    JsonSerializer.Serialize(new { User = "alice", Key = ed25519 });
+    Check(false, "a KeyPair inside another object is refused");
+}
+catch (NotSupportedException ex)
+{
+    Console.WriteLine($"  {ex.Message}");
+    Check(true, "a KeyPair inside another object is refused");
+}
+
+// Say which half you mean. The public JWK is safe to send.
+var publicJwk = JsonSerializer.Serialize(ed25519.ToPublicJwk());
+Console.WriteLine($"  Public JWK: {publicJwk}");
+Check(!publicJwk.Contains("\"d\""), "the public JWK has no private key");
 Console.WriteLine();
 
 Console.WriteLine("Done! All key examples completed successfully.");
