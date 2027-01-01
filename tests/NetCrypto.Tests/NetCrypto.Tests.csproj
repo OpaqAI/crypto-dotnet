@@ -13,7 +13,7 @@
     <PackageReference Include="NSubstitute" />
     <PackageReference Include="coverlet.collector" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
-    <!-- Test-only Keccak reference (FR-11 differential); forbidden in src/ -->
+    <!-- Keccak reference (FR-11 differential), and the key import for the ML-KEM and ML-DSA vectors (FR-24) -->
     <PackageReference Include="BouncyCastle.Cryptography" />
   </ItemGroup>
 

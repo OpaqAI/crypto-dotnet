@@ -20,6 +20,10 @@
     <PackageReference Include="NetCid" />
     <PackageReference Include="NSec.Cryptography" />
     <PackageReference Include="NBitcoin.Secp256k1" />
+    <!-- Used inside BouncyCastlePostQuantumBackend only. "compile" keeps its types out of consumers'
+         compilations, where they would clash with those of the older BouncyCastle packages; the assembly
+         itself still reaches them. The rest is NuGet's default. -->
+    <PackageReference Include="BouncyCastle.Cryptography" PrivateAssets="compile;contentfiles;analyzers;build" />
     <PackageReference Include="Microsoft.IdentityModel.Tokens" />
     <!-- Not used directly: lifts Tokens' transitive Microsoft.Bcl.Cryptography 10.0.2 to the patched
          10.0.16 here and in the nuspec (#119, GHSA-jhxf-6qff-p2jg). Must stay a public dependency. -->

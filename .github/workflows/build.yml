@@ -1,6 +1,6 @@
 # PRD FR-20 — runs on every PR and push to main.
-# Three OS legs build the solution, run the full suite and every sample, and check
-# that the samples cover the public API. The Linux leg also packs, and checks the package
+# One leg per supported RID builds the solution, runs the full suite and every sample, and
+# checks that the samples cover the public API. The Linux legs also pack, and check the package
 # contents and README's hash program. A separate job tests the release scripts and checks that
 # every action is pinned to a full commit SHA.
 name: build
@@ -18,18 +18,35 @@ permissions:
 
 jobs:
   build-test:
-    name: build-test (${{ matrix.os }})
+    name: build-test (${{ matrix.rid }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - { rid: linux-x64, os: ubuntu-latest }
+          - { rid: linux-arm64, os: ubuntu-24.04-arm }
+          - { rid: osx-arm64, os: macos-latest }
+          # GitHub retires this image in November 2027. macos-26-intel is the next Intel one.
+          - { rid: osx-x64, os: macos-15-intel }
+          - { rid: win-x64, os: windows-latest }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 10.0.x
+
+      # A runner label can move to another architecture. The tests run on this same runtime.
+      - name: Require the RID this leg is named for
+        shell: bash
+        env:
+          EXPECTED_RID: ${{ matrix.rid }}
+        run: |
+          set -euo pipefail
+          rid=$(dotnet --info | tr -d '\r' | sed -n 's/^ *RID: *//p')
+          echo "This leg runs on ${rid}; expected ${EXPECTED_RID}."
+          test "${rid}" = "${EXPECTED_RID}"
 
       - name: Build (warnings as errors)
         shell: bash
@@ -39,7 +56,7 @@ jobs:
         shell: bash
         run: dotnet test NetCrypto.sln --configuration Release --no-build
 
-      # FR-17: every sample is executed and must exit 0 on all three OS legs.
+      # FR-17: every sample is executed and must exit 0 on every leg.
       - name: Run all samples
         shell: bash
         run: |

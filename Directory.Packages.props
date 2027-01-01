@@ -6,6 +6,9 @@
     <!-- Cryptography backends -->
     <PackageVersion Include="NSec.Cryptography" Version="26.4.0" />
     <PackageVersion Include="NBitcoin.Secp256k1" Version="4.0.0" />
+    <!-- ML-KEM-1024 and ML-DSA-87 (#71, PRD FR-24). The tests also use it as the Keccak reference for
+         FR-11, which NetCrypto implements itself. -->
+    <PackageVersion Include="BouncyCastle.Cryptography" Version="2.7.0" />
     <!-- Encoding -->
     <PackageVersion Include="NetCid" Version="1.6.0" />
     <!-- JWK -->
@@ -31,7 +34,5 @@
     <!-- Test-only C# compiler for compile-time negative checks from outside the assembly (#118:
          the closed receipt family); must NOT appear in src/ -->
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
-    <!-- Test-only Keccak reference for FR-11 differential testing; must NOT appear in src/ -->
-    <PackageVersion Include="BouncyCastle.Cryptography" Version="2.4.0" />
   </ItemGroup>
 </Project>

@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- NetCrypto now depends on `BouncyCastle.Cryptography` 2.7.0, which will compute ML-KEM-1024 and ML-DSA-87.
+  **There is no public API for either yet.** The package adds one managed assembly of 5.2 MB to a
+  consumer's output. The regular BouncyCastle build is not FIPS validated. (#71)
+
+  **If your application already uses BouncyCastle, also through another package, check the restore:**
+  - A direct reference to an older version is NuGet's downgrade error NU1605. Move to 2.7.0 or later.
+  - With central package management and transitive pinning, an older central version is error NU1109. **If you
+    also reference the package directly, there is no error and no warning, and your application runs on the
+    older version**, which NetCrypto is not tested with. Set the central version to 2.7.0 or later.
+  - If another package needs an older version and its range includes 2.7.0, as a plain minimum such as `2.6.2`
+    does, NuGet gives it 2.7.0 without a warning.
+  - If its range excludes 2.7.0, such as `[2.6.2]` or `[2.6.2,2.7.0)`, the restore fails with error NU1107
+    or gives warning NU1608. A direct reference to `BouncyCastle.Cryptography` 2.7.0 turns the error into the
+    warning, which still fails the restore where warnings are errors. The other package then runs on a
+    version its author did not allow, so check the range it supports first.
+
 ### Removed
 
 - **Breaking change.** The pairing-based schemes are gone, with no replacement in NetCrypto, no switch and

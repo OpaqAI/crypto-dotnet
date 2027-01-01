@@ -136,7 +136,8 @@ class HandOffTests(unittest.TestCase):
         step = self.step("build-test", "Package contents check")
         self.assertEqual(set(step), {"name", "if", "shell", "run"})
         self.assertEqual(step["if"], "runner.os == 'Linux'")
-        self.assertIn("ubuntu-latest", self.build_jobs["build-test"]["strategy"]["matrix"]["os"])
+        legs = self.build_jobs["build-test"]["strategy"]["matrix"]["include"]
+        self.assertIn("ubuntu-latest", [leg["os"] for leg in legs])
         self.assertEqual(step["run"].splitlines()[-1], "python3 .github/check-package.py artifacts 0.0.0")
 
     def check_files(self, job, expected=None):

@@ -11,7 +11,7 @@
 
 ## 1. Purpose
 
-NetCrypto is the single home for every cryptographic primitive in the library stack, behind stable interfaces, so that no domain library ever binds directly to a specific crypto implementation (NSec, NBitcoin.Secp256k1, or the .NET base class library).
+NetCrypto is the single home for every cryptographic primitive in the library stack, behind stable interfaces, so that no domain library ever binds directly to a specific crypto implementation (NSec, NBitcoin.Secp256k1, BouncyCastle, or the .NET base class library).
 
 Today these primitives live inside `net-did`, which forces an inversion: future libraries that need signing or key handling — `dataproofs-dotnet`, `credentials-dotnet`, `didcomm-dotnet` — would have to depend on the *DID* library to get *crypto*. Extracting the primitives into a foundation package restores the intended layering:
 
@@ -99,6 +99,15 @@ A service-collection extension (`AddNetCrypto()`) registering the default provid
 
 For the values a consumer draws itself. It is the stack's one place to replace the generator — to reproduce a published test vector in test code, or to plug in a hardware generator — and it stops there: **key generation always draws from the platform CSPRNG and is never routed through a replaceable source** (decision 12). A replaced source cannot be validated, so it must not be able to weaken a key.
 
+### 2.10 Post-quantum algorithms — backend only, no public surface yet
+
+| Scheme | Backend | Specification |
+|---|---|---|
+| ML-KEM-1024 key encapsulation | BouncyCastle.Cryptography | FIPS 203 |
+| ML-DSA-87 signatures | BouncyCastle.Cryptography | FIPS 204 |
+
+The backend works the same on all five supported platforms and is tested on each (decision 14). The public operations, key types and encodings are designed in issues #70 and #72.
+
 ## 3. Out of scope
 
 | Excluded | Where it lives | Rationale |
@@ -114,7 +123,7 @@ For the values a consumer draws itself. It is the stack's one place to replace t
 
 ## 4. Dependencies and boundaries
 
-**Depends on:** `net-cid` — multibase/multicodec encoding for `MultibasePublicKey` and the `KeyType ⇄ multicodec` map — plus external crypto backends: NSec.Cryptography (Ed25519/X25519), NBitcoin.Secp256k1, and the .NET BCL (NIST ECDSA, ECDH, AES, SHA-2, HMAC, HKDF).
+**Depends on:** `net-cid` — multibase/multicodec encoding for `MultibasePublicKey` and the `KeyType ⇄ multicodec` map — plus external crypto backends: NSec.Cryptography (Ed25519/X25519), NBitcoin.Secp256k1, BouncyCastle.Cryptography (ML-KEM-1024/ML-DSA-87), and the .NET BCL (NIST ECDSA, ECDH, AES, SHA-2, HMAC, HKDF).
 
 > **Reconciliation note.** This supersedes `architectural-path.md` §5.2's "depends on external crypto only." §5.2 and `dependency-stack.svg` (add the `crypto-dotnet → net-cid` arrow) are to be corrected accordingly. Tracked as a separate documentation task — those artifacts live outside the `crypto-dotnet` repository and are therefore not a PRD deliverable.
 
@@ -122,7 +131,7 @@ For the values a consumer draws itself. It is the stack's one place to replace t
 
 **Boundary rules:**
 
-- No type from NSec or NBitcoin appears in any public signature. Public surface speaks in `byte[]`/spans, `KeyType`, and NetCrypto's own types — with two sanctioned exceptions: `NetCid` types (the decided encoding dependency) and `Microsoft.IdentityModel.Tokens.JsonWebKey` in the JWK conversion APIs (retained for v1 parity with `net-did`; a native JWK model is a possible v2 item).
+- No type from NSec, NBitcoin or BouncyCastle appears in any public signature. Public surface speaks in `byte[]`/spans, `KeyType`, and NetCrypto's own types — with two sanctioned exceptions: `NetCid` types (the decided encoding dependency) and `Microsoft.IdentityModel.Tokens.JsonWebKey` in the JWK conversion APIs (retained for v1 parity with `net-did`; a native JWK model is a possible v2 item).
 - `System.Text.Json` only, consistent with the stack-wide standard (relevant to `JwkConverter`).
 - Target framework: .NET 10. NetCrypto has no unsafe code and no P/Invoke of its own.
 
@@ -183,6 +192,7 @@ A second adoption item follows for `didcomm-dotnet`: deleting its internal A256G
 | 11 | Downstream adoption scope | `net-did` and `didcomm-dotnet` adoption of NetCrypto are separately tracked work items executed in their own repositories after v1 ships; the NetCrypto PRD ends at the published package | 2026-06-10 |
 | 12 | Randomness (issue #32) | NetCrypto exposes a public random-byte source (`IRandomSource`) for consumer-drawn values. Key generation always draws from the platform CSPRNG and is never routed through an injectable source | 2026-11-27 |
 | 13 | Pairing-based schemes (issue #151) | Removed in 3.0.0, with no replacement, gate or deprecation window: plain BLS signatures and the BLS12-381 key types, BBS, blind BBS, pseudonyms and holder custody. Their security rests on elliptic-curve pairings, which a quantum computer would break, and no system in production used them. The zkryptium native library and the Nethermind.Crypto.Bls dependency go with them, so NetCrypto ships no native library of its own. Supersedes decisions 6 and 8, and the native build in decision 7 (the source-only repository stays). 2.0.0 is the last version with these schemes | 2026-12-31 |
+| 14 | Post-quantum backend (issue #71) | BouncyCastle.Cryptography 2.7.0, managed code, computes ML-KEM-1024 and ML-DSA-87 on all five supported RIDs, behind an internal seam. .NET 10's own types were not chosen because they do not exist on macOS, and elsewhere depend on OpenSSL 3.5 or a recent Windows 11 or Windows Server 2025. They can be added behind the same seam later. The regular BouncyCastle build is not FIPS validated, and it leaves copies of private keys in memory that NetCrypto cannot clear. Support matrix and review: PRD FR-24 | 2026-12-31 |
 
 ## 10. Open questions and risks
 
@@ -197,7 +207,7 @@ A second adoption item follows for `didcomm-dotnet`: deleting its internal A256G
 
 | Risk | Severity | Mitigation |
 |---|---|---|
-| No backend (NSec, NBitcoin) is independently audited or FIPS-validated | Medium | Documented openly; Posture 1 evolution path (§5) is the FIPS answer; plan an audit before any high-assurance claim |
+| No backend (NSec, NBitcoin, BouncyCastle) is independently audited or FIPS-validated | Medium | Documented openly; Posture 1 evolution path (§5) is the FIPS answer; plan an audit before any high-assurance claim |
 | Composite AEAD (A256CBC-HS512) and AES-KW are easy to implement subtly wrong | Medium | Implement strictly against RFC 7518 §5.2 / RFC 3394 test vectors; no shortcuts |
 | Keccak-256 confusion with NIST SHA3-256 | Low | Naming and docs make the distinction explicit; test vectors from Ethereum |
 

@@ -396,6 +396,8 @@ which NSec.Cryptography uses for Ed25519, X25519 and XChaCha20-Poly1305. NuGet r
 dependency of NSec, so a consumer adds nothing, and the
 [platforms NSec supports](https://nsec.rocks/docs/install) are the ones those algorithms run on.
 
+CI builds and tests NetCrypto on linux-x64, linux-arm64, osx-arm64, osx-x64 and win-x64.
+
 ### Releasing NetCrypto
 
 Wait for the `build.yml` push run on `main` to succeed for the commit you intend to release, then
@@ -466,7 +468,7 @@ release or draft, verify its tag and assets before completing it manually.
     above survive it.
   - **Write a replacement as a class.** A struct is copied each time it is converted to the
     interface, so its state does not advance between `GetBytes` calls.
-- **Backend isolation.** No type from NSec or NBitcoin appears in
+- **Backend isolation.** No type from NSec, NBitcoin or BouncyCastle appears in
   any public signature (enforced by `Microsoft.CodeAnalysis.PublicApiAnalyzers` with a
   committed `PublicAPI.Shipped.txt`, plus a reflection test). Sanctioned exceptions:
   `NetCid` types and `Microsoft.IdentityModel.Tokens.JsonWebKey`.
