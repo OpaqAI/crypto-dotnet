@@ -1866,10 +1866,11 @@ FR-20, which runs the vectors on each of the five RIDs.
    expanded private keys are never accepted or returned. ML-DSA is pure, with a context of at most 255
    bytes. HashML-DSA and an externally computed µ are not offered.
 3. **Input is checked before the backend runs (NFR-3).** A wrong length is a parameter-named
-   `ArgumentException`, and the names are `privateKey` and `publicKey` as on the public API. So is an encapsulation key with a coefficient that is not below 3329 (the FIPS 203
-   §7.2 modulus check), which NetCrypto checks itself on a private copy that it then uses. `MlKem1024.IsValidPublicKey` makes the
-   same check without encapsulating. A signature of
-   the wrong length is not valid: `Verify` returns `false`.
+   `ArgumentException`. So is an encapsulation key with a coefficient that is not below 3329 (the FIPS 203
+   §7.2 modulus check), which NetCrypto checks itself on a private copy that it then uses.
+   `MlKem1024.IsValidPublicKey` makes the same check without encapsulating. Keys are named `privateKey` and
+   `publicKey`, so that the public API can let these exceptions through. A signature of the wrong length is
+   not valid: `Verify` returns `false`.
 4. **Decapsulation does not report a bad ciphertext.** FIPS 203 requires a pseudorandom secret for a
    ciphertext that was changed or made for another key (implicit rejection). The caller finds out when the
    two sides' secrets differ.
@@ -1890,9 +1891,9 @@ FR-20, which runs the vectors on each of the five RIDs.
    fresh bytes go into every signature.
 8. **Memory.** NetCrypto clears the seed copies and random bytes it makes. **BouncyCastle's own copies stay
    in memory, and it offers no way to clear them:** the expanded private key, its copies of an ML-KEM seed
-   and of the random bytes, and the secret polynomials and hashes computed on the way. They remain on the heap until the garbage
-   collector reuses the memory, and some remain on the stack until it is overwritten. An expanded private
-   key is as good as the seed. Each decapsulation and signature expands the key again and leaves another
+   and of the random bytes, and the secret polynomials and hashes computed on the way. They remain on the
+   heap until the garbage collector reuses the memory, and some remain on the stack until it is overwritten.
+   An expanded private key is as good as the seed. Each decapsulation and signature expands the key again and leaves another
    copy. FR-18's guarantees do not extend to these.
 
 **What a consumer gets.** One more assembly of 5.2 MB, which takes a minimal published app from 18.0 MB to
