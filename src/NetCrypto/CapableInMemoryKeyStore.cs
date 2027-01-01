@@ -838,8 +838,10 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
     /// decapsulated. It is public, so it is not cleared.
     /// </para>
     /// <para>
-    /// A failure of the decapsulation, including a secret of the wrong length, is
-    /// <see cref="KeyStoreError.Unavailable"/> with the original as the inner exception.
+    /// A failure inside that code, including a secret of the wrong length, is
+    /// <see cref="KeyStoreError.Unavailable"/> with the original as the inner exception, whatever its type. A
+    /// store with a remote backend has more to tell apart, as
+    /// <see cref="ICapableKeyStore.DecapsulateAsync(KeyDecapsulateRequest, CancellationToken)"/> says.
     /// </para>
     /// </remarks>
     /// <exception cref="ObjectDisposedException">This store or its backend is disposed.</exception>

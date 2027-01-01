@@ -463,7 +463,11 @@ public interface ICapableKeyStore : IKeyStoreCapabilityProvider
     /// </para>
     /// <para>
     /// A store checks the ciphertext's length before it uses the key. Nothing else about a ciphertext can be
-    /// refused, so a failure of the decapsulation itself is the backend's, never a fault in the request.
+    /// refused. Every other failure keeps the meaning it has for the other operations: a missing or replaced
+    /// key is <see cref="KeyNotFoundException"/>, a key of another type is
+    /// <see cref="KeyStoreError.Unsupported"/>, a denial is <see cref="KeyStoreError.AccessDenied"/>, and a
+    /// rate limit is <see cref="KeyStoreError.Throttled"/> with its <see cref="KeyStoreException.RetryAfter"/>.
+    /// <see cref="KeyStoreError.Unavailable"/> is for a backend that failed.
     /// </para>
     /// </remarks>
     /// <param name="request">The decapsulation request.</param>

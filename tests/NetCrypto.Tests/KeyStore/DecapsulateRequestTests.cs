@@ -51,12 +51,27 @@ public class DecapsulateRequestTests
         var (alias, instanceId) = await store.ImportPairAsync("kem", pair);
         var encapsulation = Kem.Encapsulate(KeyType.MlKem1024, pair.PublicKey);
         encapsulation.Ciphertext[700] ^= 0x10;
+        var expected = NistAcvpPostQuantumTests.ImplicitRejectionSecret(
+            pair.PrivateKey.AsSpan(32), encapsulation.Ciphertext);
+        expected.Should().NotEqual(encapsulation.GetSharedSecret());
 
-        var secret = await store.DecapsulateAsync(Request(alias, instanceId, encapsulation.Ciphertext));
+        var request = Request(alias, instanceId, encapsulation.Ciphertext);
+        (await store.DecapsulateAsync(request)).Should().Equal(expected);
+        (await store.DecapsulateAsync(request)).Should().Equal(expected, "the same ciphertext always gives the same secret");
+    }
 
-        secret.Should().Equal(NistAcvpPostQuantumTests.ImplicitRejectionSecret(
-            pair.PrivateKey.AsSpan(32), encapsulation.Ciphertext));
-        secret.Should().NotEqual(encapsulation.GetSharedSecret());
+    [Fact]
+    public async Task DecapsulateAsync_APublicKeyPassedAsTheCiphertext_GivesTheImplicitRejectionSecret_AndNoError()
+    {
+        // Both are 1568 bytes, so the store cannot notice the mistake. The docs of the request warn about it.
+        using var store = CapableStoreTestSupport.NewStore();
+        using var pair = CapableStoreTestSupport.KeyGenerator.Generate(KeyType.MlKem1024);
+        var (alias, instanceId) = await store.ImportPairAsync("kem", pair);
+        var expected = NistAcvpPostQuantumTests.ImplicitRejectionSecret(pair.PrivateKey.AsSpan(32), pair.PublicKey);
+
+        var request = Request(alias, instanceId, pair.PublicKey);
+        (await store.DecapsulateAsync(request)).Should().Equal(expected);
+        (await store.DecapsulateAsync(request)).Should().Equal(expected, "the same input always gives the same secret");
     }
 
     [Fact]
