@@ -156,6 +156,15 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
     internal Action<KeyType, byte[]>? PeerKeyCheckOverride { get; init; }
 
     /// <summary>
+    /// Test hook: called with the array the provider was handed, just before
+    /// <see cref="SignAsync(KeySignRequest, CancellationToken)"/> verifies the signature. The library
+    /// never sets it. The store makes the check itself, hook or no hook, so a hook cannot skip it.
+    /// Without the hook a test cannot know that a write to the provider's array finished before the
+    /// verification started, so it could not show that the verification never reads that array.
+    /// </summary>
+    internal Action<byte[]>? BeforeSignatureCheck { get; init; }
+
+    /// <summary>
     /// Creates a store with its own private backend in the default namespace — the shape most
     /// tests want.
     /// </summary>
@@ -533,6 +542,15 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
     // ---------------------------------------------------------------- operations
 
     /// <inheritdoc />
+    /// <remarks>
+    /// The injected <see cref="ICryptoProvider"/> signs its own copy of
+    /// <see cref="KeySignRequest.Data"/>. The store checks the signature against a separate copy that
+    /// the provider is never given, and it copies the signature before it checks it. So a provider
+    /// that writes to the data it was handed, during the call or after it, changes neither the
+    /// caller's buffer nor what the store checks. If it signs what it wrote, the signature does not
+    /// verify over the requested data and the call is <see cref="KeyStoreError.Unavailable"/>. The
+    /// copies of the data are not cleared after use: the data to sign is not key material.
+    /// </remarks>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled before the store read the key, including while the call waited for the store's lock; or the provider threw it after <paramref name="ct"/> was cancelled. An invalid request, a store or backend disposed before the store read the key, including while the call waited for the lock, reports its own fault first.</exception>
     public Task<byte[]> SignAsync(KeySignRequest request, CancellationToken ct = default)
     {
@@ -554,7 +572,7 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
 
         // Snapshot once. A ReadOnlyMemory<byte> is a live window onto the caller's array, so
         // without this "signs the exact supplied bytes" is undefined under concurrent mutation —
-        // and the output check below has to verify against the very bytes that were signed.
+        // and the output check below has to verify against the very bytes the caller asked for.
         var data = request.Data.ToArray();
 
         using var operation = OperationScope.Enter();
@@ -564,15 +582,24 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
             var entry = RequireEntry(request.Alias, request.InstanceId);
             RequireKeyMatchesAlgorithm(entry, spec);
 
+            // Two copies (NFR-6.3). The store checks the signature against its own snapshot; the
+            // provider gets a separate one, so a provider that writes to what it was handed and
+            // signs the rewrite fails the check instead of passing it with its own evidence. Cloned
+            // from the snapshot, never read from the caller again, and only once the key has been
+            // found and matched: the data can be 1 MiB, and a request refused for its key should not
+            // pay for a second copy.
+            var providerData = (byte[])data.Clone();
+
             var signature = RouteToProvider(
                 entry.KeyPair, KeyStoreOperation.Sign,
-                privateKey => _cryptoProvider.Sign(spec.KeyType, privateKey, data, spec.Format),
+                privateKey => _cryptoProvider.Sign(spec.KeyType, privateKey, providerData, spec.Format),
                 nameof(request),
                 "signing",
                 ct,
                 callerInputParameterName: null);
 
             var checkedSignature = CheckedSignature(signature, spec);
+            BeforeSignatureCheck?.Invoke(providerData);
             RequireSpeaksForTheAdvertisedKey(entry, spec, data, checkedSignature);
             return Task.FromResult(checkedSignature);
         }
