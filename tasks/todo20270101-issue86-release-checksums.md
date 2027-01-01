@@ -2,7 +2,8 @@
 
 Issue: [#86](https://github.com/OpaqAI/crypto-dotnet/issues/86), milestone 3.0.0. Branch
 `chore/release-checksums-issue-86`, started at `2954407`, the head of
-[PR #156](https://github.com/OpaqAI/crypto-dotnet/pull/156) (#68). The pull request is stacked on it.
+[PR #156](https://github.com/OpaqAI/crypto-dotnet/pull/156) (#68). That has since merged as `3c08cdc`,
+and `main` is merged in, so the pull request targets `main`.
 
 The owner approved this issue with the milestone plan (decision D6), so the plan gate is met as long
 as the work stays inside that decision. Nothing here departs from it. PRD: FR-20, FR-21 and FR-22.
@@ -19,7 +20,8 @@ Nothing authenticates the file, and the line cannot match the package nuget.org 
 - **The content hash links the two copies.** For 2.0.0, `dotnet nuget verify --all` on the nuget.org
   file prints the content hash `P4yILXig…MHJYw==`. That is the base64 SHA-512 of the GitHub release
   asset, and the `contentHash` in `.nupkg.metadata`. The plain SHA-512 of the nuget.org file differs.
-  So a consumer needs no unpacking and no new tool.
+  So a consumer does not have to unpack the package. Where the consumer may safely read that hash took
+  two adversarial rounds to settle, see Review.
 - **Attesting SHA-512.** In `actions/attest` v4.2.2 (`src/subject.ts`), `subject-path` always uses
   SHA-256. `subject-checksums` takes SHA-256 or SHA-512, from a file or a string.
   `gh attestation verify --digest-alg sha512` finds such an attestation: tried on a public project.
@@ -55,28 +57,31 @@ Nothing authenticates the file, and the line cannot match the package nuget.org 
 5. **`.github/check-package.py`** compares the entry names of both packages with an exact list. It
    also runs on the Linux leg of `build.yml`, so that a change to the package is found in its pull
    request and not at the tag.
-6. **`smoke` makes the consumer's comparison** on all three systems: the content hash NuGet recorded
-   when it installed the package against the line in `SHA512SUMS.txt`.
+6. **`smoke` compares the content hash** NuGet computed when it installed the package with the line in
+   `SHA512SUMS.txt`, on all three systems.
+7. **Consumers hash the file they downloaded**, with a four-line C# program that calls NuGet's own
+   `GetContentHash` and prints nothing else. They already have the .NET 10 SDK, which the package needs.
 
 ## Work
 
-- [ ] `check-package.py` and its tests
-- [ ] `release.yml`: digests, hand-off check, attest job, exact names
-- [ ] `build.yml`: package check on the Linux leg
-- [ ] Workflow tests that run the steps' own shell
-- [ ] PRD FR-20 to FR-22, README, changelog, concept question 4
+- [x] `check-package.py` and its tests
+- [x] `release.yml`: digests, hand-off check, attest job, exact names
+- [x] `build.yml`: package check on the Linux leg
+- [x] Workflow tests that run the steps' own shell
+- [x] PRD FR-20 to FR-22, README, changelog, concept question 4
 - [ ] Gates below
-- [ ] Pull request, stacked on #156
+- [ ] Pull request against `main`
 
 ## Acceptance evidence
 
-- [ ] Script tests, pin check and actionlint pass; each new test fails when its guard is undone
-- [ ] A package packed here, and one packed on a runner, match the list
-- [ ] On a runner, from a temporary workflow with no publish rights: the unchanged artifact passes on
+- [x] Script tests, pin check and actionlint pass; each new test fails when its guard is undone
+- [x] A package packed here, and one packed on a runner, match the list
+- [x] On a runner, from a temporary workflow with no publish rights: the unchanged artifact passes on
   three systems, and a changed file, an extra file and a missing file fail
-- [ ] The consumer's steps run against 2.0.0 as far as they go, and the verify command against another
+- [x] The consumer's steps run against 2.0.0 as far as they go, and the verify command against another
   project's attestation
-- [ ] Independent adversarial pass, with each finding checked
+- [ ] Independent adversarial pass, with each finding checked. Two rounds are done. The third, on the
+  final README steps, did not run
 
 Not run from this branch: the attestation itself. It would be a permanent public record that vouches
 for a test package. It first runs at a real release.
@@ -87,4 +92,73 @@ The SBOM and author signing (#69), repository settings, tag protection, and vers
 
 ## Review
 
-To be filled in.
+Local runs are on macOS arm64, with the commands in README, "Building from source". No C# changed, so
+the .NET suite was not run here. CI runs on a pull request, so it has not run on this branch.
+
+### Gates
+
+| Gate | Result |
+| --- | --- |
+| Script tests | 40 tests, OK |
+| `check-pinned-actions.py` | `All 13 action references in 2 files are pinned.` |
+| actionlint 1.7.12 with shellcheck | no findings |
+| Mutations: 65 edits to the workflows, `check-package.py` and the README, one at a time in a copy | every one fails a test |
+| `check-package.py` on a package packed here (SDK 10.0.405) and on a runner (SDK 11.0.101) | both match the list |
+| `check-package.py` on the published 2.0.0 package | refused: the five `runtimes/` files |
+
+`actions/attest` v4.2.2 is `1e69f48acb82d1966a394da916b4c1698aa569d6`: a lightweight tag in
+`actions/attest`, on a signed commit.
+
+### On a runner
+
+A temporary workflow, generated from `release.yml`'s own steps and since removed, ran them in
+[run 53163726540](https://github.com/OpaqAI/crypto-dotnet/actions/runs/53163726540). It had a read-only
+token, no environment, no secrets and no `id-token`. Another job replaced the artifact `package` under
+the same name between the checks. The run is red because the last three cases must fail.
+
+| Case | Hand-off check |
+| --- | --- |
+| Unchanged, on Linux, macOS and Windows, then as in `publish` | passes |
+| [A changed package](https://github.com/OpaqAI/crypto-dotnet/actions/runs/53163726540/job/164630633555) | fails, and the next step does not run |
+| [An extra package](https://github.com/OpaqAI/crypto-dotnet/actions/runs/53163726540/job/164630747407) | fails, and the next step does not run |
+| [A missing file](https://github.com/OpaqAI/crypto-dotnet/actions/runs/53163726540/job/164630844729) | fails, and the next step does not run |
+
+### The consumer's steps, run for real
+
+- On 2.0.0 they stop where they should: that release has no `SHA512SUMS.txt`. The content hash of the
+  nuget.org file is `P4yILXig…MHJYw==`, the SHA-512 of the GitHub release asset.
+- With a 2.0.0 list written by `release.yml`'s own step, and a stand-in for `gh`, the last command prints
+  the line in bash and zsh. With 1.9.1 under the 2.0.0 file name it prints nothing.
+- The verify command on public attestations: jq 1.8.2 passes with its own workflow and tag, and is
+  refused with another tag or workflow. Without `--cert-identity` it passes. A SHA-512 subject
+  (`0mniteck/.pki`) passes with its identity and is refused with another ref.
+
+### Adversarial pass
+
+| Round | Finding | Outcome |
+| --- | --- | --- |
+| 1 | The README took the hash from text that `dotnet nuget verify` prints, and a package chooses some of that text. A false match was possible | Reproduced, steps rewritten |
+| 1 | A second run in the same folder, or pasting into zsh, gave a false alarm | Fixed |
+| 1 | Tests missed the workflow's permissions and triggers, the smoke systems, a step added to `publish`, and the check in `build.yml` | Tests added |
+| 1 | "Re-run all jobs" after the push gives a list that cannot match nuget.org | Documented in the README. It fails safe for consumers |
+| 1 | A zip made by hand can show NuGet other entries than Python sees | Limit stated. It needs control of the `pack` job, which also controls the digests |
+| 2 | The rewritten steps read the hash from the packages folder, where a package has put its own files. A false match was possible | Reproduced, steps rewritten to hash the downloaded file |
+| 2 | The stand-in for `gh` in the tests ignored its arguments | The test compares every command in full |
+| 3 | None: the agent was stopped by the model provider's safeguards before it reported | **Not done** |
+
+Neither round got a changed, extra, renamed or missing file through to `publish`, or another workflow,
+tag or branch past the verify command. The hostile packages from both rounds do not match the final
+steps. That was my own check, not an independent one.
+
+### Not shown
+
+- The attestation itself. It first runs at a real release. If it fails, `publish` does not run and
+  nothing is published. A public workflow with the same action, commit and two permissions
+  [succeeded](https://github.com/PegaProx/project-pegaprox/actions/runs/49568102686).
+- The consumer's steps on Windows and Linux.
+- The `build.yml` package check on a runner. It works locally.
+
+### Slip
+
+Commit `cec0db2` included Python cache files, which hold a local folder path. They are removed in the
+next commit but stay in the branch's history.
