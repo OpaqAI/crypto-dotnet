@@ -47,13 +47,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
   `System.Text.Json` writes an enum as its number unless you add `JsonStringEnumConverter`, so a serialized
   `KeyGenerateRequest` or `KeyStoreCapability` is affected. To migrate stored JSON:
-  1. **Translate each old number with the 2.x meaning, before 3.0.0 reads it:** 0 `Ed25519`, 1 `X25519`,
+  1. **Translate each old `KeyType` number with the 2.x meaning, before 3.0.0 reads it:** 0 `Ed25519`, 1 `X25519`,
      2 `P256`, 3 `P384`, 4 `Secp256k1`, 5 `Bls12381G1`, 6 `Bls12381G2`, 7 `P521`. Write 0 to 4 and 7 back as
      names. Values 5 and 6 have no 3.0.0 equivalent: drop them, or keep them with 2.x. Do not convert by
      reading with 3.0.0 and writing the name back. That labels a G1 value `P521` for good.
-  2. **Then read with `new JsonStringEnumConverter(allowIntegerValues: false)`.** It refuses a number that
-     was missed, or that a 2.x producer still sends, with `JsonException`. The default
-     `new JsonStringEnumConverter()` writes names but still accepts numbers, so it reads 5 as `P521`.
+  2. **Then read with `new JsonStringEnumConverter<KeyType>(allowIntegerValues: false)`.** It refuses a key
+     type number that was missed, or that a 2.x producer still sends, with `JsonException`. Keep the
+     `<KeyType>`: without it the converter also refuses the number in `KeyStoreCapability.Operation`, which
+     needs no conversion. The default `new JsonStringEnumConverter()` writes names but still accepts
+     numbers, so it reads 5 as `P521`.
 
   Code compiled against 2.x has the old numbers built in, and so has any package you use that was built
   against 2.x. Without a recompile such code can get wrong answers instead of errors: its `Bls12381G1` means
