@@ -103,6 +103,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Neither is a breaking change. With a provider that only reads its input, as `DefaultCryptoProvider` does and
   `ReadOnlySpan<byte>` asks for, every signature and exception is the same as before. Each call makes one more
   copy of the data, so a large input needs as much memory again while it is signed.
+- You can now check that the package you got from nuget.org is the one this repository's release workflow
+  built, without unpacking it. `SHA256SUMS.txt` is gone from the GitHub release. `SHA512SUMS.txt` replaces
+  it, with SHA-512 digests, NuGet's content hash, and a GitHub build attestation. The
+  [README](README.md#verifying-a-release) has the steps. The attestation is not post-quantum. (#86)
+- The release stops if the package has any file it should not, if a file changes between the job that
+  packs it and the job that publishes it, or if nuget.org has a different package for that version. (#86)
 
 ## [2.0.0] - 2026-12-15
 
