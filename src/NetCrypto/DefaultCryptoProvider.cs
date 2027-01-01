@@ -129,8 +129,10 @@ public sealed class DefaultCryptoProvider : ICryptoProvider
     /// <exception cref="ArgumentException"><paramref name="publicKey"/> has the wrong length or
     /// prefix, naming <paramref name="publicKey"/>; or <paramref name="keyType"/> cannot agree,
     /// naming <paramref name="keyType"/>.</exception>
-    /// <exception cref="CryptographicException"><paramref name="publicKey"/> has the right shape but
-    /// is out of range, off the curve, the identity, or a low-order X25519 point.</exception>
+    /// <exception cref="CryptographicException"><paramref name="publicKey"/> has the right shape but,
+    /// on a NIST curve, is out of range, off the curve or the identity, or, on X25519, is a low-order
+    /// point. X25519 refuses nothing else: it reduces a coordinate at or above p, and it accepts a
+    /// point on the twist.</exception>
     internal static void EnsureUsablePeerKey(KeyType keyType, ReadOnlySpan<byte> publicKey)
     {
         switch (keyType)

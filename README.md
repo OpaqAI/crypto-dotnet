@@ -236,8 +236,9 @@ On key agreement, the store checks the peer public key with the library's own co
 your `ICryptoProvider`, and refuses exactly the keys `DefaultCryptoProvider` refuses. The two outcomes
 tell a caller different things:
 
-- `ArgumentException` naming `request`: the request is at fault. If the alias, ids and size are right,
-  the peer key is unusable and will be refused again. Reject it.
+- `ArgumentException` naming `request`: the request is at fault. If the alias, ids and size are right, the
+  store or your provider refused the peer key for the algorithm you named. It will be refused again, so do
+  not retry. Check that the algorithm is the peer's, and otherwise reject the key.
 - `KeyStoreException(Unavailable)`: the store or its provider failed. This is not a verdict on the peer
   key, so do not reject the peer. Retry a bounded number of times; if it repeats, look at the provider
   and the stored key.

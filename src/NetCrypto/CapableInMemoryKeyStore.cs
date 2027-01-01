@@ -763,8 +763,9 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
             var entry = RequireEntry(request.Alias, request.InstanceId);
             RequireKeyMatchesAlgorithm(entry, spec);
 
-            // The verdict on the peer key is the store's own and is final before the provider
-            // receives the array, so nothing the provider writes to it or throws can change it.
+            // The store takes its own verdict on the peer key before the provider receives the array,
+            // so nothing the provider writes to it can change that verdict. After this, only an
+            // ArgumentException naming publicKey is the provider refusing the key.
             RequireUsablePeerKey(spec, peerPublicKey, nameof(request));
 
             // The stored private scalar is read here but never returned: only the raw shared

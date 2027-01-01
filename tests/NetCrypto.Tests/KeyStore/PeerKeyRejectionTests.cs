@@ -148,9 +148,14 @@ public class PeerKeyRejectionTests
         /// <summary>The unqualified exception the issue is about.</summary>
         Plain,
 
-        /// <summary>A subclass, as platform and authenticated-encryption failures are.</summary>
+        /// <summary>A subclass from the base class library.</summary>
         Subclass,
+
+        /// <summary>A subclass the store cannot know, as a platform's or a vendor's is.</summary>
+        UnknownSubclass,
     }
+
+    private sealed class VendorCryptographicException() : CryptographicException("the device refused the key handle");
 
     public static TheoryData<KeyType, string, CryptographicFailure> AlgorithmsAndCryptographicFailures()
     {
@@ -169,9 +174,12 @@ public class PeerKeyRejectionTests
     public async Task AProviderCryptographicFailureOverAUsablePeerKey_IsUnavailable(
         KeyType keyType, string id, CryptographicFailure failure)
     {
-        CryptographicException original = failure == CryptographicFailure.Plain
-            ? new CryptographicException("stored private key handle is corrupt")
-            : new AuthenticationTagMismatchException("the wrapped key did not open");
+        var original = failure switch
+        {
+            CryptographicFailure.Plain => new CryptographicException("stored private key handle is corrupt"),
+            CryptographicFailure.Subclass => new AuthenticationTagMismatchException("the wrapped key did not open"),
+            _ => new VendorCryptographicException(),
+        };
         var crypto = new HostileCryptoProvider { AgreeThrows = () => original };
         using var backend = new InMemoryKeyStoreBackend();
         using var store = CapableStoreTestSupport.NewStore(backend, "ns", crypto);
@@ -224,6 +232,8 @@ public class PeerKeyRejectionTests
                      new OutOfMemoryException("no guarded memory"),
                      new ArgumentException("not about the peer key", "keyType"),
                      new OperationCanceledException("nobody cancelled"),
+                     new ObjectDisposedException("a library handle, while the store is alive"),
+                     new InvalidOperationException("libsodium did not initialize"),
                  })
         {
             var crypto = new HostileCryptoProvider();
@@ -240,8 +250,55 @@ public class PeerKeyRejectionTests
             var thrown = (await act.Should().ThrowExactlyAsync<KeyStoreException>()).Which;
             thrown.Error.Should().Be(KeyStoreError.Unavailable);
             thrown.InnerException.Should().BeSameAs(original);
+            thrown.RetryAfter.Should().BeNull();
             crypto.AgreeCalls.Should().Be(0);
         }
+    }
+
+    [Fact]
+    public async Task AProviderFaultNamingAnotherParameterThatLooksLikeThePeerKey_IsUnavailable()
+    {
+        // Only the exact name of ICryptoProvider's parameter says the provider refused the peer key.
+        foreach (var name in new[] { "PublicKey", "publickey", "publicKey ", "peerPublicKey", "request" })
+        {
+            var crypto = new HostileCryptoProvider { AgreeThrows = () => new ArgumentException("bad", name) };
+            using var store = new CapableInMemoryKeyStore(CapableStoreTestSupport.KeyGenerator, crypto);
+            var (alias, instanceId) = await store.SeedAsync("k", KeyType.X25519);
+            using var peer = CapableStoreTestSupport.KeyGenerator.Generate(KeyType.X25519);
+
+            var act = () => store.DeriveSharedSecretAsync(
+                new KeyAgreementRequest(alias, instanceId, KeyStoreAlgorithms.EcdhX25519, peer.PublicKey));
+
+            (await act.Should().ThrowExactlyAsync<KeyStoreException>($"the provider named '{name}'"))
+                .Which.Error.Should().Be(KeyStoreError.Unavailable);
+        }
+    }
+
+    [Fact]
+    public async Task TheRefusalMessage_DoesNotDependOnTheRefusedKey()
+    {
+        // The peer key often comes from another party. Equal messages for keys that differ in every
+        // byte and in length rule out any echo of one (NFR-3, lesson L61).
+        using var store = CapableStoreTestSupport.NewStore();
+        var (alias, instanceId) = await store.SeedAsync("k", KeyType.P256);
+        byte[][] refused =
+        [
+            [0x04, .. Enumerable.Repeat((byte)0x11, 64)],
+            [0x04, .. Enumerable.Repeat((byte)0x77, 64)],
+            Enumerable.Repeat((byte)0x5A, 33).ToArray(),
+            Enumerable.Repeat((byte)0x41, 200).ToArray(),
+            [],
+        ];
+
+        var messages = new List<string>();
+        foreach (var peer in refused)
+        {
+            var thrown = await Record(() => store.DeriveSharedSecretAsync(
+                new KeyAgreementRequest(alias, instanceId, KeyStoreAlgorithms.EcdhP256, peer)));
+            messages.Add(thrown.Should().BeOfType<ArgumentException>().Which.Message);
+        }
+
+        messages.Distinct().Should().ContainSingle();
     }
 
     // ------------------------------------------------------------ which bytes the verdict is about
@@ -299,7 +356,7 @@ public class PeerKeyRejectionTests
     [MemberData(nameof(EarlierFaults))]
     public async Task AnUnusablePeerKey_IsReportedLast(EarlierFault fault)
     {
-        // Every call carries a low-order peer key as well, so reporting it first would be visible.
+        // Every call carries an unusable peer key as well, so reporting it first would be visible.
         var checks = 0;
         var crypto = new HostileCryptoProvider();
         using var backend = new InMemoryKeyStoreBackend();
@@ -360,6 +417,28 @@ public class PeerKeyRejectionTests
         }
 
         checks.Should().Be(0, "the peer key is checked only once nothing else is wrong with the call");
+        crypto.AgreeCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AStoredKeyOfTheWrongLength_IsReportedAfterAnUnusablePeerKey()
+    {
+        // The peer key is checked before the private key is copied for the provider. No public path
+        // stores such a key, so it is planted.
+        var crypto = new HostileCryptoProvider();
+        using var backend = new InMemoryKeyStoreBackend();
+        using var store = CapableStoreTestSupport.NewStore(backend, "ns", crypto);
+        using var pair = CapableStoreTestSupport.KeyGenerator.Generate(KeyType.X25519);
+        var instanceId = CapableStoreTestSupport.PlantUnchecked(backend, "ns", "k", new KeyPair
+        {
+            KeyType = KeyType.X25519, PublicKey = pair.PublicKey, PrivateKey = Enumerable.Repeat((byte)7, 31).ToArray(),
+        });
+        var request = new KeyAgreementRequest("k", instanceId, KeyStoreAlgorithms.EcdhX25519, pair.PublicKey);
+
+        (await Record(() => store.DeriveSharedSecretAsync(request with { PeerPublicKey = new byte[32] })))
+            .Should().BeOfType<ArgumentException>().Which.ParamName.Should().Be("request");
+        (await Record(() => store.DeriveSharedSecretAsync(request)))
+            .Should().BeOfType<KeyStoreException>().Which.Error.Should().Be(KeyStoreError.Unavailable);
         crypto.AgreeCalls.Should().Be(0);
     }
 

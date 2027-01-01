@@ -1043,22 +1043,23 @@ composition. A paged `ListKeysAsync` is out of scope and tracked separately.
 - [ ] Peer public keys on `DeriveSharedSecretAsync(KeyAgreementRequest)` (issue #110):
   - Over usable, malformed and edge inputs on X25519, P-256, P-384 and P-521, the store accepts
     exactly the peer keys `DefaultCryptoProvider.DeriveSharedSecret` accepts. The comparison uses a
-    provider that never reads the peer key, so the verdict is the store's. Each refusal is
-    `ArgumentException(request)` with the default provider's exception type inside, and the provider is
-    not called. Every input except the pseudo-random ones also states the expected verdict. The inputs
+    provider that never reads the peer key, so the verdict is the store's. Each refusal of a key within
+    the size bound is `ArgumentException(request)` with the default provider's exception type inside, and
+    the provider is not called. The message does not depend on the refused key. Every input except the pseudo-random ones also states the expected verdict. The inputs
     cover compressed and uncompressed points, X = 0, coordinates at and above p, off-curve points, the
     identity, hybrid and unknown prefixes, lengths one byte off, and points of the other curves.
   - All 14 encodings of a low-order X25519 point (five values, two of them also as u + p, each with
     and without bit 255) are refused. The verdict on each X25519 input is the same for every private
     key tried, unclamped edge values included.
-  - With a usable peer key, a provider's `CryptographicException`, or a subclass, is `Unavailable` on
-    every agreement algorithm, with the same exception inside and a null `RetryAfter`. A failure of the
-    store's own check is `Unavailable` too, and the provider is not called.
+  - With a usable peer key, a provider's `CryptographicException`, or any subclass of it, is `Unavailable`
+    on every agreement algorithm, with the same exception inside and a null `RetryAfter`. A failure of the
+    store's own check is `Unavailable` in the same way, whatever its type, and the provider is not called.
   - A provider that overwrites the peer key it was handed and then throws `CryptographicException` gets
     `Unavailable`, and the caller's array is unchanged. The store reads the request's peer key once.
-  - With a low-order peer key in every call, an invalid alias or instance id, an oversize peer key, a
+  - With an unusable peer key in every call, an invalid alias or instance id, an oversize peer key, a
     disposed store or backend, a cancelled token, an unknown alias, a stale instance, a key of another
-    type and an unknown algorithm each report their own fault, and the peer key is not checked.
+    type and an unknown algorithm each report their own fault, and the peer key is not checked. A stored
+    private key of the wrong length is reported after the peer key.
 - [ ] Adversarial wrap: no `NBitcoin`/NSec/native/platform exception type escapes any
   `ICapableKeyStore` member; a wrongly-sized or retained-and-later-mutated provider result cannot
   reach the caller (NFR-6).

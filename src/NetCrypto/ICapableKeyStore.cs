@@ -90,8 +90,9 @@ namespace NetCrypto;
 /// <item><description>
 /// <b>Errors are portable.</b> Routed operations surface <see cref="KeyStoreException"/>; no
 /// vendor SDK exception type leaks. Argument faults remain parameter-named
-/// <see cref="ArgumentException"/>s. A peer public key that cannot be used on the curve is one of
-/// them. The store decides that from the key, not from the type of exception its backend threw.
+/// <see cref="ArgumentException"/>s. An unusable peer public key is one of them. The store checks the
+/// key itself, because a <see cref="System.Security.Cryptography.CryptographicException"/> from its
+/// backend does not say whether the key or the backend is at fault.
 /// </description></item>
 /// </list>
 /// </remarks>
@@ -414,9 +415,9 @@ public interface ICapableKeyStore : IKeyStoreCapabilityProvider
     /// <exception cref="ArgumentException">
     /// The request's alias, instance id, or algorithm id is invalid, the peer public key
     /// exceeds the advertised <see cref="KeyStoreCapability.MaxInputBytes"/>, or the peer public
-    /// key is not usable on the curve: it has the wrong length or prefix, is out of range or off
-    /// the curve, or is the point at infinity or a low-order X25519 point. The same peer key will
-    /// be refused again, so do not retry it.
+    /// key is not usable with the requested algorithm: it has the wrong length or prefix; on a NIST
+    /// curve, it is out of range, off the curve or the point at infinity; on X25519, it is a
+    /// low-order point. The same request will be refused again, so do not retry it.
     /// </exception>
     /// <exception cref="KeyNotFoundException">
     /// The alias holds no key in this namespace, or holds a different key instance.
