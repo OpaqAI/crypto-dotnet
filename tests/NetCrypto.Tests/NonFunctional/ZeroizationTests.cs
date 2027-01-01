@@ -160,8 +160,16 @@ public class ZeroizationTests
             .Last(i => i.OpCode != OpCodes.Conv_U);
 
         size.OpCode.Should().Be(OpCodes.Ldc_I4_S, "the stack allocation must use a constant byte count");
-        method.GetMethodBody()!.GetILAsByteArray()![size.Offset + size.OpCode.Size].Should().Be(66,
-            "P-521 has the largest supported raw private key");
+        method.GetMethodBody()!.GetILAsByteArray()![size.Offset + size.OpCode.Size]
+            .Should().Be(KeyPair.LargestPrivateKeyLength);
+    }
+
+    // InvokeWithKeyCopy copies the key into this buffer, so a longer key would throw there.
+    [Fact]
+    public void TheProviderKeyBuffer_IsAsLongAsTheLongestPrivateKeyOfAnyKeyType()
+    {
+        Enum.GetValues<KeyType>().Max(keyType => keyType.PrivateKeyLength())
+            .Should().Be(KeyPair.LargestPrivateKeyLength);
     }
 
     [Fact]

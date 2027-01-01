@@ -241,8 +241,7 @@ public sealed class KeyInstanceSigner : ISigner, IRecoverableDigestSigner
     /// <see cref="Multikey.TryDecode(string, out ulong, out byte[])"/> refuses it. Decode any other
     /// key as <see cref="StoredKeyInfo.MultibasePublicKey"/> describes.
     /// </remarks>
-    public string MultibasePublicKey =>
-        Multibase.Encode(Multicodec.Prefix(KeyType.GetMulticodec(), _publicKey), MultibaseEncoding.Base58Btc);
+    public string MultibasePublicKey => MultikeyText.Encode(KeyType, _publicKey);
 
     /// <summary>
     /// Signs <paramref name="data"/> through the store with this signer's algorithm and key

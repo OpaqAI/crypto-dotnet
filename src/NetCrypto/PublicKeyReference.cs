@@ -49,6 +49,5 @@ public sealed class PublicKeyReference
     /// with an object initializer is encoded as given; for an uncompressed EC key the result is not
     /// a Multikey value, and <see cref="Multikey.TryDecode(string, out ulong, out byte[])"/> refuses it.
     /// </remarks>
-    public string MultibasePublicKey =>
-        Multibase.Encode(Multicodec.Prefix(KeyType.GetMulticodec(), _publicKey), MultibaseEncoding.Base58Btc);
+    public string MultibasePublicKey => MultikeyText.Encode(KeyType, _publicKey);
 }

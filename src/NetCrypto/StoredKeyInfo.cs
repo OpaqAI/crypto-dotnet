@@ -80,8 +80,7 @@ public sealed record StoredKeyInfo
     /// Multikey or did:key value, and <see cref="Multikey.TryDecode(string, out ulong, out byte[])"/>
     /// refuses it.
     /// </remarks>
-    public string MultibasePublicKey =>
-        Multibase.Encode(Multicodec.Prefix(KeyType.GetMulticodec(), _publicKey), MultibaseEncoding.Base58Btc);
+    public string MultibasePublicKey => MultikeyText.Encode(KeyType, _publicKey);
 
     /// <summary>
     /// Value equality over <see cref="Alias"/>, <see cref="KeyType"/>,

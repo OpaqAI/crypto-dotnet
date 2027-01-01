@@ -34,6 +34,13 @@ public sealed class KeyPair : IDisposable
     // secret (which would silently produce a wrong signature). Held across the WithPrivateKey
     // callback so disposal deterministically waits for an in-flight borrow to finish.
     private readonly object _gate = new();
+
+    /// <summary>
+    /// The largest <see cref="KeyTypeExtensions.PrivateKeyLength"/> of any key type: P-521's. A test
+    /// compares it with every member, so a type with a larger key cannot be added without changing it.
+    /// </summary>
+    internal const int LargestPrivateKeyLength = 66;
+
     private readonly byte[] _publicKey = [];
     private readonly byte[] _privateKey = [];
     private bool _disposed;
@@ -171,7 +178,7 @@ public sealed class KeyPair : IDisposable
     // DefaultCryptoProvider raises for such a value, naming keyType.
     internal byte[] WithProviderKey(KeyStoreOperation operation, Func<ReadOnlySpan<byte>, byte[]> use)
     {
-        Span<byte> providerKey = stackalloc byte[66]; // P-521, the largest supported raw key.
+        Span<byte> providerKey = stackalloc byte[LargestPrivateKeyLength];
         return InvokeWithKeyCopy(operation, providerKey, use);
     }
 
@@ -242,17 +249,8 @@ public sealed class KeyPair : IDisposable
     /// a Multikey value, and <see cref="Multikey.TryDecode(string, out ulong, out byte[])"/> refuses it.
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The key pair has been disposed.</exception>
-    public string MultibasePublicKey
-    {
-        get
-        {
-            lock (_gate)
-            {
-                ObjectDisposedException.ThrowIf(_disposed, this);
-                return Multibase.Encode(Multicodec.Prefix(KeyType.GetMulticodec(), _publicKey), MultibaseEncoding.Base58Btc);
-            }
-        }
-    }
+    // PublicKey takes the lock, checks disposal and copies. The encoding then runs outside the lock.
+    public string MultibasePublicKey => MultikeyText.Encode(KeyType, PublicKey);
 
     /// <summary>JWK representation of the public key.</summary>
     /// <exception cref="ObjectDisposedException">The key pair has been disposed, unless its
