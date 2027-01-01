@@ -1,4 +1,3 @@
-using System.Collections;
 using System.Reflection;
 using System.Security.Cryptography;
 using FluentAssertions;
@@ -66,34 +65,6 @@ public class CapableKeyStoreHardeningTests
         var act = () => store.SignAsync(new KeySignRequest(alias, instanceId, KeyStoreAlgorithms.Ed25519, Payload));
 
         (await act.Should().ThrowAsync<KeyStoreException>()).Which.Error.Should().Be(KeyStoreError.Unavailable);
-    }
-
-    [Theory]
-    [InlineData(0)]
-    [InlineData(31)]
-    [InlineData(33)]
-    [Trait("Category", "NativeFFI")]
-    public async Task WrongLengthStoredBbsKey_IsUnavailableBeforeCallingProvider(int length)
-    {
-        using var backend = new InMemoryKeyStoreBackend();
-        var provider = new HostileBbsProvider();
-        using var store = CapableStoreTestSupport.NewStore(backend, "ns", bbs: provider);
-        using var valid = CapableStoreTestSupport.KeyGenerator.Generate(KeyType.Bls12381G2);
-        // Every public import validates the private key, so the wrong-length key the store must
-        // still defend against is planted in the backend (issue #118 removed the alias-only
-        // import that stored a pair as given).
-        var instanceId = CapableStoreTestSupport.PlantUnchecked(backend, "ns", "issuer", new KeyPair
-        {
-            KeyType = valid.KeyType, PublicKey = valid.PublicKey, PrivateKey = new byte[length],
-        });
-        var request = new KeyBbsSignRequest("issuer", instanceId,
-            KeyStoreAlgorithms.BbsBls12381Sha256, [], ReadOnlyMemory<byte>.Empty);
-
-        var act = () => store.SignBbsAsync(request);
-        var thrown = (await act.Should().ThrowExactlyAsync<KeyStoreException>()).Which;
-        thrown.Error.Should().Be(KeyStoreError.Unavailable);
-        thrown.InnerException.Should().BeOfType<ArgumentException>().Which.ParamName.Should().Be("privateKey");
-        provider.SignCalls.Should().Be(0);
     }
 
     [Theory]
@@ -229,134 +200,6 @@ public class CapableKeyStoreHardeningTests
         }
 
         overlaps.Should().BeFalse();
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    [Trait("Category", "NativeFFI")]
-    public async Task BbsProvider_BorrowsAnIndependentKey(bool throwOnFirstCall)
-    {
-        using var backend = new InMemoryKeyStoreBackend();
-        var provider = new HostileBbsProvider();
-        using var store = CapableStoreTestSupport.NewStore(backend, "ns", bbs: provider);
-        var (alias, instanceId) = await store.SeedAsync("issuer", KeyType.Bls12381G2);
-        var pair = backend.Keys[("ns", alias)].KeyPair;
-        var field = typeof(KeyPair).GetField("_privateKey", BindingFlags.NonPublic | BindingFlags.Instance)!;
-        var stored = (byte[])field.GetValue(pair)!;
-        bool? overlaps = null;
-        provider.ObserveKey = key =>
-        {
-            overlaps = key.Overlaps(stored);
-            if (throwOnFirstCall)
-                throw new InvalidOperationException("provider failed");
-        };
-        var request = new KeyBbsSignRequest(alias, instanceId, KeyStoreAlgorithms.BbsBls12381Sha256,
-            [new ReadOnlyMemory<byte>(Payload)], ReadOnlyMemory<byte>.Empty);
-        if (throwOnFirstCall)
-            await FluentActions.Awaiting(() => store.SignBbsAsync(request)).Should().ThrowAsync<KeyStoreException>();
-        else
-            await store.SignBbsAsync(request);
-
-        overlaps.Should().BeFalse("the provider must receive its own span");
-        provider.ObserveKey = null;
-        await store.SignBbsAsync(request);
-    }
-
-    [Fact]
-    [Trait("Category", "NativeFFI")]
-    public async Task AWellFormedButMeaninglessBbsSignature_IsRejected()
-    {
-        using var backend = new InMemoryKeyStoreBackend();
-        var bbs = new HostileBbsProvider { SignReturns = () => Enumerable.Repeat((byte)0xAB, 80).ToArray() };
-        using var store = CapableStoreTestSupport.NewStore(backend, "ns", bbs: bbs);
-        var (alias, instanceId) = await store.SeedAsync("issuer", KeyType.Bls12381G2);
-
-        var act = () => store.SignBbsAsync(new KeyBbsSignRequest(
-            alias, instanceId, KeyStoreAlgorithms.BbsBls12381Sha256,
-            [new ReadOnlyMemory<byte>("m"u8.ToArray())], ReadOnlyMemory<byte>.Empty));
-
-        (await act.Should().ThrowAsync<KeyStoreException>()).Which.Error.Should().Be(KeyStoreError.Unavailable);
-    }
-
-    [Fact]
-    [Trait("Category", "NativeFFI")]
-    public async Task ABbsProviderThatLiesInBothSignAndVerify_CannotBlessItsOwnForgery()
-    {
-        // PR #27 review: the earlier regression's fake lied only in Sign and delegated Verify to
-        // the real provider — which is exactly the check a fully hostile provider defeats. The
-        // BBS output check must run through a verifier independent of the producing provider,
-        // mirroring what the ECDSA path already does.
-        var bbs = new HostileBbsProvider
-        {
-            SignReturns = () => Enumerable.Repeat((byte)0xAB, 80).ToArray(),
-            VerifyReturns = () => true,
-        };
-        using var backend = new InMemoryKeyStoreBackend();
-        using var store = CapableStoreTestSupport.NewStore(backend, "ns", bbs: bbs);
-        var (alias, instanceId) = await store.SeedAsync("issuer", KeyType.Bls12381G2);
-
-        var act = () => store.SignBbsAsync(new KeyBbsSignRequest(
-            alias, instanceId, KeyStoreAlgorithms.BbsBls12381Sha256,
-            [new ReadOnlyMemory<byte>("m"u8.ToArray())], ReadOnlyMemory<byte>.Empty));
-
-        (await act.Should().ThrowAsync<KeyStoreException>()).Which.Error.Should().Be(KeyStoreError.Unavailable);
-    }
-
-    [Fact]
-    [Trait("Category", "NativeFFI")]
-    public async Task ABbsProviderCannotRewriteThePayloadUsedByTheIndependentVerifier()
-    {
-        var bbs = new HostileBbsProvider
-        {
-            BeforeSign = messages => messages[0][0] = 0xEE,
-        };
-        using var backend = new InMemoryKeyStoreBackend();
-        using var store = CapableStoreTestSupport.NewStore(backend, "ns", bbs: bbs);
-        var (alias, instanceId) = await store.SeedAsync("issuer", KeyType.Bls12381G2);
-        var callerMessage = new byte[] { 0x07, 0x08, 0x09 };
-
-        var act = () => store.SignBbsAsync(new KeyBbsSignRequest(
-            alias, instanceId, KeyStoreAlgorithms.BbsBls12381Sha256,
-            [new ReadOnlyMemory<byte>(callerMessage)], ReadOnlyMemory<byte>.Empty));
-
-        (await act.Should().ThrowAsync<KeyStoreException>()).Which.Error.Should().Be(KeyStoreError.Unavailable);
-        // The provider must receive neither the caller's buffer nor the verifier's snapshot.
-        callerMessage.Should().Equal(0x07, 0x08, 0x09);
-    }
-
-    [Fact]
-    public async Task BbsIsAdvertisedOnlyWhenAnIndependentVerifierIsAvailable()
-    {
-        // A producer reporting itself available is insufficient: in the no-native leg the only
-        // in-repo verifier is absent, so asking this same producer to Verify would let it certify
-        // its own fabricated output. This test deliberately runs on both legs.
-        var bbs = new HostileBbsProvider
-        {
-            SignReturns = () => Enumerable.Repeat((byte)0xAB, 80).ToArray(),
-            VerifyReturns = () => true,
-        };
-        using var backend = new InMemoryKeyStoreBackend();
-        using var store = CapableStoreTestSupport.NewStore(backend, "ns", bbs: bbs);
-        var (alias, instanceId) = await store.SeedAsync("issuer", KeyType.Bls12381G2);
-
-        var advertised = (await store.GetCapabilitiesAsync()).Capabilities
-            .Any(c => c.Operation == KeyStoreOperation.BbsSign);
-
-        advertised.Should().Be(CapableStoreTestSupport.BbsProvider.IsAvailable,
-            "the reference store may advertise BBS only when its independent verifier is loadable");
-
-        if (!CapableStoreTestSupport.BbsProvider.IsAvailable)
-        {
-            var act = () => store.SignBbsAsync(new KeyBbsSignRequest(
-                alias, instanceId, KeyStoreAlgorithms.BbsBls12381Sha256,
-                [new ReadOnlyMemory<byte>("m"u8.ToArray())], ReadOnlyMemory<byte>.Empty));
-
-            (await act.Should().ThrowAsync<KeyStoreException>()).Which.Error
-                .Should().Be(KeyStoreError.Unsupported);
-            bbs.SignCalls.Should().Be(0);
-            bbs.VerifyCalls.Should().Be(0);
-        }
     }
 
     [Fact]
@@ -635,115 +478,6 @@ public class CapableKeyStoreHardeningTests
         FluentActions.Invoking(() => generate with { Operation = KeyStoreOperation.Import }).Should().NotThrow();
     }
 
-    [Theory]
-    [InlineData(int.MaxValue)]
-    [InlineData(-5)]
-    [InlineData(-1)]            // issue #33: zero is valid now, so -1 is the boundary of this guard
-    [InlineData(int.MinValue)]
-    public async Task AMessageListReportingAnAbsurdCount_IsRejectedBeforeAnyAllocation(int reportedCount)
-    {
-        // PR #27 review: the snapshot allocated new byte[count][] straight from the untrusted
-        // Count. int.MaxValue produced OutOfMemoryException before any bound was consulted —
-        // MaxInputBytes cannot help, because a count of zero-byte messages stays "within" it.
-        var bbs = new HostileBbsProvider();
-        using var backend = new InMemoryKeyStoreBackend();
-        using var store = CapableStoreTestSupport.NewStore(backend, "ns", bbs: bbs);
-        var (alias, instanceId) = await store.SeedAsync("issuer", KeyType.Bls12381G2);
-
-        var act = () => store.SignBbsAsync(new KeyBbsSignRequest(
-            alias, instanceId, KeyStoreAlgorithms.BbsBls12381Sha256,
-            new CountLyingMessages(reportedCount), ReadOnlyMemory<byte>.Empty));
-
-        await act.Should().ThrowAsync<ArgumentException>().WithParameterName("request");
-        bbs.SignCalls.Should().Be(0);
-    }
-
-    [Fact]
-    public async Task AMessageListWithAnUnreadableCount_IsARequestArgumentFault()
-    {
-        using var store = CapableStoreTestSupport.NewStore();
-        var (alias, instanceId) = await store.SeedAsync("issuer", KeyType.Bls12381G2);
-
-        var act = () => store.SignBbsAsync(new KeyBbsSignRequest(
-            alias, instanceId, KeyStoreAlgorithms.BbsBls12381Sha256,
-            new UnreadableCountMessages(), ReadOnlyMemory<byte>.Empty));
-
-        var thrown = (await act.Should().ThrowAsync<ArgumentException>()).Which;
-        thrown.ParamName.Should().Be("request");
-        thrown.InnerException.Should().BeOfType<ObjectDisposedException>();
-    }
-
-    [Fact]
-    public async Task TheMessageCountBound_IsInclusive()
-    {
-        // No BBS provider is intentional: reaching Unsupported proves the exact maximum passed
-        // count validation on both native-present and no-native test legs.
-        using var store = CapableStoreTestSupport.NewStore();
-        var (alias, instanceId) = await store.SeedAsync("issuer", KeyType.Bls12381G2);
-
-        var exact = Enumerable.Repeat(ReadOnlyMemory<byte>.Empty,
-            CapableInMemoryKeyStore.MaxBbsMessageCount).ToList();
-
-        var act = () => store.SignBbsAsync(new KeyBbsSignRequest(
-            alias, instanceId, KeyStoreAlgorithms.BbsBls12381Sha256, exact, ReadOnlyMemory<byte>.Empty));
-
-        (await act.Should().ThrowAsync<KeyStoreException>()).Which.Error.Should().Be(KeyStoreError.Unsupported);
-    }
-
-    [Fact]
-    [Trait("Category", "NativeFFI")]
-    public async Task BbsStopsReadingMessagesAsSoonAsTheByteBoundIsCrossed()
-    {
-        var bbs = new HostileBbsProvider();
-        using var backend = new InMemoryKeyStoreBackend();
-        using var store = CapableStoreTestSupport.NewStore(backend, "ns", bbs: bbs);
-        var (alias, instanceId) = await store.SeedAsync("issuer", KeyType.Bls12381G2);
-        var messages = new BoundCrossingMessages(
-            count: CapableInMemoryKeyStore.MaxBbsMessageCount,
-            messageBytes: (CapableInMemoryKeyStore.MaxBbsInputBytes / 4) + 1);
-
-        var act = () => store.SignBbsAsync(new KeyBbsSignRequest(
-            alias, instanceId, KeyStoreAlgorithms.BbsBls12381Sha256, messages, ReadOnlyMemory<byte>.Empty));
-
-        await act.Should().ThrowAsync<ArgumentException>().WithParameterName("request");
-        messages.ReadCount.Should().Be(4, "the fourth message crosses the bound; later elements must not be read");
-        bbs.SignCalls.Should().Be(0);
-    }
-
-    [Fact]
-    [Trait("Category", "NativeFFI")]
-    public async Task AnOversizedBbsHeader_IsRejectedBeforeAnyMessageIsRead()
-    {
-        using var backend = new InMemoryKeyStoreBackend();
-        using var store = CapableStoreTestSupport.NewStore(backend, "ns", bbs: new HostileBbsProvider());
-        var (alias, instanceId) = await store.SeedAsync("issuer", KeyType.Bls12381G2);
-        var messages = new BoundCrossingMessages(count: 1, messageBytes: 1);
-
-        var act = () => store.SignBbsAsync(new KeyBbsSignRequest(
-            alias, instanceId, KeyStoreAlgorithms.BbsBls12381Sha256, messages,
-            new byte[CapableInMemoryKeyStore.MaxBbsInputBytes + 1]));
-
-        await act.Should().ThrowAsync<ArgumentException>().WithParameterName("request");
-        messages.ReadCount.Should().Be(0);
-    }
-
-    [Fact]
-    [Trait("Category", "NativeFFI")]
-    public async Task AMessageListThatCannotHonorItsCount_IsARequestArgumentFault()
-    {
-        using var backend = new InMemoryKeyStoreBackend();
-        using var store = CapableStoreTestSupport.NewStore(backend, "ns", bbs: new HostileBbsProvider());
-        var (alias, instanceId) = await store.SeedAsync("issuer", KeyType.Bls12381G2);
-
-        var act = () => store.SignBbsAsync(new KeyBbsSignRequest(
-            alias, instanceId, KeyStoreAlgorithms.BbsBls12381Sha256,
-            new MissingIndexedMessage(), ReadOnlyMemory<byte>.Empty));
-
-        var thrown = (await act.Should().ThrowAsync<ArgumentException>()).Which;
-        thrown.ParamName.Should().Be("request");
-        thrown.InnerException.Should().BeOfType<IndexOutOfRangeException>();
-    }
-
     [Fact]
     public async Task AReentrantKeyGenerator_IsRefused_AndReportedAsUnavailable()
     {
@@ -979,73 +713,6 @@ public class CapableKeyStoreHardeningTests
             => CapableStoreTestSupport.KeyGenerator.DeriveX25519PublicKeyFromEd25519(ed25519PublicKey);
     }
 
-    /// <summary>A list that lies about its Count; touching any element would be the failure.</summary>
-    private sealed class CountLyingMessages(int reportedCount) : IReadOnlyList<ReadOnlyMemory<byte>>
-    {
-        public int Count => reportedCount;
-
-        public ReadOnlyMemory<byte> this[int index] => ReadOnlyMemory<byte>.Empty;
-
-        public IEnumerator<ReadOnlyMemory<byte>> GetEnumerator()
-        {
-            yield break;
-        }
-
-        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
-    }
-
-    private sealed class BoundCrossingMessages(int count, int messageBytes)
-        : IReadOnlyList<ReadOnlyMemory<byte>>
-    {
-        public int Count => count;
-
-        internal int ReadCount { get; private set; }
-
-        public ReadOnlyMemory<byte> this[int index]
-        {
-            get
-            {
-                ReadCount++;
-                return new byte[messageBytes];
-            }
-        }
-
-        public IEnumerator<ReadOnlyMemory<byte>> GetEnumerator()
-        {
-            yield break;
-        }
-
-        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
-    }
-
-    private sealed class MissingIndexedMessage : IReadOnlyList<ReadOnlyMemory<byte>>
-    {
-        public int Count => 1;
-
-        public ReadOnlyMemory<byte> this[int index] => throw new IndexOutOfRangeException();
-
-        public IEnumerator<ReadOnlyMemory<byte>> GetEnumerator()
-        {
-            yield break;
-        }
-
-        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
-    }
-
-    private sealed class UnreadableCountMessages : IReadOnlyList<ReadOnlyMemory<byte>>
-    {
-        public int Count => throw new ObjectDisposedException(nameof(UnreadableCountMessages));
-
-        public ReadOnlyMemory<byte> this[int index] => throw new IndexOutOfRangeException();
-
-        public IEnumerator<ReadOnlyMemory<byte>> GetEnumerator()
-        {
-            yield break;
-        }
-
-        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
-    }
-
     // ---------------------------------------------------------- the fingerprint must be lossless
 
     // Built in-body rather than passed through [InlineData]: xUnit's theory-data serialization
@@ -1131,33 +798,6 @@ public class CapableKeyStoreHardeningTests
         FluentActions.Invoking(() => new KeyInstanceId("\ud800")).Should().Throw<ArgumentException>();
     }
 
-    // ---------------------------------------------------------- the bound must cover what is signed
-
-    [Fact]
-    [Trait("Category", "NativeFFI")]
-    public async Task AMessageListWhoseEnumeratorAndIndexerDisagree_CannotSignPastTheBound()
-    {
-        // Messages is a caller-supplied IReadOnlyList, so its two read paths need not agree.
-        // Bounding one and signing the other lets a hostile list sign far past the advertised
-        // maximum — and defeats the deliberate long-accumulator overflow guard the same way.
-        var bbs = new HostileBbsProvider();
-        using var backend = new InMemoryKeyStoreBackend();
-        using var store = CapableStoreTestSupport.NewStore(backend, "ns", bbs: bbs);
-        var (alias, instanceId) = await store.SeedAsync("issuer", KeyType.Bls12381G2);
-
-        var capability = (await store.GetCapabilitiesAsync())
-            .Find(KeyType.Bls12381G2, KeyStoreOperation.BbsSign, KeyStoreAlgorithms.BbsBls12381Sha256)!;
-        var messages = new ShapeShiftingMessages(
-            enumerated: new byte[1],
-            indexed: new byte[capability.MaxInputBytes + 1]);
-
-        var act = () => store.SignBbsAsync(new KeyBbsSignRequest(
-            alias, instanceId, KeyStoreAlgorithms.BbsBls12381Sha256, messages, ReadOnlyMemory<byte>.Empty));
-
-        await act.Should().ThrowAsync<ArgumentException>().WithParameterName("request");
-        bbs.SignCalls.Should().Be(0, "the bound must be measured on the bytes that would actually be signed");
-    }
-
     // ---------------------------------------------------------- import must not publish a lie
 
     [Fact]
@@ -1206,7 +846,6 @@ public class CapableKeyStoreHardeningTests
     [InlineData(KeyType.P256, 33, 1)]
     [InlineData(KeyType.P256, 1, 32)]
     [InlineData(KeyType.P384, 49, 32)]
-    [InlineData(KeyType.Bls12381G2, 96, 48)]
     public void WrongLengthKeyMaterial_IsRejectedAtTheEntryPoint(KeyType keyType, int publicLength, int privateLength)
     {
         // NFR-3: a wrong-length raw key must surface as a parameter-named ArgumentException at
@@ -1263,14 +902,9 @@ public class CapableKeyStoreHardeningTests
     public async Task NullMembersOfARequest_AreBlamedOnTheRequestParameter()
     {
         using var store = CapableStoreTestSupport.NewStore();
-        var (alias, instanceId) = await store.SeedAsync("k", KeyType.Bls12381G2);
 
         await FluentActions.Awaiting(() => store.ImportAsync(
                 new KeyImportRequest(CapableStoreTestSupport.NewOperationId(), "k2", null!)))
-            .Should().ThrowAsync<ArgumentNullException>().WithParameterName("request");
-
-        await FluentActions.Awaiting(() => store.SignBbsAsync(new KeyBbsSignRequest(
-                alias, instanceId, KeyStoreAlgorithms.BbsBls12381Sha256, null!, ReadOnlyMemory<byte>.Empty)))
             .Should().ThrowAsync<ArgumentNullException>().WithParameterName("request");
     }
 
@@ -1308,21 +942,6 @@ public class CapableKeyStoreHardeningTests
     }
 
     // ---------------------------------------------------------- doubles
-
-    /// <summary>A list whose enumerator and indexer deliberately disagree.</summary>
-    private sealed class ShapeShiftingMessages(byte[] enumerated, byte[] indexed) : IReadOnlyList<ReadOnlyMemory<byte>>
-    {
-        public int Count => 1;
-
-        public ReadOnlyMemory<byte> this[int index] => indexed;
-
-        public IEnumerator<ReadOnlyMemory<byte>> GetEnumerator()
-        {
-            yield return enumerated;
-        }
-
-        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
-    }
 
     /// <summary>A provider that returns noise and then certifies it.</summary>
     private sealed class AlwaysAgreeableProvider : ICryptoProvider
@@ -1373,73 +992,4 @@ public class CapableKeyStoreHardeningTests
         public byte[] DeriveSharedSecret(KeyType keyType, ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> publicKey)
             => _inner.DeriveSharedSecret(keyType, privateKey, publicKey);
     }
-}
-
-/// <summary>A BBS provider that reports available, counts calls, and can return chosen bytes.</summary>
-internal sealed class HostileBbsProvider : IBbsCryptoProvider
-{
-    private readonly IBbsCryptoProvider _inner = CapableStoreTestSupport.BbsProvider;
-
-    internal Func<byte[]>? SignReturns { get; set; }
-
-    internal Action<ReadOnlySpan<byte>>? ObserveKey { get; set; }
-
-    internal Action<IReadOnlyList<byte[]>>? BeforeSign { get; set; }
-
-    /// <summary>When set, the real provider signs this list instead of the one it was handed.</summary>
-    internal Func<IReadOnlyList<byte[]>, IReadOnlyList<byte[]>>? SignsInstead { get; set; }
-
-    /// <summary>The message count of the most recent <see cref="Sign"/> call.</summary>
-    internal int? LastSignMessageCount { get; private set; }
-
-    /// <summary>
-    /// When set, written over the header buffer this provider was handed before it signs. The
-    /// header arrives as a read-only span; turning it back into a writable one takes
-    /// <see cref="System.Runtime.InteropServices.MemoryMarshal"/>, the same family of call that
-    /// recovers the array behind a <see cref="ReadOnlyMemory{T}"/> (NFR-6.3).
-    /// </summary>
-    internal byte[]? OverwriteHeaderWith { get; set; }
-
-    /// <summary>Returned instead of a real verification result, when set — a provider lying in both halves.</summary>
-    internal Func<bool>? VerifyReturns { get; set; }
-
-    internal int SignCalls { get; private set; }
-
-    internal int VerifyCalls { get; private set; }
-
-    public BbsCiphersuite Ciphersuite => _inner.Ciphersuite;
-
-    public bool IsAvailable => true;
-
-    public byte[] Sign(ReadOnlySpan<byte> privateKey, IReadOnlyList<byte[]> messages, ReadOnlySpan<byte> header = default)
-    {
-        SignCalls++;
-        ObserveKey?.Invoke(privateKey);
-        LastSignMessageCount = messages.Count;
-        BeforeSign?.Invoke(messages);
-        if (OverwriteHeaderWith is { } forged)
-        {
-            var writable = System.Runtime.InteropServices.MemoryMarshal.CreateSpan(
-                ref System.Runtime.InteropServices.MemoryMarshal.GetReference(header), header.Length);
-            forged.AsSpan(0, Math.Min(forged.Length, writable.Length)).CopyTo(writable);
-        }
-
-        if (SignReturns is { } producer)
-            return producer();
-        return _inner.Sign(privateKey, SignsInstead?.Invoke(messages) ?? messages, header);
-    }
-
-    public bool Verify(ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> signature, IReadOnlyList<byte[]> messages, ReadOnlySpan<byte> header = default)
-    {
-        VerifyCalls++;
-        return VerifyReturns is { } fabricated ? fabricated() : _inner.Verify(publicKey, signature, messages, header);
-    }
-
-    public byte[] DeriveProof(ReadOnlySpan<byte> publicKey, byte[] signature, IReadOnlyList<byte[]> messages,
-        IReadOnlyList<int> revealedIndices, ReadOnlySpan<byte> presentationHeader, ReadOnlySpan<byte> header = default)
-        => _inner.DeriveProof(publicKey, signature, messages, revealedIndices, presentationHeader, header);
-
-    public bool VerifyProof(ReadOnlySpan<byte> publicKey, byte[] proof, IReadOnlyList<byte[]> revealedMessages,
-        IReadOnlyList<int> revealedIndices, ReadOnlySpan<byte> presentationHeader, ReadOnlySpan<byte> header = default)
-        => _inner.VerifyProof(publicKey, proof, revealedMessages, revealedIndices, presentationHeader, header);
 }

@@ -13,7 +13,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         jobs = WORKFLOW.read_text(encoding="utf-8").split("\njobs:\n", 1)[1]
         cls.jobs = dict(re.findall(r"(?ms)^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)", jobs))
 
-    def test_admission_checks_out_history_and_runs_before_native_build(self):
+    def test_admission_checks_out_history_and_runs_before_pack(self):
         metadata = self.jobs["release-metadata"]
         self.assertRegex(
             metadata,
@@ -21,7 +21,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             r"        with:\n          fetch-depth: 0$",
         )
         self.assertRegex(metadata, r"(?m)^        run: python3 \.github/check-release-commit\.py$")
-        self.assertRegex(self.jobs["natives"], r"(?m)^    needs: \[release-metadata, rust-audit\]$")
+        self.assertRegex(self.jobs["pack"], r"(?m)^    needs: release-metadata$")
 
     def test_publish_uses_protected_environment(self):
         self.assertRegex(self.jobs["publish"], r"(?m)^    environment: nuget-release$")

@@ -22,8 +22,8 @@
 | Artifact | Requirement |
 |---|---|
 | Git repository `crypto-dotnet` | Source-only; no compiled binaries committed (enforced: FR-20) |
-| NuGet package `NetCrypto` | Single package; contains managed assembly + native BBS libraries for 5 RIDs |
-| Projects | `src/NetCrypto/NetCrypto.csproj`, `tests/NetCrypto.Tests/NetCrypto.Tests.csproj`, `native/zkryptium-ffi/` (Rust crate, moved from net-did) |
+| NuGet package `NetCrypto` | Single package; contains the managed assembly and no native library (since 3.0.0, issue #151) |
+| Projects | `src/NetCrypto/NetCrypto.csproj`, `tests/NetCrypto.Tests/NetCrypto.Tests.csproj` |
 | CI | `build.yml` (PR/push), `release.yml` (tag-triggered pack & publish) |
 | Docs | `README.md` with spec-conformance appendix; XML doc comments on all public members |
 | Examples | `samples/` — standalone runnable console programs covering 100% of the public API (FR-17); the learning path for developers, separate from tests |
@@ -34,41 +34,37 @@
 crypto-dotnet/
 ├── src/NetCrypto/
 │   ├── NetCrypto.csproj
-│   ├── (public types — single root namespace NetCrypto)
-│   ├── Native/            (internal FFI layer — namespace NetCrypto.Native)
-│   └── runtimes/          (EMPTY in git; populated by CI at pack time; .gitignore'd)
+│   └── (all types — single root namespace NetCrypto)
 ├── tests/NetCrypto.Tests/
 ├── samples/               (FR-17 — one console project per API area; see layout there)
 │   ├── NetCrypto.Samples.Keys/
 │   ├── NetCrypto.Samples.Signing/
 │   ├── NetCrypto.Samples.Signers/
 │   ├── NetCrypto.Samples.CapableKeyStore/
-│   ├── NetCrypto.Samples.Bbs/
 │   ├── NetCrypto.Samples.KeyAgreement/
 │   ├── NetCrypto.Samples.Hashing/
 │   ├── NetCrypto.Samples.EvmSigning/
 │   ├── NetCrypto.Samples.Encryption/
 │   ├── NetCrypto.Samples.Jwk/
 │   └── NetCrypto.Samples.DependencyInjection/
-├── native/zkryptium-ffi/  (Cargo.toml, src/lib.rs, README.md — moved verbatim from net-did/native/zkryptium-ffi; target/ gitignored)
-├── tools/bbs-cross-check/ (development-only Node tool, FR-5: package.json, package-lock.json, cross-check.mjs, README.md; node_modules/ gitignored; not built, run or required by the solution, CI or the package)
+├── tools/ApiCoverageCheck/ (FR-17 — checks that the samples use the whole public API)
 ├── .github/workflows/build.yml
 ├── .github/workflows/release.yml
 ├── Directory.Build.props  (central versioning: $(NetCryptoVersion); nullable enable; TFM net10.0)
 ├── README.md
 ├── LICENSE                (copy the license used by net-did/net-cid)
-└── .gitignore             (must cover: **/runtimes/**/native/*, native/zkryptium-ffi/target/)
+└── .gitignore
 ```
 
 ### 1.2 Package metadata
 
 - `PackageId`: `NetCrypto`. Root namespace and assembly name: `NetCrypto`.
-- TFM: `net10.0`. `Nullable`: enable. `AllowUnsafeBlocks`: only if the FFI layer requires it (it currently does not — `LibraryImport` with spans suffices).
-- Description: "Unified cryptographic primitives for the NetCid/NetDid library stack: EdDSA, ECDSA (NIST + secp256k1, incl. recoverable), BLS12-381, BBS selective-disclosure signatures, X25519/ECDH, KDFs, AEADs, hashing (incl. Keccak-256), key model, signing and key-store abstractions, and JWK conversion."
+- TFM: `net10.0`. `Nullable`: enable. `AllowUnsafeBlocks`: not set (the library has no unsafe code).
+- Description: "Unified cryptographic primitives for the NetCid/NetDid library stack: EdDSA, ECDSA (NIST + secp256k1, incl. recoverable), X25519/ECDH, KDFs, AEADs, hashing (incl. Keccak-256), key model, signing and key-store abstractions, and JWK conversion."
 
 ### 1.3 NuGet dependencies (closed list)
 
-`NetCid`, `NSec.Cryptography`, `NBitcoin.Secp256k1`, `Nethermind.Crypto.Bls`, `Microsoft.IdentityModel.Tokens`, `Microsoft.Extensions.DependencyInjection.Abstractions`, `Microsoft.SourceLink.GitHub` (PrivateAssets=All).
+`NetCid`, `NSec.Cryptography`, `NBitcoin.Secp256k1`, `Microsoft.IdentityModel.Tokens`, `Microsoft.Extensions.DependencyInjection.Abstractions`, `Microsoft.SourceLink.GitHub` (PrivateAssets=All).
 
 **Ruling on `Microsoft.IdentityModel.Tokens`:** retained for v1. `JwkConverter` and `KeyPair.ToPublicJwk()/ToPrivateJwk()` return `Microsoft.IdentityModel.Tokens.JsonWebKey` today; parity wins. Modern versions (8.x) use `System.Text.Json`, so NFR-2 is not violated. Replacing it with a native JWK model is a possible v2 item, not v1.
 
@@ -83,7 +79,7 @@ Two sibling repositories by the same author (same licensing) already implement m
 
 | Concern | Reference | How to use it |
 |---|---|---|
-| All Phase-A migrations (FR-1…FR-9) | `github.com/moisesja/net-did` — `src/NetDid.Core/Crypto/`, `Jwk/`, interface files, `native/zkryptium-ffi/`, and `tests/NetDid.Core.Tests/` | **Source of truth.** Move verbatim per the FR rules; tests are the parity oracle |
+| All Phase-A migrations (FR-1…FR-9) | `github.com/moisesja/net-did` — `src/NetDid.Core/Crypto/`, `Jwk/`, interface files, and `tests/NetDid.Core.Tests/` | **Source of truth.** Move verbatim per the FR rules; tests are the parity oracle |
 | A256GCM (FR-13) | `github.com/moisesja/didcomm-dotnet` — `src/DidComm.Core/Crypto/Aead/AesGcmAead.cs` + `tests/.../Aead/AesGcmAeadTests.cs` | Proven BCL-backed wrapper; port logic and IO-contract tests |
 | A256CBC-HS512 (FR-14) | same repo — `Crypto/Aead/AesCbcHmacSha512.cs` + tests | Implements RFC 7518 §5.2.2 exactly: key split, AL block, 32-byte truncated tag, `FixedTimeEquals`, tag-before-decrypt. Its test file carries the Appendix B.3 vector verbatim — port both |
 | A256KW (FR-15) | same repo — `Crypto/KeyWrap/AesKeyWrap.cs` + tests | RFC 3394 §2.2 implementation with the §4.6 vector in tests; PRD additionally requires the §4.3 vector |
@@ -96,16 +92,16 @@ Two sibling repositories by the same author (same licensing) already implement m
 
 ## 2. Functional requirements — migration (Phase A)
 
-> Global rule for FR-1 … FR-9: **namespace mapping** is `NetDid.Core` → `NetCrypto`, `NetDid.Core.Crypto` → `NetCrypto`, `NetDid.Core.Crypto.Kdf` → `NetCrypto`, `NetDid.Core.Crypto.Native` → `NetCrypto.Native` (internal), `NetDid.Core.Jwk` → `NetCrypto`. Type names, member names, signatures, exception types, and XML docs are otherwise preserved verbatim except where an FR states a change.
+> Global rule for FR-1 … FR-9: **namespace mapping** is `NetDid.Core` → `NetCrypto`, `NetDid.Core.Crypto` → `NetCrypto`, `NetDid.Core.Crypto.Kdf` → `NetCrypto`, `NetDid.Core.Jwk` → `NetCrypto`. Type names, member names, signatures, exception types, and XML docs are otherwise preserved verbatim except where an FR states a change.
 
 ### FR-1 — Key model
 
-Migrate `KeyType` (enum: Ed25519, X25519, P256, P384, Secp256k1, Bls12381G1, Bls12381G2, P521 — preserve member order/values), `KeyTypeExtensions` (`GetMulticodec`, `FromMulticodec`, full 8-entry map to `NetCid.Multicodec` constants), `KeyPair`, `PublicKeyReference`, `StoredKeyInfo`, `EcdsaSignatureFormat` (Der=0, IeeeP1363=1, docs preserved).
+Migrate `KeyType` (enum: Ed25519, X25519, P256, P384, Secp256k1, P521, with the values 0 to 5 since 3.0.0; see "Enum values" below), `KeyTypeExtensions` (`GetMulticodec`, `FromMulticodec`, full 6-entry map to `NetCid.Multicodec` constants), `KeyPair`, `PublicKeyReference`, `StoredKeyInfo`, `EcdsaSignatureFormat` (Der=0, IeeeP1363=1, docs preserved).
 
 **Acceptance criteria:**
 - [ ] All six types compile in namespace `NetCrypto` with public surface byte-identical to source (verified by API-surface diff, NFR-1).
 - [ ] `MultibasePublicKey` on `KeyPair`/`PublicKeyReference`/`StoredKeyInfo` produces output identical to net-did for the same inputs (parity test: fixed Ed25519 key → expected `z6Mk…` string captured from net-did before migration).
-- [ ] Round-trip test per key type: `GetMulticodec` → `FromMulticodec` is identity for all 8 members; `FromMulticodec(unknown)` throws `ArgumentException` naming `codec` (issue #113).
+- [ ] Round-trip test per key type: `GetMulticodec` → `FromMulticodec` is identity for all 6 members; `FromMulticodec(unknown)` throws `ArgumentException` naming `codec` (issue #113).
 - [ ] **Reading a `MultibasePublicKey` back (issue #83, owner decision D4).** NetCrypto adds no
   decoder: `NetCid.Multikey.TryDecode` is the strict inverse of `MultibasePublicKey`. For every
   member of `Enum.GetValues<KeyType>()`, a generated key's `MultibasePublicKey` on `KeyPair`,
@@ -116,8 +112,8 @@ Migrate `KeyType` (enum: Ed25519, X25519, P256, P384, Secp256k1, Bls12381G1, Bls
   surrounding whitespace or a byte-order mark, a `Z` prefix and a leading zero byte. An uncompressed
   EC key held by a `KeyPair`, `PublicKeyReference`, `StoredKeyInfo` or `KeyInstanceSigner` is
   encoded as given and refused by `Multikey.TryDecode`. `Multikey.TryDecode` does not check the
-  point: a P-256 or secp256k1 `x` with no curve point and the BLS12-381 identity decode, and
-  `IKeyGenerator.FromPublicKey` refuses them, naming `publicKey`. The XML docs of every
+  point: a P-256 or secp256k1 `x` with no curve point decodes, and
+  `IKeyGenerator.FromPublicKey` refuses it, naming `publicKey`. The XML docs of every
   `MultibasePublicKey` say to decode with `Multikey.TryDecode` or `Decode`, to follow it with
   `FromPublicKey`, and not to read keys with `Multibase.Decode`. These tests pin NetCid 1.6.0's
   behavior.
@@ -134,10 +130,26 @@ explicit list of members, not for every value of the enum. Every member keeps th
 before #78: only the answers for values outside the enum changed, and each arm made explicit
 answers what the default arm answered for its members.
 
-**The enum is not renumbered (owner decision D5, 2026-12-13).** No `Unspecified = 0` member is
-reserved, as #78 item 5 suggested, because renumbering would silently change the meaning of every
-persisted or serialized integer key type downstream. `default(KeyType)` stays `Ed25519`, so a record
-cannot tell an unset key type from Ed25519; a caller that needs that distinction carries it itself.
+**Enum values.** No `Unspecified = 0` member is reserved, as #78 item 5 suggested (owner decision D5,
+2026-12-13). `default(KeyType)` stays `Ed25519`, so a record cannot tell an unset key type from
+Ed25519; a caller that needs that distinction carries it itself. 3.0.0 removed the two members that
+held 5 and 6, and the owner accepted that `P521` moves from 7 to 5 rather than being pinned (issue
+#151, 2026-12-31). So 5 changed meaning and 6 and 7 are outside the enum. The changelog tells callers
+to store key types by name. The first five members keep 0 to 4.
+
+- [ ] **Keys of a removed type are refused like any unsupported key (issue #151).** With literal inputs
+  (the two multicodec codes, a genuine Multikey of each type, JWKs under `OKP` and `EC` with the
+  removed curve names in several spellings, public and private, the numbers 6 and 7, and the removed
+  algorithm ids), every path that takes a key in throws the exception type, parameter name and message
+  it gives for an unsupported value nobody ever defined. So do the operation numbers 4, 6 and 7. NetCid
+  still decodes both Multikeys, so the refusal is `FromMulticodec`'s. A key of the removed type that
+  held 5, read back as 5, is refused for its length wherever it is imported or used. `MultibasePublicKey`
+  does not refuse it, because it encodes the key an object holds without checking it: the string names
+  P-521 over 48 bytes, and `Multikey.TryDecode` refuses it. A stored `KeyGenerateRequest` with 5 holds
+  no key material, so it asks for a P-521 key, also through the default `JsonStringEnumConverter`, which
+  still accepts numbers. `JsonStringEnumConverter<KeyType>(allowIntegerValues: false)` refuses it, and
+  still reads a stored capability whose key type was converted. The changelog tells callers about each,
+  and gives the 2.x numbers to translate from.
 
 - [ ] One test, driven by `Enum.GetValues<KeyType>()` and three values outside the enum (−1, one past
   the largest member, `int.MaxValue`), runs every dispatcher. Each member gets the answers its
@@ -155,11 +167,10 @@ Migrate `ICryptoProvider` (both `Sign`/`Verify` overload pairs, `KeyAgreement`, 
 
 ### FR-3 — `DefaultCryptoProvider`
 
-Migrate verbatim, including: Ed25519 (NSec, 32-byte seed private keys), NIST ECDSA P-256/384/521 with DER↔IEEE-P1363 handling (`DSASignatureFormat` mapping), secp256k1 (SHA-256 prehash, 64-byte compact R‖S), BLS12-381 G1/G2 with the existing DSTs (`BLS_SIG_BLS12381G2_XMD:SHA-256_SSWU_RO_NUL_` and G1 counterpart), X25519 `KeyAgreement` (HKDF-SHA256 wrapper) and `DeriveSharedSecret` (X25519 and **all three** NIST curves P-256/P-384/P-521 — per the source switch in `DefaultCryptoProvider.DeriveSharedSecret`; P-521 is in active use by didcomm-dotnet's ECDH paths), SEC1 point validation/decompression (`EcPointValidator`, BigInteger curve constants). For secp256k1, signing remains deterministic and low-S; general verification normalizes a valid high-S signature to its low-S equivalent before the Bitcoin-oriented backend check so RFC 8812 ES256K signatures interoperate (issue #23). Canonicality-sensitive Bitcoin/EVM callers must enforce low-S at their own protocol boundary.
+Migrate verbatim, including: Ed25519 (NSec, 32-byte seed private keys), NIST ECDSA P-256/384/521 with DER↔IEEE-P1363 handling (`DSASignatureFormat` mapping), secp256k1 (SHA-256 prehash, 64-byte compact R‖S), X25519 `KeyAgreement` (HKDF-SHA256 wrapper) and `DeriveSharedSecret` (X25519 and **all three** NIST curves P-256/P-384/P-521 — per the source switch in `DefaultCryptoProvider.DeriveSharedSecret`; P-521 is in active use by didcomm-dotnet's ECDH paths), SEC1 point validation/decompression (`EcPointValidator`, BigInteger curve constants). For secp256k1, signing remains deterministic and low-S; general verification normalizes a valid high-S signature to its low-S equivalent before the Bitcoin-oriented backend check so RFC 8812 ES256K signatures interoperate (issue #23). Canonicality-sensitive Bitcoin/EVM callers must enforce low-S at their own protocol boundary.
 
 **Acceptance criteria:**
 - [ ] All net-did tests under `tests/NetDid.Core.Tests/Crypto/` covering this class migrate (namespaces re-pointed only) and pass unmodified in assertion content.
-- [ ] Both BLS `Verify` overloads require compressed keys and signatures. G1 keys take a 48-byte public key and 96-byte signature, G2 keys a 96-byte public key and 48-byte signature. Uncompressed inputs return `false`. Decode private snapshots so both the managed length and flag checks and the native decoder see the same bytes.
 - [ ] Cross-format test: P-256 signature produced as DER verifies as DER and fails (returns `false`, no throw) when verified as IeeeP1363, and vice versa.
 - [ ] Two-party agreement test per ECDH-capable type (X25519, P-256, P-384, P-521): independently generated pairs derive byte-identical shared secrets from both sides; a non-ECDH key type (e.g. Ed25519) throws `ArgumentException` naming `keyType`.
 - [ ] A key type that cannot sign, X25519 or a value outside the enum, makes both `Sign` overloads and both `Verify` overloads throw `ArgumentException` naming `keyType`. The overloads that take a format check it first, so an undefined format is named `format` whatever else is wrong. `KeyPairSigner.SignAsync` over this provider reports the same exception for such a key pair, whatever the length of its private key (issue #113). For a value outside the enum it does so before invoking any provider, since such a value has no key length (issue #78); a 32-byte X25519 key still reaches the provider, which refuses it.
@@ -190,7 +201,7 @@ Migrate verbatim, including: Ed25519 (NSec, 32-byte seed private keys), NIST ECD
   bytes). Signatures from `Sign` with `Der` verify, including sign-padded values and, on P-521,
   values shorter than the field. The tests have no OS-specific skip or branch. IEEE P1363 is
   unchanged.
-- [ ] No type from NSec/NBitcoin/Nethermind appears in any public signature (NFR-1).
+- [ ] No type from NSec/NBitcoin appears in any public signature (NFR-1).
 
 ### FR-4 — KDFs
 
@@ -203,455 +214,22 @@ Migrate `ConcatKdf.DeriveKey` (NIST SP 800-56A Concat KDF) verbatim. Additionall
   `HashAlgorithmName` other than `SHA256`, `SHA384` or `SHA512` (compared by `Name`, ordinally). The
   message names those three and does not repeat the caller's name (issue #139, NFR-3).
 
-### FR-5 — BBS provider with ciphersuite parameter
+### FR-5 — Removed
 
-Migrate `IBbsCryptoProvider`, `DefaultBbsCryptoProvider`, `ZkryptiumNative` (internal), and the Rust crate. Apply exactly these changes (decisions 6 and 8 of the concept doc):
-
-1. Rename user-facing terminology "BBS+" → "BBS" in XML docs, README, and the FFI README (type and member names unchanged).
-2. Add `public enum BbsCiphersuite { Bls12381Sha256 = 0 }`.
-3. Add to `IBbsCryptoProvider`: `BbsCiphersuite Ciphersuite { get; }` and `bool IsAvailable { get; }`.
-4. `DefaultBbsCryptoProvider` gains constructor parameter `BbsCiphersuite ciphersuite = BbsCiphersuite.Bls12381Sha256`; any other value throws `NotSupportedException` naming the unsupported suite.
-5. Define `public sealed class BbsUnavailableException : System.Security.Cryptography.CryptographicException`, carrying the original native-load error as `InnerException`. All five BBS operations throw it (instead of the current generic throw) when the native library failed to load. `IsAvailable` returns the probe result and never throws.
-6. Expose the BBS signature **`header`** on `IBbsCryptoProvider`/`DefaultBbsCryptoProvider` (issue #2). Add an optional `ReadOnlySpan<byte> header = default` (last parameter) to `Sign`, `Verify`, `DeriveProof`, and `VerifyProof`, threaded into the already-present FFI header arguments (the native `zkryptium-ffi` layer already accepts and consumes it; **no Rust change**). The header is fixed by the signer at sign time and committed by both verification and any derived proof — it lets a consumer bind application data the holder cannot drop or alter (the W3C `bbs-2023` cryptosuite binds its mandatory-disclosure group here). Rename the existing `nonce` parameter on `DeriveProof`/`VerifyProof` to `presentationHeader`: it is the BBS presentation header (`ph`), a value distinct from `header` and chosen by the holder at derive time. Default empty preserves the prior behavior for callers that omit it.
-7. **Accept the empty shapes** (issue #33). The scheme makes both lists optional
-   (draft-10 §3.5.1–§3.5.4: `messages` and `disclosed_indexes` default to the empty array), and the
-   W3C `bbs-2023` cryptosuite needs both: it signs only the non-mandatory statements as messages
-   and binds the mandatory ones through the header, so a credential whose every statement is
-   mandatory signs **no message**, and a holder who shows only the mandatory group reveals
-   **none**. Therefore:
-   - `Sign` and `Verify` accept an empty message list — an 80-byte signature over the header
-     alone. Zero messages is not one empty message; the two do not verify as each other. Signing
-     no message with an empty header is allowed too: it is a valid signature that carries no
-     application data.
-   - `DeriveProof` and `VerifyProof` accept an empty revealed set, over one or more messages and
-     over zero messages. Such a proof is `272 + 32·L` bytes for `L` signed messages — the
-     largest proof for that count, since every message is undisclosed.
-   - The empty shapes retain checks for null lists and elements and wrong key or signature
-     lengths in every operation that accepts those inputs (NFR-3). Derivation still rejects
-     out-of-range and repeated indices with parameter-named faults. With zero signed messages,
-     only the empty index set passes.
-   - **No signature changes and the Rust crate does not change.** The native layer already
-     encodes an empty list as a zero count. `VerifyProof` needs no total-count argument: the
-     draft derives the count from the proof's length (§3.5.4).
-   - This is part of the **interface contract**: every `IBbsCryptoProvider` implementation must
-     accept both shapes.
-   - **Every caller list is read once** — `Count` once, then each element once, by index; the
-     enumerator is never used. The removed guards were incidentally the only thing between the
-     encoder and a list that reports `Count == 0` while its enumerator says otherwise (the BCL's
-     own `default(ArraySegment<T>)` is one: zero elements, and an enumerator that throws). Such a
-     list is now simply empty, in all four operations, as it already was for
-     `CapableInMemoryKeyStore`; a negative `Count` is a parameter-named `ArgumentException`; and
-     `DeriveProof` encodes exactly the indices it checked for range and order. **Each element is
-     checked as it is read.** An input with an invalid element is rejected before the next element
-     read. In `DeriveProof`, the provider checks the indices before reading the message elements,
-     so an invalid index is still reported ahead of a null message. An exception from the
-     caller's own `Count` or indexer propagates unchanged. `Count` bounds the read but does not
-     size any allocation without an independent bound. The initial snapshot has at most
-     sixteen slots and grows as elements arrive, so a list claiming an absurd count and
-     delivering no elements incurs only that initial allocation. Derivation checks ordering
-     against the previous index in that snapshot. (`Sign`, `Verify` and `DeriveProof` on the raw provider
-     still have no message-count limit of their own; `CapableInMemoryKeyStore` has one for signing.
-     `VerifyProof` bounds the messages a proof covers, after these reads — change 9.)
-   - **What a proof that reveals nothing shows — and the docs must say exactly this.** `true`
-     from `VerifyProof` means the prover knew a valid signature under that public key over
-     **that header** and some list of `L` messages, made for **that presentation header**. It
-     shows nothing about the messages' content (the header is then the only signed content the
-     verifier checks; with an empty header too, only that the key signed some `L` messages),
-     nothing about who presents it (no holder binding; replay protection is a verifier-chosen
-     presentation header), and it does not hide `L` (draft-10 §5.2). Whether a disclosure that
-     reveals nothing is acceptable is the caller's policy; the provider no longer refuses one.
-   - **Holder verification on receipt** (issue #52). Before storing or using a signature
-     received from the issuer, the holder must call `Verify` with the independently trusted
-     issuer public key, the full ordered signed messages and the signature header. A failed
-     check means the holder must reject the signature. The draft requires receipt verification
-     for unlinkability and recommends reverifying before every presentation when the holder
-     does not trust credential storage. [BBS Signature Scheme draft-15 §3.6.3](https://www.ietf.org/archive/id/draft-irtf-cfrg-bbs-signatures-15.html#section-3.6.3)
-   - **Derivation decision for #52.** Adopt option (a) for full signature verification. Callers
-     verify on receipt, and `DeriveProof` performs decode checks and generates a proof without
-     verifying the issuer's signature. Given a decodable signature and otherwise valid derivation
-     inputs, a mismatch with the supplied key, messages or header still produces a proof.
-     `VerifyProof` rejects that proof for those inputs. With nothing revealed, no disclosed
-     message exposes the mismatch.
-     The zero signature scalar is rejected at decode as described in change 8.
-     - Option (b), always verifying in `DeriveProof`, would change the documented behavior and
-       add a pairing check to every derivation. The macOS arm64 Release review of `e152fae`
-       measured `Verify` at 3.4, 15.1 and 44.0 ms and `DeriveProof` at 4.0, 20.2 and 63.1 ms
-       for 3, 30 and 100 messages, respectively, over 200 iterations after warm-up. Adding
-       the measured verification time would increase raw derivation time by about 70–85%.
-       [PR #134 review and timings](https://github.com/OpaqAI/crypto-dotnet/pull/134#pullrequestreview-6313374022)
-     - Option (c), adding an opt-in verification parameter or options type, would expand the
-       public API. It would still require the holder to resolve a trusted issuer key and call
-       verification separately on receipt. The existing `Verify` API already supports either
-       receipt-time verification or an explicit recheck before presentation.
-   - **Downstream at dataproofs-dotnet `51316072`.** `VerifyBaseProof` accepts an independently
-     trusted verification-method key and is the entry point a holder can call on receipt.
-     The current derivation path verifies against the public key extracted from the base
-     `proofValue` during each derivation. A holder that also verifies on receipt through
-     `VerifyBaseProof` pays both verification costs along that path. The stack's missing
-     receipt integration is tracked in credentials-dotnet #64. The wallet's receipt check is
-     tracked in net-wallet-sdk #24.
-     [Trusted-key API](https://github.com/moisesja/dataproofs-dotnet/blob/51316072a9823271d2c2349bff6d439a37313bba/src/DataProofsDotnet.Rdfc/DataIntegrity/Bbs2023Cryptosuite.cs#L517-L538)
-     [Derivation path](https://github.com/moisesja/dataproofs-dotnet/blob/51316072a9823271d2c2349bff6d439a37313bba/src/DataProofsDotnet.Rdfc/DataIntegrity/Bbs2023Cryptosuite.cs#L1353-L1377)
-     [credentials-dotnet #64](https://github.com/moisesja/credentials-dotnet/issues/64)
-     [net-wallet-sdk #24](https://github.com/moisesja/net-wallet-sdk/issues/24)
-8. **Reject the identity point, and take revealed indices in ascending order** (issue #51,
-   1.8.0). The native crate depends on **zkryptium ≥ 0.9.0** (`zkryptium = "0.9"`, pinned by
-   `Cargo.lock`). zkryptium up to 0.8.2 decodes the identity point where draft-10 requires
-   INVALID (§4.2.4.3 step 6, §4.2.4.5 step 7, §4.2.4.6 step 4); a proof with
-   `Abar = Bbar = Identity_G1` then passes the pairing check for every public key, and the rest of
-   it can be solved from the public key alone. NetCrypto 1.0.0-preview.1 through 1.7.1 shipped
-   0.6.1 and accepted such forgeries. Therefore:
-   - `VerifyProof` returns `false` for a proof whose `Abar`, `Bbar` or `D` is the identity, and
-     for any proof under the identity public key. `Verify` returns `false` under the identity
-     public key and for a signature whose `A` is the identity. `DeriveProof` returns no proof for
-     either: it refuses them as it refuses any signature or public key that does not decode (which
-     exception that is stays with issue #47). This is part of the **interface contract**.
-   - The check lives in the native library (zkryptium 0.9.0 runs it on every verification path);
-     NetCrypto adds no managed duplicate. A regression in a future zkryptium is caught by the
-     forgery tests below, which CI runs on all three native legs against the binary built from the
-     lock.
-   - `VerifyProof` takes `revealedIndices` in **strictly ascending** order, each message at the
-     same position in `revealedMessages` as its index (draft-10 §3.5.4), and returns `false` for any
-     other order or a repeated index, checked as each index is read (after the messages, so a
-     `null` message is still reported first), without calling the native library. zkryptium 0.6.1
-     sorted the indices but not the messages; 0.9.0 sorts index/message pairs; the draft and the
-     second implementation require ascending indices for verification.
-   - `DeriveProof` also requires strictly ascending `revealedIndices` (draft-10 §3.5.3, #49).
-     The provider range-checks each index before comparing it with its predecessor and throws
-     `ArgumentException` naming `revealedIndices` on the first descent or repeat. A range
-     fault remains `ArgumentOutOfRangeException` naming the same parameter. This changes
-     documented valid behavior. Earlier versions accepted descending indices and derived a
-     proof for the sorted set. The [release policy](#8-phases-and-gates) classifies the change
-     as breaking. Callers migrating from the earlier behavior must sort the indices before
-     derivation while preserving the order of the full signed message list.
-   - Every pinned BBS output is unchanged by the upgrade: keygen, sk→pk and signatures are
-     byte-identical, and proofs from either version verify under the other.
-   - **Proof length is checked strictly** (issue #41). A proof is exactly `272 + 32·k` bytes
-     (draft-10 §4.2.4.5 steps 1–2 and 17), and `VerifyProof` returns `false` for any other length,
-     including a valid proof with 1 to 31 bytes appended, which zkryptium 0.6.1 dropped
-     (`chunks_exact(32)`) and accepted. The FFI rejects proofs shorter than the
-     272-byte fixed part before calling zkryptium. On admitted inputs, zkryptium
-     0.9.0 checks the full length formula at the start of `from_bytes`. How long a valid-length proof
-     a verifier accepts is change 9 (issue #56). The other parsers of caller bytes
-     behind the FFI were audited for the same leniency: signature, public key and secret key have
-     exact lengths at the managed boundary and fixed sizes at the native one, so it cannot occur
-     there. The FFI's own decoders of the message and index buffers stop at the declared count and
-     ignore any bytes after it; those buffers are NetCrypto's private wire format, written at exact
-     size by the managed encoder. Direct callers of the native ABI supply their
-     own buffers and can observe that trailing bytes are ignored.
-   - **Reject a zero signature scalar** (issue #52). `bbs_verify` and `bbs_proof_gen` reject
-     `e = 0` when reading a signature, as required by draft-10 §4.2.4.3 step 11 and draft-15
-     §4.2.5.3 step 11. This applies even to an issuer-generated signature that satisfies the
-     verification equation. `Verify` returns `false` and `DeriveProof` fails with the existing
-     `CryptographicException` for an undecodable signature. The check compares the scalar
-     bytes with zero, so it depends on zkryptium refusing a scalar field of `r` or more. A
-     test pins that refusal for `r`. Every export that reads a signature uses
-     `read_signature_bytes`, including the holder-binding and pseudonym operations.
-     The zero secret key is issue #47.
-   - **Proof-scalar parser observation** (issue #41). zkryptium 0.9.0 still decodes zero proof
-     scalars excluded by draft-10 §4.2.4.5 step 14. The audit zeroed each scalar position in
-     an otherwise valid proof and `VerifyProof` returned `false` each time. The proof parser
-     is unchanged by #52. [Issue #41 audit](tasks/todo20261128-issue41-bbs-proof-trailing-bytes.md)
-   - With ABI-valid buffers, all 18 BBS exports report input-validation errors
-     without writing to stderr (#42). Success returns `0` and general failure returns `-1`.
-     Both holder-binding and pseudonym signing return `-2` for an invalid commitment or its
-     proof and `-3` for an invalid issuer secret scalar. Pseudonym signing returns `-4`
-     for invalid issuer entropy. The wrapper checks
-     that the input buffer can hold the declared item prefixes before reserving
-     storage. The crate requires the unwind panic strategy and retains its own
-     panic diagnostics so unexpected internal faults can be investigated. The
-     default hook may write to stderr before the wrapper catches such an unwind.
-9. **Bound the work of `VerifyProof`** (issue #56). Verification costs work in proportion to the
-   number of messages the proof covers, `L = R + U` (draft-10 §3.5.4): `R`, the revealed indices,
-   and `U`, the hidden messages the proof's length implies (`272 + 32·U` bytes). zkryptium creates
-   one generator (a hash-to-curve) per message and does one scalar multiplication per message,
-   about 0.42 ms per message on an Apple M3 Max, for a valid proof and a rejected one alike. The
-   sender chooses both counts — in bbs-2023, `R` comes from the holder's reveal document — so
-   through 1.8.0 a 960 KB proof cost 12.6 s, and a 272-byte proof with 30,000 revealed messages
-   12.6 s, before `false`. The draft, zkryptium and `@digitalbazaar/bbs-signatures` set no limit.
-   Therefore:
-   - `DefaultBbsCryptoProvider.MaxProofMessageCount` (`int`, `get; init;`, default **4096**) is the
-     largest `L` that `VerifyProof` accepts. A proof with `R > MaxProofMessageCount`, or longer than
-     `272 + 32·(MaxProofMessageCount − R)` bytes, returns `false` without calling the native
-     library and without allocating anything sized from the proof. `R` is the count of
-     `revealedIndices`, as in the draft. If the revealed message count differs, the managed verifier
-     returns `false` before encoding either list or calling the native verifier.
-   - It caps the length; it does not check it. A proof of invalid length under the cap still
-     reaches zkryptium's own first check (change 8). The arithmetic is in `long`, so `int.MaxValue`
-     means no limit — the behavior through 1.8.0 — and cannot overflow.
-   - The check runs after every existing check, in the existing order: null checks, availability,
-     public-key length, each message read and null-checked, each index read and checked for
-     ascending order. It runs before either list is encoded. Every argument fault is reported as
-     before.
-   - The `init` accessor rejects a negative value with `ArgumentOutOfRangeException`
-     (`ParamName` `value`). `0` accepts only the 272-byte proof over no message.
-   - The default equals `CapableInMemoryKeyStore`'s cap on BBS signing (`MaxBbsMessageCount`), so
-     every proof derived from a signature that store can make verifies by default. The largest
-     W3C bbs-2023 test vector signs 23 messages; draft-10's fixtures sign 10. The cap bounds one
-     call, not the cost per byte: at 4096 one proof of about 131 KB still costs about 1.7 s of CPU,
-     the same per byte as before. So a verifier that accepts proofs from the network sets the cap
-     to the largest message count its credentials have, and limits request sizes and rates. A consumer that constructs the provider
-     itself — `bbs-2023` in dataproofs-dotnet does
-     ([moisesja/dataproofs-dotnet#75](https://github.com/moisesja/dataproofs-dotnet/issues/75)) —
-     gets the default.
-   - An over-limit proof returns `false` like a forged one (NFR-3: a verify-style method returns a
-     documented `false`), not an exception.
-   - **Not bounded: `Sign`, `Verify`, `DeriveProof`.** They cost the same per message, but there
-     the count is the `Count` of a list the caller built and can bound itself; in `VerifyProof`,
-     `U` is hidden in an opaque byte string. A general limit on the raw provider is issue #50's
-     question.
-   - **No interface member and no overload.** `IBbsCryptoProvider.VerifyProof` documents that an
-     implementation verifying proofs from untrusted senders should bound `L`. An overload taking
-     the expected total count was rejected: a bbs-2023 verifier does not know it, and change 7
-     records that `VerifyProof` needs no total-count argument.
-10. **Blind BBS draft-05 holder binding** (issue #35). `IBbsHolderBindingProvider` exposes
-    commitment creation, blind issuance, signature verification on receipt, and proof derivation and
-    verification. The profile uses BLS12-381-SHA-256, hashes all messages, and commits exactly one
-    undisclosed holder message. A presentation may reveal issuer messages in strictly increasing
-    order. The pinned backend is zkryptium 0.9.0. Its draft-05 proof framing and challenge differ
-    from the W3C September 2026 candidate draft's published draft-02 HolderBinding proof.
-    - The public commitment and proof are 144 bytes and the blind signature is 80 bytes. An
-      issuer-proof header and a verifier presentation header are distinct inputs. The header and
-      an empty issuer-message list are supported independently.
-    - An opaque holder handle stores a generated 32-byte secret. Each issuance has a separate
-      disposable opaque handle for its blinding factor. The built-in handles expose only the
-      public commitment. The provider's own handles live for a single process; item 12 makes both
-      durable by reference, so a credential can still be presented after a restart. The built-in
-      implementation wipes its pinned and temporary secret buffers. The Rust backend manages
-      copies in its operations.
-    - The profile caps issuer messages at 4096, including verification before native generator
-      work. The built-in verifier also accepts a lower `MaxProofMessageCount`. It infers the
-      issuer count from the disclosed indexes and framed proof length, with both the holder
-      message and the blinding factor always hidden.
-    - `IsHolderBindingAvailable` probes all six holder-binding exports. An older binary can
-      still provide ordinary BBS through `IsAvailable`. Cross-target builds verify every package RID.
-    - `ICapableKeyStore.SignBbsBlindAsync` uses a stored BLS12-381 G2 key reference under the
-      `bbs-blind-bls12381-sha256-draft05` algorithm. The reference store counts issuer messages,
-      the header and the commitment against its advertised input limit. It advertises blind signing
-      with its built-in producer. The store derives the public key from the stored private key
-      before signing and returns `KeyStoreError.Unavailable` if it cannot confirm the advertised
-      identity (NFR-6.2). The holder uses its private state to verify the signature on receipt.
-11. **BBS per-verifier pseudonyms** (issue #36). `IBbsPseudonymProvider` exposes commitment,
-    issuer signing, receipt verification and finalization, and presentation operations using
-    BLS12-381 SHA-256 and the pinned zkryptium 0.9.0 implementation of
-    [Per Verifier Linkability draft-05](https://www.ietf.org/archive/id/draft-irtf-cfrg-bbs-per-verifier-linkability-05.html).
-    Both profiles use one nym. Holder-binding pseudonyms also commit one hidden hashed holder message.
-    - A finalized credential retains the verified issuer inputs and its own pinned nym and
-      blinding state. The provider's handles live in memory and wipe their owned private buffers
-      on disposal; item 12 makes the nym secret and each issuance's commitment state durable. Issuer inputs remain ordinary managed snapshots. Both
-      presentations and verification use a verifier-specific context of 1 byte through 1 MiB.
-    - A pseudonym is stable for the same finalized nym and context and differs across contexts.
-      Reissuing with new issuer entropy changes the effective nym. Deliberate reuse of entropy
-      for the same prover can preserve it. Issuers share their contribution with the holder
-      in the issuance response. Presentation verification returns a copy of the verified
-      pseudonym and returns null on verification failure.
-    - The issuer uses `SignBbsPseudonymAsync` with a stored BLS12-381 G2 issuer key. The
-      `bbs-nym-bls12381-sha256-draft05` capability covers both profiles and counts messages,
-      header, commitment and issuer entropy against its advertised bound. The reference store
-      checks the advertised issuer key before signing. The built-in producer enables this
-      operation when `IsPseudonymAvailable` resolves its six exports.
-      With the blind-only native library, #35 remains usable. With that library or no
-      native library, `IsPseudonymAvailable` is false, all seven operations on well-shaped
-      inputs throw `BbsUnavailableException` with an inner exception, and the store omits
-      the capability and reports `KeyStoreError.Unsupported` for pseudonym signing.
-12. **Durable holder state** (issue #141). `IBbsHolderBindingCustody` and
-    `IBbsPseudonymCustody : IBbsHolderBindingCustody` create, reopen and delete holder state by
-    opaque reference. The built-in `BbsHolderStateCustody` persists it through an
-    `IBbsHolderStateStore` that the application or an external key store supplies, by
-    constructor or through DI (FR-9). A library above NetCrypto keeps only reference strings and
-    public credential data. It never handles secret bytes and never calls a Blind BBS primitive
-    for custody.
-    - **State.** Four kinds, each with its own reference type: the holder-binding secret
-      (`hbs-`), a holder-binding issuance (`hbi-`), the pseudonym nym secret (`pns-`) and a
-      pseudonym issuance (`pni-`). Each value is the prefix followed by 32 lowercase hexadecimal
-      digits, a new GUID's 16 bytes. The constructor and `init` accept only that form, and a
-      message never repeats the caller's value (NFR-3). Every member rejects a `default` reference
-      with an `ArgumentException` naming its parameter. NetCrypto does not persist a finalized
-      pseudonym credential. After a restart the caller reopens the issuance and calls
-      `VerifyAndFinalizePseudonym` again with the public data and issuer entropy it kept. Opening
-      checks the records but not the issuer's signature. That call verifies it, and the caller
-      uses the credential only if it returns one; `null` means it did not verify. For the
-      holder-binding profile the caller keeps the handle, created or reopened, undisposed until it
-      has derived its presentations, because the credential uses the handle's holder-secret copy.
-      Finalization is deterministic, so the pseudonym for a context does not change across a
-      restart.
-    - **Association.** An issuance record names the secrets it was created under. Reopening needs
-      exactly those references. A different secret, a holder-binding reference on the plain
-      pseudonym profile, or a missing one on the holder-binding profile is
-      `KeyNotFoundException`, the key-store rule for an alias that holds a different instance.
-      Another issuance under the right secret opens, and then fails receipt verification and
-      proof verification. Each create and open reads the secret records it names on that call, so a
-      deleted secret stops it. The checks on read cover each record's shape, identity and scalar
-      ranges. They do not prove that an issuance's secrets, blinding factor and stored commitment
-      belong together, and proof generation does not check the signature. So a caller verifies the
-      stored credential with the reopened handle before deriving: with `VerifyHolderBindingSignature`
-      for a holder-binding issuance, as on receipt, and for a pseudonym issuance with the
-      `VerifyAndFinalizePseudonym` call it already makes, checking the result for `null`. Both
-      checks cover the secrets and the blinding factor. Neither reads the stored commitment, which
-      `CommitmentWithProof` returns as stored and no presentation uses.
-    - **Disposal and deletion.** Reopened handles are ordinary built-in
-      `IBbsHolderBindingCommitment` and `IBbsPseudonymCommitment` instances. Each owns copies of
-      its secrets and wipes them on disposal. A holder-binding pseudonym credential finalized from
-      a stored commitment uses that owned holder copy. Deleting removes the record. A handle
-      opened earlier keeps working until it is disposed, so deletion is not revocation. Once a secret is deleted, no issuance
-      under it can be created or opened. Issuance records are deleted by their own reference;
-      there is no cascade and no listing. Deletes need no native library.
-    - **Records** (format v1, private to NetCrypto, stable). A record is the magic `NCHB`, version
-      `1`, a kind byte `1`–`4` and the record's own 16-byte id. Then come the secret (54 bytes in
-      all), or for an issuance the ids of its secrets (with a profile byte for a pseudonym
-      issuance), the public commitment and the 32-byte blinding factor. A holder-binding issuance is 214 bytes; a
-      pseudonym issuance is 215 bytes (profile 0) or 263 bytes (profile 1). Records are plaintext,
-      and protecting them at rest is the store's job (owner decision, 2026-12-14). A store can seal
-      each record itself; the BBS sample shows AES-256-GCM with the id as associated data.
-    - **Store contract.** Ids are 36 ASCII characters, safe as file names. `CreateAsync` never
-      overwrites and copies the record before its task completes. NetCrypto reads nothing back
-      from that buffer, so a store may seal it in place. `ReadAsync` returns a fresh array,
-      preferably pinned, which NetCrypto then owns, copies and wipes at once, or `null`. `DeleteAsync` destroys the record and
-      reports whether it existed. `InMemoryBbsHolderStateStore` is the reference store for tests
-      and development. It copies into pinned buffers and wipes them on delete and disposal.
-    - **Checks on read** (NFR-6.1). Every record read back is checked before use: the exact
-      length for its kind and profile, the magic, the version, the kind the reference names, the
-      embedded id, and that every scalar the native decoders read as a scalar is canonical
-      (below the BLS12-381 order `r`) and nonzero. Those scalars are both blinding factors and the
-      nym secret; the holder-binding secret is hashed, so any 32 bytes are valid. A failure is
-      `KeyStoreException(Unavailable)` with a fixed message naming the failed check.
-    - **Errors and order.** Arguments, then native availability (create and open only), then
-      the token, then the store. Store faults follow the `KeyInstanceSigner` classification:
-      `KeyStoreException` passes through as the same instance, `OperationCanceledException`
-      passes through only when the caller's token is cancelled, and anything else becomes
-      `KeyStoreException(Unavailable)` with the store's exception as `InnerException`. Once the
-      store accepts a create, the call returns its result and reports no cancellation. A create
-      that fails ambiguously may leave a record the caller never received a reference for.
-      Without the native holder-binding or pseudonym exports, create and open throw
-      `BbsUnavailableException` with the load error as `InnerException`. A native generation
-      failure is `CryptographicException`, as on the provider.
-
-**Acceptance criteria:**
-- [ ] BBS round-trip test passes on a platform with the native library: keygen → sign(3 messages) → verify(true) → DeriveProof(reveal indices {0,2}) → VerifyProof(true); tamper any revealed message → VerifyProof(false).
-- [ ] Blind BBS issuance validates the exact commitment and reproduces the signature in draft-05
-  §10.1.4.4. The native primitive verifies the published §10.1.5.4 proof. The narrower one-secret
-  holder profile passes issuer-by-reference and presentation tests through the public API.
-- [ ] Per Verifier Linkability draft-05 SHA-256 fixture nymSignature003 reproduces the issuer
-  signature through public `SignPseudonym` and the signature and finalized scalar through the
-  deployed ABI. Presentation derives the published pseudonym for the same nym and context.
-  The zkryptium primitive verifies nymProof004, whose five committed messages and three
-  committed disclosures are outside both exported profiles. Both supported profiles exercise
-  public provider and key-store round trips. For the single hidden holder message, each of the
-  ABI and primitive verifies the other's presentation and derives the same pseudonym for
-  matching contributions and context.
-- [ ] **Durable holder state (issue #141).** In one process a holder creates both secrets and the
-  issuances through the custody service over a store on disk. The issuer signs by key-store
-  reference, and the holder verifies on receipt. A second `dotnet` process reopens the state from
-  the references and public data alone, derives a holder-binding presentation and both pseudonym
-  presentations, and verifies them. The pseudonyms equal those from the first process. The second
-  process rejects another holder secret, another holder's issuance, a missing or wrong
-  holder-binding reference on a pseudonym issuance, and, after deletion, the deleted state. A
-  sibling issuance under the right secret fails receipt and proof verification. A control run
-  with the public data but no records fails. Committed v1 records (`bbs-holder-state-v1.json`,
-  this implementation's own bytes, not published ones) still open, verify and present the
-  recorded pseudonyms. Each read check rejects exactly its own corruption, and every buffer
-  handed to or returned by the store is wiped.
-- [ ] Keygen fixture test: deterministic IKM from draft-irtf-cfrg-bbs-signatures-10 BLS12-381-SHA-256 test fixtures produces the fixture's expected SK/PK through the FFI (proves the wrapped zkryptium build matches draft-10; cite the fixture used in the test).
-- [ ] **Published signing and proof fixtures (issue #44).** For BLS12-381-SHA-256, public `Sign` reproduces and `Verify` accepts the exact draft-10 §8.4.4.1–2 and Appendix D.2.1.1 signatures, including the empty signature header in D.2.1.1. `Verify` returns `false` for all six negative verification cases in D.2.1.2–7. `VerifyProof` accepts the proof bytes in §8.4.5.1–3 and D.2.2.1–2 with their disclosed messages, indices and headers, including the empty signature header in D.2.2.1 and the empty presentation header in D.2.2.2. For each valid fixture, its verifier returns `false` for a malformed point encoding and for a separate one-byte scalar change. The API tests and `tools/bbs-cross-check` share the published octets in `tests/NetCrypto.Tests/Crypto/Vectors/bbs-draft10-sha256.json`.
-- [ ] Size invariants asserted: SK 32, PK 96, signature 80 bytes.
-- [ ] **Proof buffer sizing.** `DeriveProof` sizes its managed output buffer from an **upper bound derived from the total message count**, not a hand-derived formula, and takes the true length from the FFI's written-back `proof_out_len`. A formula transcribed from a comment is not acceptable: the BLS12-381-SHA-256 proof is `272 + 32·undisclosed`, and an earlier `144 + 32·(undisclosed+1)` under a 512-byte floor stayed green for small reveals while throwing `CryptographicException` at ≥8 undisclosed messages. Sizing off an upper bound is also robust to spec and library drift.
-- [ ] **Large-end regression.** A test at the *large* end of the parameter space — ≥10 messages revealing 1 — proves the buffer holds. Happy-path small cases (3 messages, reveal 2) cannot detect a shortfall masked by a floor.
-- [ ] With the native library absent (test by running the managed test assembly with no `runtimes/` payload — CI job, FR-22): `IsAvailable == false`; each of the five operations throws `BbsUnavailableException` with non-null `InnerException`; every non-BBS test in the suite still passes.
-- [ ] `new DefaultBbsCryptoProvider((BbsCiphersuite)1)` throws `NotSupportedException`.
-- [ ] **Empty shapes (issue #33).** With the native library present: `Sign(sk, [])` returns 80 bytes that `Verify(pk, sig, [])` accepts, with and without a header, and rejects for one empty message, another header, another key; `DeriveProof(…, revealedIndices: [])` over L ∈ {0, 1, 2, 10, 64, 256} messages returns exactly `272 + 32·L` bytes that `VerifyProof(pk, proof, [], [])` accepts, and rejects for another presentation header, another header, another key, an altered byte, a claimed message, and a proof cut or extended by whole scalars. The L-sweep is the **large-end regression for the maximum proof**: the reveal-one case below leaves one scalar of slack, so a buffer of `272 + 32·(L − 1)` passes it and must fail here.
-- [ ] **Empty shapes are checked against a second implementation, because the draft has no fixture for them** — every draft-10 signature fixture has ≥ 1 message and every proof fixture ≥ 1 disclosed index (§8.4.4, §8.4.5, Appendix D.2), as does the fixture set the draft is generated from. `tests/NetCrypto.Tests/Crypto/Vectors/bbs-empty-shapes.json` holds the output of `@digitalbazaar/bbs-signatures` (version and command in the file's `provenance`) for the draft-10 §8.4.1 key pair: zero-message signatures with and without a header, and proofs revealing nothing over 0, 1 and 10 messages. The suite asserts, on all three OS legs: `Sign` is **byte-equal** to that implementation's signature; `Verify` and `VerifyProof` accept its signatures and proofs and reject them once altered; `DeriveProof` over its signature verifies. These vectors are cross-implementation bytes, **not** published IETF bytes, and test names say so. The reverse direction — the second implementation verifying what NetCrypto signs and derives — is run by `tools/bbs-cross-check` (below), not by CI.
-- [ ] **`tools/bbs-cross-check`** is a development-only Node tool: dependencies pinned by a committed `package-lock.json` with integrity hashes and installed with `npm ci --ignore-scripts`; `node_modules/` is git-ignored. It (1) qualifies the second implementation against draft-10 published bytes (§8.4.1 public key, §8.4.4.1 and §8.4.4.2 signatures, §8.4.5.1–3 proofs), (2) regenerates or checks the vector file, and (3) runs the BBS sample with `--interop-output` and verifies NetCrypto's fresh signatures and proofs. **Nothing in `NetCrypto.sln`, `build.yml`, the samples loop, the API coverage check or the package depends on it or on Node.** Re-run it when the zkryptium version or the FFI crate's sign/proof path changes.
-- [ ] **Null message elements (issue #43).** At the first null element, the provider throws
-  `ArgumentException` naming `revealedMessages` in `VerifyProof` and `messages` in
-  `Sign`, `Verify`, and `DeriveProof`. Tests assert the public name and the existing
-  validation order for both proof operations.
-- [ ] **Representable BBS list encodings (issues #43 and #50).** The default provider bounds
-  the encoded messages and indices by `Array.MaxLength`, including the count and length fields.
-  It rejects an oversized message or index list at the read of the first element that crosses
-  that limit. Nothing after that element is read, and no encoded buffer is allocated. Earlier
-  faults at that element keep their precedence: an exception from the caller's indexer, an
-  index out of range, and an index out of order are reported as before. The size is
-  checked last. An oversized encoding throws `ArgumentException` naming `revealedMessages` in
-  `VerifyProof`, `messages` in the other operations, or `revealedIndices` for the index list.
-  `DeriveProof` reports an oversized index list before reading any message. `VerifyProof`
-  reports it even when the counts differ, instead of returning `false`. With equal counts, the
-  message list is reported, because it is read first and is at least as long. Tests call
-  `Sign`, `Verify`, `DeriveProof` and `VerifyProof` and assert the exact exception type, the
-  public parameter, the read that crosses the limit, and acceptance of a list that ends exactly
-  at the limit. Message tests use the real limit, with one reused 1 MiB array. Index tests use
-  a lowered limit set through the test-only internal `MaxEncodedLength`, because at the real
-  limit an index list crosses only after a 2 GiB snapshot. A separate test pins the default to
-  `Array.MaxLength`. The index tests run at two limits: 164 bytes, and 167 bytes, which leaves
-  the same remainder modulo 4 as `Array.MaxLength`. Further tests cover a crossing at the first
-  element and show that the snapshot does not grow for the element that crosses. They also pin
-  the encoders' wire format byte for byte. Removing each guard fails a public crossing test.
-  Rejecting the exact limit fails the corresponding acceptance test. The separate
-  `MaxProofMessageCount` verification limit still applies.
-- [ ] **Lists are read once.** `default(ArraySegment<T>)` is an empty list for `Sign`, `Verify`, `DeriveProof` and `VerifyProof`; a list reporting `Count == 0` is empty whatever its enumerator would yield, and its enumerator and elements are never read; a list whose `Count` changes between reads is read at its first answer; `DeriveProof` discloses the index it validated when the list would answer differently on a second read; a negative `Count` throws `ArgumentException` naming `messages`, `revealedMessages` or `revealedIndices` as the case may be. For **each of the six list parameters** the suite counts one read of `Count`, one indexed read per element and no enumeration, and a list that shrinks after its first read is used as first read (with eight messages, so a proof buffer sized from a second read would be too small). A list claiming `int.MaxValue` elements and delivering none surfaces its own exception after allocating less than 1 MiB, in all six positions. Each fails with the single read reverted.
-- [ ] **A bad element stops the read.** Over consistent 100,000-element lists, a null message
-  at position *k* is rejected after exactly *k* + 1 element reads in `Sign`, `Verify`,
-  `DeriveProof` and `VerifyProof`. In `DeriveProof`, an out-of-range, repeated or descending
-  index at position *k* is rejected after *k* + 1 index reads and zero message-element reads.
-  These early rejections allocate less than 32 KiB. The claimed message count never sizes a
-  duplicate tracker. Tests exercise ascending and repeated indices through `int.MaxValue`
-  without allocating a message list of that size.
-- [ ] **Order is consistent across proof operations (#49).** A descending pair and an unsorted
-  triple throw `ArgumentException(revealedIndices)` during derivation and return `false` during
-  verification. The derivation diagnostic names the first invalid index, its position, and its
-  predecessor. Ascending inputs round-trip. The .NET test suite checks NetCrypto's behavior.
-  The development-only `tools/bbs-cross-check` run checks the same input shapes with Digital
-  Bazaar 3.1.0. It rejects an unsorted presentation of a valid proof and returns a proof from
-  unsorted derivation that fails verification in either order. The comparison between the two
-  implementations is recorded from those separate runs.
-- [ ] **Success ≠ validity is pinned for the empty shapes:** `DeriveProof` revealing nothing returns a proof for messages that were not signed, for the wrong message count, and under the wrong header or public key, and each such proof fails `VerifyProof`.
-- [ ] **Receipt and derivation checks (issue #52).** A decodable signature used with a changed
-  hidden message returns `false` from `Verify` and still derives a proof revealing two
-  messages. That proof fails `VerifyProof`. A normally issued signature whose scalar is set to
-  zero returns `false` from `Verify` and `DeriveProof` refuses to return a proof. So does a
-  signature the issuer makes with `e = 0`, which satisfies the verification equation, and so
-  does that signature's point with the scalar field set to `r`. The same construction with
-  `e = 1` verifies and derives a proof. With the check removed from `bbs_verify` alone, the
-  issuer-made case fails at its `Verify` assertion.
-- [ ] With the native library absent, the empty shapes behave as every other BBS call: `BbsUnavailableException` from all four operations (the removed argument checks ran after the availability check), `ArgumentNullException` for a null list.
-- [ ] Header binding (issue #2): `Sign(sk, msgs, header)` + `Verify(pk, sig, msgs, header)` round-trips for a non-empty header, and `Verify` returns `false` for a different header or the default empty header; `DeriveProof(..., presentationHeader, header)` + `VerifyProof(..., presentationHeader, header)` round-trips, and `VerifyProof` returns `false` when the `header` differs from the one bound at derive time (the header is committed by the proof); the `presentationHeader` and `header` are independently committed. The default empty-header behavior is unchanged for callers that omit it.
-- [ ] **Forged proofs are rejected (issue #51).** A test-only forger (`BbsProofForger`) builds, from the public key alone, proofs with `Abar = Bbar = Identity_G1` over (L, revealed) ∈ {(3, {0,2}), (1, {0}), (0, ∅), (5, ∅), (10, {3,7}), (4, {1})}, with and without header and presentation header, under a freshly generated key, the draft-10 §8.4.1 key and the identity key; `VerifyProof` returns `false` for each. The forger is pinned to draft-10 published bytes — `create_generators` = §8.4.3, `map_to_scalar` = §8.4.2, `calculate_domain` and `ProofChallengeCalculate` = §8.4.5.3 (recomputed from the published proof and trace) — and each forgery is shown, in the same run, to satisfy the draft-10 verification equations with the identity check left out, so a rejection is the identity check and not a broken forger. These pins run without the native library, on all four CI legs.
-- [ ] **Identity key and identity `A` (issue #51).** A signature under the identity public key, made without any secret (`A = B·e⁻¹`, shown to satisfy `A·e = B`), does not `Verify`; `DeriveProof` returns no proof for the identity key or for a signature whose `A` is the identity, failing exactly as it does for a key or signature that does not decode; an honest proof with `Abar`, `Bbar` or `D` replaced by the identity does not verify.
-- [ ] **Proven genuine against zkryptium 0.6.1.** With `Cargo.toml` and `Cargo.lock` restored to 0.6.1, the forged-proof, identity-key and identity-`A` `DeriveProof` tests fail at their assertions (the forgery verifies, a proof is returned) while the forger pins stay green.
-- [ ] **Revealed-index order (issue #51).** `VerifyProof` returns `true` for ascending indices and `false` for unsorted indices with messages in the same order (regression against zkryptium 0.9.0's pair sorting), for unsorted indices with messages in ascending order and for a repeated index (regressions against 0.6.1), and stops reading at the first index that is not above the previous one (two reads for a list out of order at its first pair); a `null` message is still reported as `ArgumentException` naming `revealedMessages` when the indices are out of order. Each fails with the check removed, on the zkryptium version it names.
-- [ ] **Proof length (issue #41).** For an ordinary proof (3 messages, reveal {0,2}), one revealing nothing over 3 messages, and the 272-byte proof over no message, the untouched proof verifies and the same proof with each of 1 to 31 bytes appended returns `false`, for a non-zero tail and for an all-zero one (a decoder that dropped only a zero remainder passes the non-zero cases). Proven genuine against zkryptium 0.6.1: with `Cargo.toml` and `Cargo.lock` restored to 0.6.1 (the loaded library's strings checked, and its hash to show which file the tests loaded), all 186 cases fail at the `false` assertion, and none at the check that the untouched proof verifies.
-- [ ] **Bounded proof verification (issue #56).** A valid proof verifies with `MaxProofMessageCount` equal to its message count and returns `false` one below it, for (L, revealed) ∈ {(3, {0,2}), (3, ∅), (3, {0,1,2}), (10, {3,7}), (1, {0})} — so a bound counting only `U`, or only `R`, fails one of them; the 272-byte proof over no message verifies at `0`; `int.MaxValue` and `int.MaxValue − 1` accept an ordinary proof. With the default limit, a proof padded to `U` = 10,002 (320 KB) and a 272-byte proof with 10,000 revealed messages each return `false` in under 250 ms, best of three after a warm-up (about 4.2 s each with the check removed); an over-limit proof of 32 KB or 320 KB allocates under 4 KiB of managed memory; beside an over-limit proof a `null` revealed message is still `ArgumentException` and a 95-byte key `ArgumentException(publicKey)`; with the native library absent an over-limit proof still throws `BbsUnavailableException`. The default is 4096 and equals `CapableInMemoryKeyStore.MaxBbsMessageCount`; negative values throw `ArgumentOutOfRangeException(value)`; a configured instance registered before `AddNetCrypto()` keeps its limit. Proven genuine: with the check removed the boundary and timing tests fail at their assertions; computed in `int`, the `int.MaxValue` test fails; checked before the list reads, the `null`-message test fails.
-- [ ] **Five release targets build against zkryptium 0.9.0** on the pinned toolchain (FR-21's targets), and the upgrade changes no pinned output: the §8.4.1 KeyGen fixture, `bbs-empty-shapes.json` and `tools/bbs-cross-check` all pass unchanged.
+Removed in 3.0.0 (issue #151) with everything it specified. The number is not reused.
 
 ### FR-6 — Key generation
 
-Migrate `DefaultKeyGenerator` verbatim: `Generate`/`FromPrivateKey`/`FromPublicKey` for all 8 key types (incl. secp256k1 33-byte compressed public keys, BLS G1 48-byte / G2 96-byte compressed), `DeriveX25519FromEd25519`, `DeriveX25519PublicKeyFromEd25519` (birational map, 32-byte input validation with the existing `ArgumentException` message).
+Migrate `DefaultKeyGenerator` verbatim: `Generate`/`FromPrivateKey`/`FromPublicKey` for all 6 key types (incl. secp256k1 33-byte compressed public keys), `DeriveX25519FromEd25519`, `DeriveX25519PublicKeyFromEd25519` (birational map, 32-byte input validation with the existing `ArgumentException` message).
 
 **Acceptance criteria:**
 - [ ] Migrated tests pass unmodified.
-- [ ] Per key type: `Generate(t)` → sign/verify round-trip via `DefaultCryptoProvider` succeeds (BBS types via BLS sign/verify).
+- [ ] Per key type: `Generate(t)` → sign/verify round-trip via `DefaultCryptoProvider` succeeds.
 - [ ] Ed25519→X25519 derivation: key-pair path and public-only path produce the same X25519 public key for the same Ed25519 input; derived pair performs successful `KeyAgreement` against an independently generated X25519 pair.
 - [ ] `Generate` and `FromPrivateKey` throw `ArgumentException` naming `keyType` for a value outside the enum (issue #113). `FromPublicKey` names `publicKey` for every invalid input, an undefined key type included, as `IKeyGenerator` documents.
 - [ ] NIST EC public-key import through `FromPublicKey` requires compressed SEC1. An
   uncompressed input can be converted with `NormalizeToCompressed`, which checks both
   coordinates before encoding the validated point (FR-19, issue #129).
-- [ ] **BLS12-381 public-key import (issue #54).** `FromPublicKey(Bls12381G1 | Bls12381G2, …)` returns a
-  reference only for the canonical compressed encoding (48 / 96 bytes, draft-10 Appendix B.2) of a point
-  in the prime-order subgroup other than the identity — draft-irtf-cfrg-bbs-signatures-10 §4.2.4.6
-  `octets_to_pubkey` and `KeyValidate` in draft-irtf-cfrg-bls-signature-05 §2.5. Anything else is
-  `ArgumentException(publicKey)`, naming the failed step. `KeyTypeExtensions.IsValidEcPoint` applies the same
-  rule to the BLS types (`false`; `null` is `false`), and FR-8's `ExtractPublicKey` applies it to BLS JWKs.
-  The check runs in blst through Nethermind.Crypto.Bls — never the zkryptium FFI — so it behaves the same in
-  the BBS-absent mode, and its tests run on all four CI legs. All three entry points require
-  a working blst once a BLS key reaches native validation (see NFR-3). Covered: the §8.4.1 public key, BP1, BP2 and the
-  §7.2.2 P1 accepted; the identity; off-curve, outside-the-subgroup and non-canonical encodings (compression
-  flag clear; flags 0x20/0x60/0xE0; infinity flag with any other bit set; a coordinate ≥ p) refused, each with
-  a zero fill and a varied fill where both apply. "Off the curve" and "outside the subgroup" are re-checked
-  without the validator: `BigInteger` arithmetic for whether x³ + b is a square, and `[r]·P ≠ O` with blst's
-  generic scalar multiplication. blst decodes a private copy of the key, never the caller's memory: a caller
-  buffer that changes during the call cannot make it read past the key (regression test races the
-  compression flag). Object initializers of `PublicKeyReference`, `KeyPair` and `StoredKeyInfo`
-  remain unvalidated data carriers; other unvalidated import and conversion paths are #59 (NetCrypto),
-  dataproofs-dotnet#76 and net-did#152.
 
 ### FR-7 — Signing and key-store abstractions
 
@@ -729,24 +307,24 @@ implements this interface's, and its other alias-only members belong to no inter
 - `IKeyStoreCapabilityProvider` — `GetCapabilitiesAsync(ct)`.
 - `KeyStoreCapabilitySet(Revision, Capabilities)` + `KeyStoreCapability(KeyType, Operation,
   Algorithm?, MaxInputBytes)` + `enum KeyStoreOperation { Generate, Import, Sign, KeyAgreement,
-  BbsSign, SignDigest }` (`SignDigest` appended in 2.0.0, issue #117, so the earlier values keep
-  their numbers). `KeyStoreCapabilitySet.Find(keyType, operation, algorithm)` is the
+  SignDigest }` (`SignDigest` was added in 2.0.0, issue #117, as 5, and keeps that number. 3.0.0
+  removed the operations that held 4, 6 and 7, issue #151. Those numbers are not reused, so a new
+  operation starts at 8). `KeyStoreCapabilitySet.Find(keyType, operation, algorithm)` is the
   validate-then-act lookup.
 - Identity value types, each a validating `readonly record struct` over a string:
   `KeyStoreNamespaceId`, `KeyInstanceId`, `KeyOperationId`, `KeyStoreAlgorithmId`.
 - `KeyStoreAlgorithms` — the identifier table below.
 - Requests: `KeyGenerateRequest`, `KeyImportRequest`, `KeyDeleteRequest`, `KeySignRequest`,
-  `KeyBbsSignRequest`, `KeyAgreementRequest`, and (2.0.0, issue #117)
+  `KeyAgreementRequest`, and (2.0.0, issue #117)
   `KeySignDigestRequest(Alias, InstanceId, Digest32)`. Like `KeySignRequest`, it validates nothing
-  itself; the store validates every field at entry and names `request`. Two request records check
-  their enum property themselves (2.0.0, issue #78): `KeyGenerateRequest.KeyType` and
-  `KeyBbsPseudonymSignRequest.Profile` refuse a value outside their enum in the constructor and on the
-  `init` accessor, so the constructor, an object initializer and a `with` expression that sets the
-  property each throw an `ArgumentException`
+  itself; the store validates every field at entry and names `request`. `KeyGenerateRequest` checks
+  its enum property itself (2.0.0, issue #78): `KeyType` refuses a value outside the enum in the
+  constructor and on the `init` accessor, so the constructor, an object initializer and a `with`
+  expression that sets the property each throw an `ArgumentException`
   naming the property, and a refused `with` leaves its source unchanged. System.Text.Json builds
-  them through the constructor, so deserializing such a value throws that `ArgumentException`, not a
-  `JsonException`. They validate no other field, and keep their positional member order for
-  `ToString` and serialization. The reference store still checks both values at entry, naming
+  it through the constructor, so deserializing such a value throws that `ArgumentException`, not a
+  `JsonException`. It validates no other field, and keeps its positional member order for
+  `ToString` and serialization. The reference store still checks the value at entry, naming
   `request`, for a request built around the accessor.
 - Results and receipts: `KeyMutationResult(Info, Replayed)`, `KeyDeleteResult`, `enum KeyMutationKind`, abstract
   `KeyMutationOutcome` with the closed set `KeyGeneratedOutcome` / `KeyImportedOutcome` /
@@ -775,7 +353,7 @@ implements this interface's, and its other alias-only members belong to no inter
   Throttled, Unavailable, OutcomeUnknown }`, with `RetryAfter`.
 - `ICapableKeyStore : IKeyStoreCapabilityProvider` — `NamespaceId`, the three
   request-bearing mutations, `GetMutationOutcomeAsync`, `GetInfoAsync(alias, instanceId)`,
-  `SignAsync(KeySignRequest)`, `SignBbsAsync`, `DeriveSharedSecretAsync(KeyAgreementRequest)`,
+  `SignAsync(KeySignRequest)`, `DeriveSharedSecretAsync(KeyAgreementRequest)`,
   (2.0.0, issue #117) `SignDigestAsync(KeySignDigestRequest)`,
   `CreateSignerAsync(alias, instanceId, algorithm)` and `ListKeysAsync()`, and (2.0.0, issue #118)
   the alias-only `GetInfoAsync(alias)`. None has a default implementation.
@@ -802,8 +380,8 @@ implements this interface's, and its other alias-only members belong to no inter
   keeps the form it is given, so its `PublicKey` and `MultibasePublicKey` match the info. Its
   `MultibasePublicKey` encodes those bytes as given, as `StoredKeyInfo.MultibasePublicKey` does,
   so for an uncompressed key it is not the compressed-key multikey the multicodec table defines,
-  and not an interoperable Multikey or did:key value. For Ed25519 (32 bytes) and BLS12-381 G1/G2
-  (48/96 bytes) the length is all it checks. It snapshots all of it, the capability's
+  and not an interoperable Multikey or did:key value. For Ed25519 (32 bytes) the length is all it
+  checks. It snapshots all of it, the capability's
   `MaxInputBytes` included. See rule 11 for what it verifies.
 - `StoredKeyInfo` carries the key's `KeyInstanceId InstanceId`; value equality and hash include it.
   1.6.0 added it as an optional `KeyInstanceId?`, because infos from the alias-only members had no
@@ -821,9 +399,7 @@ this is what makes `EcdsaSignatureFormat` (FR-3) reachable for a key that never 
 | `es384-der` / `es384-p1363` | P384 | Sign | DER / 96-byte `R‖S` |
 | `es512-der` / `es512-p1363` | P521 | Sign | DER / 132-byte `R‖S` |
 | `es256k` | Secp256k1 | Sign | 64-byte compact `R‖S` — **no DER variant exists** |
-| `bls12381g1-basic` / `bls12381g2-basic` | Bls12381G1 / G2 | Sign | 96- / 48-byte BLS basic |
 | `ecdh-x25519`, `ecdh-p256`, `ecdh-p384`, `ecdh-p521` | resp. | KeyAgreement | raw Z (32/32/48/66) |
-| `bbs-bls12381-sha256` | Bls12381G2 | BbsSign | 80-byte BBS (draft-10) |
 
 A third-party store may advertise identifiers of its own — `KeyStoreAlgorithmId` is a string
 precisely so that it can — but must never reuse one of these for different observable bytes.
@@ -880,34 +456,17 @@ precisely so that it can — but must never reuse one of these for different obs
    recognized **replay destroys the material without reading it**, so the "never resubmit private
    material" rule holds even on the retry path. Import support is optional: a store that does not
    advertise `Import` never sees material.
-8. **BBS by reference.** `SignBbsAsync` performs draft-pinned BBS multi-message signing over
-   `(Messages, Header)` with the store-held BLS12-381 G2 key, composing `IBbsCryptoProvider`
-   internally and adding no protocol semantics. Advertised only where the backend can actually do
-   it (for the reference store, exactly when `IBbsCryptoProvider.IsAvailable`); basic BLS signing
-   is never advertised or accepted as BBS, and vice versa. An **empty `Messages` list is valid
-   input** (issue #33, FR-5 change 7): the signature covers `Header` alone, and every store that
-   advertises `BbsSign` must accept it rather than report an argument fault. With BBS not
-   advertised it gets the same `Unsupported` as any other BBS request. A provider that refuses
-   the empty list is out of contract; refusing it the way `DefaultBbsCryptoProvider` used to — an
-   `ArgumentException` naming its own `messages` parameter — surfaces as `Unavailable` with the
-   exception preserved, not as a fault of the caller, whose request was valid. (The general
-   mapping of rule 10 is unchanged: an argument fault naming `privateKey`, `data` or `publicKey`
-   is still reported against the request, and a `KeyStoreException` the provider throws itself
-   still passes through.)
+8. Removed in 3.0.0 with the operation it covered (issue #151). The other rules keep their numbers.
 9. **Bounds are finite.** Every capability carries a positive finite `MaxInputBytes` — `null` and
    `0` are not available to mean "unbounded". What it measures is per operation: alias UTF-8
-   length for Generate/Import, `Data` for Sign, `PeerPublicKey` for KeyAgreement, total
-   `Messages` + `Header` for BbsSign, and `Digest32` for SignDigest. A digest is always exactly
+   length for Generate/Import, `Data` for Sign, `PeerPublicKey` for KeyAgreement,
+   and `Digest32` for SignDigest. A digest is always exactly
    32 bytes, so the reference store advertises 32, and a digest of any other length is a
    parameter-named `ArgumentException` naming `request`. `KeyStoreCapability` refuses a SignDigest
    capability no store can honor (PR #125 review): one for a key type other than secp256k1 names
    `KeyType`, and one whose `MaxInputBytes` is not 32 names `MaxInputBytes`, at construction (key
    type first) and on the `init` accessors of `Operation`, `KeyType` and `MaxInputBytes`, where
-   the exception names the property being set. BBS additionally bounds the **message count** (the
-   reference store: 4096), because `Messages` is a caller-supplied list whose `Count` is
-   untrusted and a byte bound cannot limit a count of zero-byte messages — an absurd count must
-   fail as an argument fault, never as an `OutOfMemoryException` at the snapshot allocation. Zero
-   is not absurd (rule 8); a negative count is.
+   the exception names the property being set.
    Oversize input fails **before** backend work, as a parameter-named `ArgumentException` (NFR-3
    governs shape faults; the taxonomy governs backend conditions).
 10. **Errors are portable.** Routed operations surface `KeyStoreException` with the taxonomy
@@ -928,23 +487,10 @@ correct):
 11. **Produced output must speak for the advertised key.** Length is not identity. Before any
     signature reaches the caller, the store verifies it under the public key it itself advertises
     for that key instance, through a verifier **independent of the injected provider** — otherwise
-    a provider that forged the signature would also bless it. Failure is `Unavailable`. This
-    covers BBS too: the reference store advertises BBS only when both the configured producer and
-    its independent in-repo `DefaultBbsCryptoProvider` verifier are available. There is no
-    same-provider fallback: in the supported no-native mode, a third-party producer alone is not
-    enough for this integrity-promising surface to advertise BBS. The producing provider receives
-    a separate deep copy of every BBS message: `IReadOnlyList<byte[]>` protects only the outer
-    collection, so sharing its mutable elements would let the producer rewrite the verifier's
-    evidence. It receives a separate copy of the **header** too (issue #33): a read-only span
-    does not stop a provider writing to the array behind it, and over an empty message list the
-    header is the whole signed statement. The provider also gets its own temporary private-key
-    copy as specified by NFR-6.3. **What this covers is a provider that writes to the
-    buffers it was handed, and nothing more.** It does not cover a provider that computes its
-    way to memory it was not handed: the adversarial pass reached the store's own verification
-    snapshot from the handed header span with `Unsafe.Subtract` — no `unsafe` keyword, no
-    reflection — because the two arrays are allocated next to each other, and got a wrong
-    signature returned every time. No managed library can stop code that does address
-    arithmetic outside the buffers it was given; an injected provider is trusted not to.
+    a provider that forged the signature would also bless it. Failure is `Unavailable`. The
+    provider gets its own temporary private-key copy as specified by NFR-6.3. No managed library can
+    stop code that computes its way to memory it was not handed (`Unsafe.Subtract` needs no `unsafe`
+    keyword and no reflection); an injected provider is trusted not to.
     Pairs generated through `GenerateAsync(KeyGenerateRequest)` and imported through
     `ImportAsync(KeyImportRequest)` are likewise independently re-derived from their private half
     before commit; matching `KeyType` and public-key length alone cannot prove the halves belong
@@ -1045,7 +591,7 @@ receipt durability testable at all — over separate dictionaries both claims ar
 taxonomy it produces `Unsupported`, `IdempotencyConflict`, and `Unavailable`; it never produces
 `AccessDenied`, `Throttled`, or `OutcomeUnknown`, because it has no remote call to be denied,
 throttled, or lost and its commit is a single locked write. It advertises Generate and Import for
-an explicit list of the eight key types, not for every value of the enum, so a member appended to
+an explicit list of the six key types, not for every value of the enum, so a member appended to
 `KeyType` is `Unsupported` there until it is listed (issue #78, FR-1).
 
 Request-based digest signing (issue #117) reports every failure inside its producer as
@@ -1054,12 +600,12 @@ length its key type does not allow makes `CreateSignerAsync(alias, instanceId, a
 `Unavailable` rather than an argument fault, because no argument of the call is wrong. Generate and
 import check that length before they store a key, so this guards the store's own state.
 
-For request-based signing, BBS signing, and key agreement, the reference store reports
+For request-based signing and key agreement, the reference store reports
 stored-key length failures, provider argument faults naming `privateKey`, and provider-thrown
 `KeyStoreException` instances as `KeyStoreException(Unavailable)` with the original as
-`InnerException` and a null outer `RetryAfter`. Signing data, BBS messages, and BBS headers
-are bounded by the store before delegation. Provider argument faults naming these inputs also
-surface as `Unavailable`. A provider argument fault naming the agreement peer (`publicKey`)
+`InnerException` and a null outer `RetryAfter`. Signing data
+is bounded by the store before delegation. A provider argument fault naming it also
+surfaces as `Unavailable`. A provider argument fault naming the agreement peer (`publicKey`)
 surfaces as `ArgumentException(request)`. The reference store currently applies that same
 classification to any provider `CryptographicException` during agreement, since providers also
 use that exception for off-curve and low-order peer points. The ambiguity when the provider fails
@@ -1140,7 +686,7 @@ the key. A throwing clock left that delete with no receipt, and a retry reported
 `Deleted = false` for an operation that did delete. Import read the clock after acceptance, so a
 throwing clock spent the material of a call that stored nothing.
 
-The clock's exceptions are classified the way the request-based signing, BBS signing and
+The clock's exceptions are classified the way the request-based signing and
 agreement paths classify a provider's (#46):
 
 | What the clock throws | Reported as |
@@ -1167,9 +713,9 @@ the token again once the clock returns, at the last point before acceptance (see
 the reference store"). Every other member checks the token after the checks
 the store makes on the call itself. That covers discovery, `GetMutationOutcomeAsync`, both
 `GetInfoAsync` overloads, `ListKeysAsync`, `SignAsync`, `SignDigestAsync(KeySignDigestRequest)`,
-`SignBbsAsync`, `DeriveSharedSecretAsync` and `CreateSignerAsync(alias, instanceId, algorithm)`.
+`DeriveSharedSecretAsync` and `CreateSignerAsync(alias, instanceId, algorithm)`.
 The store's own checks are arguments, store disposal, algorithm,
-capability, and `MaxInputBytes`, which for BBS means the whole message list. The token check
+capability, and `MaxInputBytes`. The token check
 comes before the store copies the input for the provider, reads a stored key, generates a key
 or invokes a provider. So an already-cancelled call returns without waiting for the backend
 lock. At that check a disposed backend is reported before the cancellation, as on the mutation
@@ -1196,8 +742,7 @@ rule 10 also applies (to the digest producer too): a provider's own `OperationCa
 the caller's token really was cancelled.
 
 **Boundary — what this deliberately does not add:** no export operation anywhere; no KDF and no
-protocol semantics (`DeriveSharedSecretAsync` still returns raw Z; BBS keeps its draft-pinned
-meaning); no router/profile/policy machinery — which store handles which key is downstream
+protocol semantics (`DeriveSharedSecretAsync` still returns raw Z); no router/profile/policy machinery — which store handles which key is downstream
 composition. A paged `ListKeysAsync` is out of scope and tracked separately.
 
 **Acceptance criteria:**
@@ -1224,7 +769,7 @@ composition. A paged `ListKeysAsync` is out of scope and tracked separately.
   bytes (reflection assertion over the public surface).
 - [ ] Cancellation before acceptance → `OperationCanceledException` with **no key and no
   receipt**; an import cancelled before acceptance leaves the material usable.
-- [ ] A token cancelled before the call makes `SignAsync`, `SignBbsAsync`,
+- [ ] A token cancelled before the call makes `SignAsync`,
   `DeriveSharedSecretAsync`, both `GetInfoAsync` overloads and `GetMutationOutcomeAsync` throw
   `OperationCanceledException`, and makes each request-based mutation throw the caller's
   cancellation with no effect: nothing generated, import material unread, no key removed or
@@ -1379,7 +924,7 @@ composition. A paged `ListKeysAsync` is out of scope and tracked separately.
     `ObjectDisposedException` through the signer, with or without a cancelled token; a live store
     with a cancelled token gives `OperationCanceledException`.
   - `CreateSignerAsync` faults: a null, empty, control-character, unpaired-surrogate or over-long
-    alias names `alias`; `default` ids name `instanceId` and `algorithm`; an ECDH, BBS, unknown or
+    alias names `alias`; `default` ids name `instanceId` and `algorithm`; an ECDH, unknown or
     wrong-case id, and an id for another key type, are `Unsupported`; an unknown alias, stale
     instance or other namespace is `KeyNotFoundException`; a stored key whose public key is not a
     valid point (`0x04` and 64 zero bytes) is `Unavailable`, with the
@@ -1401,7 +946,7 @@ composition. A paged `ListKeysAsync` is out of scope and tracked separately.
     encodings of the same point are accepted; and for P-384 and P-521 a hybrid encoding of either
     parity, Y off the curve, a compressed X with no point, the point at infinity `0x00`, `0x04`
     with zero coordinates, and a compressed or uncompressed key with a trailing byte. It names
-    `capability` for `null`, a `Sign` capability whose id is for another key type, an ECDH or BBS id presented as
+    `capability` for `null`, a `Sign` capability whose id is for another key type, an ECDH id presented as
     `Sign`, an unknown or wrong-case id, a capability for another key type, a non-`Sign`
     capability, and a `Sign` id under another operation. It does not call the store. It accepts
     the uncompressed form of the key the store holds, and signs on both paths. An info naming a
@@ -1477,24 +1022,9 @@ composition. A paged `ListKeysAsync` is out of scope and tracked separately.
     mismatched or zero-scalar pair, a malformed stored public key) keep their tests by planting
     the entry in the backend.
   - Each test fails under an isolating mutant.
-- [ ] `MaxInputBytes + 1` on sign, agreement, and BBS fails before the provider is called
+- [ ] `MaxInputBytes + 1` on sign and agreement fails before the provider is called
   (asserted with a counting provider); exactly `MaxInputBytes` is accepted.
-- [ ] BBS: store-held signature verifies under `IBbsCryptoProvider.Verify` with the same header
-  and fails with a different one; `BbsSign` advertised iff `IsAvailable`; the BBS-absent path
-  refuses with `Unsupported` without calling the provider.
-- [ ] BBS with an empty message list (issue #33): the store-held signature is 80 bytes and
-  verifies over no messages with the same header, with and without a header; the provider is
-  handed an empty list exactly once and the list's elements are never read; the header alone
-  still counts against `MaxInputBytes`; with BBS not advertised the request is `Unsupported`,
-  not a parameter fault. The return path holds for the empty shape: a provider that refuses the
-  empty list, returns `null` or a length other than 80, signs some other list, or returns a
-  genuine zero-message signature under another key or over another header is rejected as
-  `Unavailable` — and a provider that signs nothing in answer to a request that had messages is
-  rejected the same way. So is a provider that **writes to the header buffer it was handed** and
-  signs its rewrite, with or without messages (it verified, and was returned, before the provider
-  got a header copy of its own). A header of exactly `MaxInputBytes` with no messages is signed;
-  a `Count` of `-1` is a parameter fault.
-- [ ] Adversarial wrap: no `NBitcoin`/NSec/Nethermind/native/platform exception type escapes any
+- [ ] Adversarial wrap: no `NBitcoin`/NSec/native/platform exception type escapes any
   `ICapableKeyStore` member; a wrongly-sized or retained-and-later-mutated provider result cannot
   reach the caller (NFR-6).
 - [ ] NFR-3 across the new surface in all three families, including the `default(T)` hole and
@@ -1502,15 +1032,11 @@ composition. A paged `ListKeysAsync` is out of scope and tracked separately.
   parameter name. A `with` expression must not be able to install a value the constructor would
   have rejected — validation lives on the `init` accessor, not in a property initializer, because
   `with` skips the latter.
-- [ ] A signature made under a *different* key, and a well-formed-but-meaningless DER or BBS
+- [ ] A signature made under a *different* key, and a well-formed-but-meaningless DER
   signature, are rejected; a provider that also lies in `Verify` cannot bless its own forgery.
 - [ ] An unpaired-surrogate alias or identifier is refused with a parameter name, and cannot
   replay a mutation issued under a different one; a well-formed surrogate pair still works.
-- [ ] A `Messages` list whose enumerator and indexer disagree cannot sign past `MaxInputBytes`
-  (asserted with a counting provider); one reporting an absurd `Count` (negative or
-  `int.MaxValue`) fails as a parameter fault before any allocation.
-- [ ] A BBS provider lying in **both** `Sign` and `Verify` cannot bless its own forgery (native
-  suite present); an import whose key generator fails with a backend type surfaces as
+- [ ] An import whose key generator fails with a backend type surfaces as
   `Unavailable`, never the raw type; `with { Operation = … }` cannot produce an inconsistent
   operation–algorithm pair.
 - [ ] An import whose public key does not belong to its private key is rejected before commit, and
@@ -1518,8 +1044,7 @@ composition. A paged `ListKeysAsync` is out of scope and tracked separately.
 - [ ] A provider that calls back into the store on the same thread is refused rather than allowed
   through the backend lock, and the nested mutation does not happen.
 - [ ] Each of the above fails with its guard reverted (the regression tests are proven genuine).
-- [ ] `samples/NetCrypto.Samples.CapableKeyStore` exits 0 both with and without the native BBS
-  library, and the FR-17 API coverage check passes.
+- [ ] `samples/NetCrypto.Samples.CapableKeyStore` exits 0, and the FR-17 API coverage check passes.
 
 ### FR-8 — JWK conversion
 
@@ -1529,12 +1054,11 @@ Migrate `JwkConverter` verbatim (`ToPublicJwk(KeyType, byte[])`, `ToPublicJwk(Ke
 - [ ] Migrated tests under `tests/NetDid.Core.Tests/Jwk/` pass unmodified.
 - [ ] Round-trip per supported key type: raw key → JWK → `ExtractPublicKey` → identical bytes + `KeyType`.
 - [ ] `ToPrivateJwk` includes `d`; `ToPublicJwk` output contains no private material (assert `D == null`).
-- [ ] **OKP encoding lengths (#59).** Ed25519 and X25519 require exactly 32 public-key bytes,
-  BLS12-381 G1 requires 48, and G2 requires 96. `ExtractPublicKey` throws
+- [ ] **OKP encoding lengths (#59).** Ed25519 and X25519 require exactly 32 public-key bytes.
+  `ExtractPublicKey` throws
   `ArgumentException(jwk)` for an `x` coordinate that decodes to the wrong length, including
   zero bytes. Raw and key-pair JWK conversions throw `ArgumentException(publicKey)` for a
-  wrong length. OKP conversion to JWK checks the length. BLS extraction also applies the point
-  checks below.
+  wrong length. OKP conversion to JWK checks the length.
 - [ ] **Private encoding lengths (#59).** `ToPrivateJwk` and its `KeyPair` convenience method
   require the raw private-key width for the pair's type. P-384 requires 48 bytes, P-521 requires
   66, and each other supported type requires 32. A wrong length throws
@@ -1566,10 +1090,6 @@ Migrate `JwkConverter` verbatim (`ToPublicJwk(KeyType, byte[])`, `ToPublicJwk(Ke
   write `x` and `y` at the curve's full coordinate width, including a coordinate whose first byte is
   `0x00`, so `ExtractPublicKey` accepts every JWK they write. Tests with fixed keys whose `x` or `y`
   starts with `0x00` cover all four curves and all six writers.
-- [ ] **BLS12-381 JWKs (issue #54):** for an OKP JWK with `crv` `BLS12381G1` or `BLS12381G2`, `ExtractPublicKey`
-  applies FR-6's BLS import rule to `x` and throws `ArgumentException(jwk)` for a wrong length, the identity, an
-  off-curve or outside-the-subgroup point, or a non-canonical encoding. (`ArgumentException`, not the EC
-  branch's `CryptographicException`, per NFR-3.)
 - [ ] **Parameter names for unsupported input (issue #113).** `ExtractPublicKey` throws
   `ArgumentException(jwk)` for a `kty` other than `OKP` or `EC` (case-sensitive, `null` included) and for a
   `crv` its `kty` does not support. The message names the supported values and does not repeat the JWK's `kty` or
@@ -1585,35 +1105,15 @@ Migrate `JwkConverter` verbatim (`ToPublicJwk(KeyType, byte[])`, `ToPublicJwk(Ke
 
 ### FR-9 — Dependency-injection registration
 
-New thin extension (modeled on `NetDid.Extensions.DependencyInjection`): `public static class ServiceCollectionExtensions { public static IServiceCollection AddNetCrypto(this IServiceCollection services); }` registering `ICryptoProvider → DefaultCryptoProvider`, `IBbsCryptoProvider → DefaultBbsCryptoProvider`, `IKeyGenerator → DefaultKeyGenerator` and (issue #32) `IRandomSource → DefaultRandomSource` as singletons, all via `TryAdd` so consumer registrations win (this is the Posture-1 swap seam — concept §5). The
-`IBbsHolderBindingProvider` service uses the final `IBbsCryptoProvider` resolved in the
-current scope unless the application registers a holder-binding service explicitly.
-Holder binding reports unavailable when the configured provider offers only plain BBS. `IRandomSource` is registered for the libraries built on NetCrypto; no NetCrypto type consumes it (FR-23 rule 1).
-`IBbsPseudonymCustody → BbsHolderStateCustody` is registered as transient over the `IBbsHolderStateStore`
-resolved in the current scope, and `IBbsHolderBindingCustody` resolves through the final
-`IBbsPseudonymCustody` registration (issue #141), through a non-owning view when that registration is
-disposable, so the container disposes it only by its own lifetime. NetCrypto registers no store, for the same reason it
-registers no key store. Without one, resolving custody throws the container's
-`InvalidOperationException`.
+New thin extension (modeled on `NetDid.Extensions.DependencyInjection`): `public static class ServiceCollectionExtensions { public static IServiceCollection AddNetCrypto(this IServiceCollection services); }` registering `ICryptoProvider → DefaultCryptoProvider`, `IKeyGenerator → DefaultKeyGenerator` and (issue #32) `IRandomSource → DefaultRandomSource` as singletons, all via `TryAdd` so consumer registrations win (this is the Posture-1 swap seam — concept §5). `IRandomSource` is registered for the libraries built on NetCrypto; no NetCrypto type consumes it (FR-23 rule 1).
 
 **Acceptance criteria:**
 - [ ] `AddNetCrypto()` then resolve: the provider interfaces yield their defaults.
-  Both BBS interfaces use the configured BBS provider, including a registration added
-  after `AddNetCrypto()` or a replacement. Its proof limit applies through both interfaces.
-  The holder-binding service preserves the BBS provider's lifetime and disposal ownership.
-  A plain BBS provider remains usable through the inherited methods and reports holder
-  binding unavailable.
 - [ ] For each provider interface, register a consumer instance before `AddNetCrypto()`. Resolving that interface returns the consumer instance, and the consumer instance is the sole registration for that interface. Overriding a provider preserves the other defaults.
 - [ ] No key store is registered: neither `ICapableKeyStore` nor `CapableInMemoryKeyStore`
   resolves. Where private keys live is the application's decision, and the reference store is for
   tests and development; a silently registered in-memory default would lose every key at process
   exit. (Before 2.0.0 the same rule was stated for `IKeyStore`.)
-- [ ] Holder-state custody (issue #141) resolves over a store registered before or after
-  `AddNetCrypto()`, follows a scoped store, and never disposes it. An explicit registration of either
-  custody interface wins, and `IBbsHolderBindingCustody` resolves through an explicit `IBbsPseudonymCustody`:
-  to that instance, or for a disposable one to a non-owning view that is not itself an `IBbsPseudonymCustody`.
-  Without a store, resolution throws. No `IBbsHolderStateStore` and no `InMemoryBbsHolderStateStore`
-  is registered.
 
 ---
 
@@ -1693,7 +1193,7 @@ that may never leave its store.
   `Secp256k1Recoverable.Sign` (RFC 6979), and `KeyInstanceSigner` returns what its store
   produced, so it is deterministic exactly when the store is, as `CapableInMemoryKeyStore` is.
   secp256k1-only in this library
-  (Ed25519/BLS have no recovery-id concept).
+  (Ed25519 has no recovery-id concept).
 - Implementations: `KeyPairSigner` (via a bounded stack snapshot, per FR-18) and
   `KeyInstanceSigner` (the `ISigner` that
   `ICapableKeyStore.CreateSignerAsync(alias, instanceId, algorithm)` returns pattern-matches to
@@ -1855,14 +1355,13 @@ Every public API is exemplified by simple, runnable programs under `samples/`, f
 
 **Structure and content rules:**
 
-1. Eleven standalone console projects, one per API area, named as in §1.1 (`NetCrypto.Samples.{Area}`). Mapping:
+1. Ten standalone console projects, one per API area, named as in §1.1 (`NetCrypto.Samples.{Area}`). Mapping:
    | Project | Demonstrates |
    |---|---|
-   | `Keys` | `KeyType`, `IKeyGenerator`/`DefaultKeyGenerator` (generate, from-private, from-public), `KeyPair`, `PublicKeyReference`, `MultibasePublicKey`, Ed25519→X25519 derivation (both forms), EC point validation and rejection of the BLS identity key |
+   | `Keys` | `KeyType`, `IKeyGenerator`/`DefaultKeyGenerator` (generate, from-private, from-public), `KeyPair`, `PublicKeyReference`, `MultibasePublicKey`, Ed25519→X25519 derivation (both forms), EC point validation |
    | `Signing` | `ICryptoProvider`/`DefaultCryptoProvider` sign/verify per key type; `EcdsaSignatureFormat` — same P-256 key producing DER and IEEE-P1363, and why JOSE needs the latter |
    | `Signers` | `ISigner`, `KeyPairSigner`; `CapableInMemoryKeyStore` as an `ICapableKeyStore`, `StoredKeyInfo` and its `InstanceId`, `GetInfoAsync(alias)`, `CreateSignerAsync(alias, instanceId, algorithm)` and a `KeyInstanceSigner` built directly, as a third-party store would — illustrating the "private key never leaves the store" pattern |
-   | `CapableKeyStore` | Capability discovery, namespace and key-instance identity, idempotent mutations, import, BBS signing by reference and portable errors |
-   | `Bbs` | Multi-message and header-only signatures, proofs with selective or empty disclosure, matching revealed messages to strictly ascending indices, bounding verification with `MaxProofMessageCount`, and handling an unavailable BBS library |
+   | `CapableKeyStore` | Capability discovery, namespace and key-instance identity, idempotent mutations, import and portable errors |
    | `KeyAgreement` | X25519 `KeyAgreement`, raw `DeriveSharedSecret` (X25519 + P-256), feeding `ConcatKdf` and `Hkdf` — two parties deriving the same key |
    | `Hashing` | `Hash` (SHA-256/384/512), `Keccak256`, including a comment-level warning that Keccak-256 ≠ SHA3-256 |
    | `EvmSigning` | `Secp256k1Recoverable` sign over a Keccak-256 digest, `RecoverPublicKey`, deriving an Ethereum address from the recovered key (usage illustration only — the `v`-encoding boundary note from FR-12 repeated in comments); the `IRecoverableDigestSigner`/`RecoverableSignature` abstraction over key-store-held keys (FR-12b) |
@@ -1871,15 +1370,14 @@ Every public API is exemplified by simple, runnable programs under `samples/`, f
    | `DependencyInjection` | `AddNetCrypto()`, resolving the interfaces, and overriding a default registration (the Posture-1 swap seam); resolving and replacing `IRandomSource`, and showing that key generation does not draw from the replacement (FR-23) |
 2. Each sample: a single `Program.cs` (top-level statements), target ≤ ~150 lines, every step commented in plain language explaining *why*, not just *what*; `Console.WriteLine` output showing the result of each step; exit code 0 on success and non-zero on any failed expectation.
 3. Samples reference the `NetCrypto` project (ProjectReference in the solution) and **no** test framework (`xunit`, `NUnit`, `MSTest`, `FluentAssertions` are forbidden in `samples/`).
-4. `samples/README.md` indexes the eleven projects with a one-line description and a "start here" order.
-5. Samples are part of the solution and CI: built with `-warnaserror` and **executed** (each must exit 0) in `build.yml`; the BBS sample must exit 0 both with the native library present (full demo) and absent (prints the `IsAvailable == false` path and skips gracefully) — it demonstrates the supported BBS-absent mode rather than failing in it.
+4. `samples/README.md` indexes the ten projects with a one-line description and a "start here" order.
+5. Samples are part of the solution and CI: built with `-warnaserror` and **executed** (each must exit 0) in `build.yml`.
 
 **Acceptance criteria:**
-- [ ] All eleven projects exist, build with `-warnaserror`, and run to exit 0 in CI on all three OS legs.
+- [ ] All ten projects exist, build with `-warnaserror`, and run to exit 0 in CI on all three OS legs.
 - [ ] **Coverage check (mechanical):** a CI script reflects over the `NetCrypto` public API surface and verifies every public type name and every public method/property name appears in at least one `samples/**/*.cs` file; the script's exemption list is empty (or each entry carries a written justification in the script, reviewed by the maintainer). CI fails on uncovered members — this is what makes "every public API is exemplified" agent-verifiable.
 - [ ] `grep -rE "xunit|NUnit|MSTest|FluentAssertions" samples/` returns empty.
-- [ ] `samples/README.md` exists and indexes exactly the eleven projects.
-- [ ] The BBS sample run in the no-native CI leg (FR-20) exits 0 and prints the unavailable-mode path.
+- [ ] `samples/README.md` exists and indexes exactly the ten projects.
 
 ### FR-18 — Memory hygiene: deterministic zeroization of asymmetric key material (1.2.0, issue #17)
 
@@ -1917,16 +1415,13 @@ extends the FR-1/FR-7 surface of `KeyPair`, the reference key store, and `KeyPai
 5. **Generator/provider intermediates wiped in `finally`:** the Ed25519 expanded scalar and
    clamped X25519 scalar in `DeriveX25519FromEd25519` (stack-allocated and cleared), exported
    NSec private blobs, `ECParameters.D` after every platform import (`DefaultCryptoProvider`
-   sign/ECDH and generator restore paths), secp256k1 stack buffers, the BLS IKM and `ToBendian()`
-   scalar copies, and `JwkConverter.ToPrivateJwk`'s transient clone. secp256k1 generation,
+   sign/ECDH and generator restore paths), secp256k1 stack buffers, and `JwkConverter.ToPrivateJwk`'s transient clone. secp256k1 generation,
    restoration, and both signing paths dispose the temporary NBitcoin `ECPrivKey` on exit
    to wipe the scalar it owns. The pinned NBitcoin.Secp256k1 4.0.0 leaves two complete
    copies of the private key in uncleared backend-owned managed hash buffers after every
    successful ordinary or recoverable signing operation. The external review also observed
    this in 4.0.1 and 4.0.5. Backend buffer cleanup is tracked in [#107](https://github.com/OpaqAI/crypto-dotnet/issues/107).
-   BLS generation, restoration and signing also wipe the caller-backed, stack-allocated
-   storage of the Nethermind `SecretKey`.
-   Both groups derive the public point directly from that secret key using blst. The EC scalar range check
+   The EC scalar range check
    compares fixed-length big-endian bytes instead of materializing the scalar in an unwipeable
    `BigInteger`.
 6. **Interrupt-safe wipes (2.0.0, issue #122).** `Monitor.Enter` throws
@@ -1950,14 +1445,6 @@ extends the FR-1/FR-7 surface of `KeyPair`, the reference key store, and `KeyPai
    store's generate or import retiring a pair its key generator returned and still holds. A
    backend disposed on the thread that already holds its lock, by injected code a store runs under
    it, does not wait for that lock.
-7. **Durable holder state (2.0.0, issue #141).** `BbsHolderStateCustody` writes each record into a
-   pinned buffer and wipes it once the store's call completes, on success and on failure. It copies
-   each array the store returns into a pinned buffer of its own, wipes the store's array at once,
-   and wipes its own copy on every path. A stored commitment owns pinned copies of its secrets and
-   wipes them on disposal, including a handle the store refused before the caller received it.
-   `InMemoryBbsHolderStateStore` keeps pinned copies, wipes a record on delete, and wipes all of
-   them on disposal without letting an interrupt skip it (rule 6). Copies a store makes of its own
-   are outside NetCrypto's control.
 
 **Honesty rule (docs):** managed-memory zeroization is best-effort — JIT spills, caller-held
 clones, and strings (JWK `d`) are outside the library's control; the XML docs of `KeyPair`,
@@ -2042,7 +1529,7 @@ had no public entry point, forcing the consumer into a direct `NBitcoin.Secp256k
   Other encodings, including compressed input and the one-byte SEC1 infinity encoding, pass
   through as the caller's original array. Strict import and decompression reject the infinity
   encoding (issue #129).
-- [ ] For Ed25519, X25519, BLS12-381 G1 and G2, which have no SEC1 point, `NormalizeToCompressed`
+- [ ] For Ed25519 and X25519, which have no SEC1 point, `NormalizeToCompressed`
   returns the caller's array and `EcPointValidator.EnsureOnCurve` does nothing, as before. For a key
   type outside the enum, both throw `ArgumentException(keyType)`, as `ToUncompressed` does;
   `NormalizeToCompressed` checks `publicKey` for `null` first (issue #78, FR-1).
@@ -2073,7 +1560,7 @@ had no public entry point, forcing the consumer into a direct `NBitcoin.Secp256k
 ### FR-23 — Random-byte source (`IRandomSource`, issue #32)
 
 **New.** Libraries built on NetCrypto draw random values of their own — SD-JWT salts, JWE
-IVs, BBS presentation headers, challenges. Before this FR each of them bound to the BCL
+IVs, challenges. Before this FR each of them bound to the BCL
 `RandomNumberGenerator` behind a seam of its own, against concept §1 ("no domain library ever
 binds directly to … the .NET base class library") and, for credentials-dotnet, as a recorded
 deviation from its own PRD. This FR gives them one abstraction in the foundation and the stack
@@ -2096,14 +1583,14 @@ Windows, OpenSSL on Linux, CommonCrypto on macOS.
 
 1. **Key generation always draws from the platform CSPRNG, never from an injectable source.**
    Apart from the `GetBytes` helper, no NetCrypto member takes or holds an `IRandomSource`.
-   `DefaultKeyGenerator`'s two managed draws (the secp256k1 scalar and the BLS12-381 IKM) go
+   `DefaultKeyGenerator`'s one managed draw (the secp256k1 scalar) goes
    through a `DefaultRandomSource` fixed in the class; the other five key types are generated
    inside the backends (NSec draws the Ed25519/X25519 seed from the BCL generator itself; the
    platform's elliptic-curve implementation generates P-256/P-384/P-521 keys). Replacing the
-   `IRandomSource` registration therefore changes nothing about NetCrypto's key generation,
-   ECDSA signing nonces, or BBS proof randomness. Reasons: an injectable generator on a
+   `IRandomSource` registration therefore changes nothing about NetCrypto's key generation
+   or ECDSA signing nonces. Reasons: an injectable generator on a
    key-generation path can weaken every key silently and its output cannot be validated
-   (rule 3); and it would govern three of the eight key types while appearing to govern all of
+   (rule 3); and it would govern one of the six key types while appearing to govern all of
    them. The supported ways to get a chosen key are `IKeyGenerator.FromPrivateKey` (a specific
    key) and `ICapableKeyStore.GenerateAsync` (a key generated inside a custody boundary).
    As shipped: `DefaultKeyGenerator` has no field that can be reassigned and a single
@@ -2213,9 +1700,7 @@ Windows, OpenSSL on Linux, CommonCrypto on macOS.
   before `AddNetCrypto()`: two keys of every `KeyType` generated through the resolved
   `IKeyGenerator` differ; every signing-capable key signs; key agreement runs; a
   `CapableInMemoryKeyStore` built from the resolved services generates two different keys of every
-  type;
-  BBS signs and derives two different proofs (native library present) — and the source records
-  zero calls.
+  type — and the source records zero calls.
 - [ ] **Isolation, structural** (tripwires for the direct routes, not a proof — a source carried
   in an `object` field or a delegate is invisible to a signature scan):
   - over every type and member of the assembly, public or not, the only constructor or method
@@ -2232,21 +1717,21 @@ Windows, OpenSSL on Linux, CommonCrypto on macOS.
   nothing else; the only callers of `DefaultRandomSource.Fill` are in `DefaultKeyGenerator`; the
   only caller of `IRandomSource.Fill` is `RandomSourceExtensions.GetBytes`, and nothing in the
   assembly calls `GetBytes`; no method calls `System.Random`.
-- [ ] **The two draw methods, what they reference** (IL): `GenerateSecp256k1` and `GenerateBls`,
-  the callers of `DefaultRandomSource.Fill`, each call it from exactly one place and reference
-  only: three named members of `DefaultKeyGenerator` (the fixed source and the helpers
-  `BuildBlsKeyPair` and `CreateSecp256k1FromCandidates`), `DefaultRandomSource.Fill`, members of
-  the NBitcoin secp256k1 and Nethermind BLS namespaces, and span construction, conversion and
+- [ ] **The draw method, what it references** (IL): `GenerateSecp256k1`, the only caller of
+  `DefaultRandomSource.Fill`, calls it from exactly one place and references
+  only: two named members of `DefaultKeyGenerator` (the fixed source and the helper
+  `CreateSecp256k1FromCandidates`), `DefaultRandomSource.Fill`, members of
+  the NBitcoin secp256k1 namespace, and span construction, conversion and
   `Clear`. This catches a draw method that reaches for another source of bytes (a GUID, a
-  timestamp, a hash code, reflection, `dynamic`). It does **not** constrain the helpers those
-  methods call, which backend members are used, arithmetic, or whether any of it is used
+  timestamp, a hash code, reflection, `dynamic`). It does **not** constrain the helper the
+  method calls, which backend members are used, arithmetic, or whether any of it is used
   correctly.
-- [ ] **The two draw methods, their shape** (IL): neither contains a backward branch (no loop), an
-  exception clause other than `finally` (no catch or filter), or an array instruction. In
-  `GenerateSecp256k1` there is exactly one draw and one call to `CreateSecp256k1FromCandidates`,
+- [ ] **The draw method, its shape** (IL): it contains no backward branch (no loop), no
+  exception clause other than `finally` (no catch or filter), and no array instruction.
+  There is exactly one draw and one call to `CreateSecp256k1FromCandidates`,
   and both lie inside the `try` of the `finally` that clears the candidates. This is what holds
   "one draw, no retry, a failure is never turned into a key" at the level of `Generate`; the
-  helpers are not held to a shape.
+  helper is not held to a shape.
 - [ ] **secp256k1 candidates** (deterministic, through `CreateSecp256k1FromCandidates` with chosen
   bytes): a rejected scalar — zero, the group order `n`, `n + 1`, `2^256 − 1` — followed by a
   valid one yields the valid one's key; the first valid candidate is used, not a later one; `1`
@@ -2261,8 +1746,7 @@ Windows, OpenSSL on Linux, CommonCrypto on macOS.
   the sixteen candidates `Generate` fills with random bytes: that rests on its single whole-buffer
   call to the source.
 - [ ] `AddNetCrypto()` on an empty collection registers the default providers by
-  implementation type as singletons. The holder-binding service resolves the configured
-  BBS provider in the current scope. See FR-9 for the consumer registration acceptance criteria.
+  implementation type as singletons. See FR-9 for the consumer registration acceptance criteria.
 - [ ] No file under `samples/` references `RandomNumberGenerator` (a review-time `grep`; no test).
 - [ ] **No swappable code on the key-generation path** (IL, following every call the
   generator's `Generate*` methods make inside the assembly): none of the code reached invokes a
@@ -2270,10 +1754,10 @@ Windows, OpenSSL on Linux, CommonCrypto on macOS.
   reads a static field that can be reassigned. This is what catches a hook that lives in another
   class, or one that only takes effect after some number of draws.
 - [ ] **Key space:** for every `KeyType`, every byte position of the private key varies across
-  128 generated keys; 1,500 generated keys are all distinct for each of secp256k1, BLS12-381 G1
-  and BLS12-381 G2. (This shows a missing draw or one of 16 bits or fewer. No test here shows a
+  128 generated keys; 1,500 generated secp256k1 keys are all
+  distinct. (This shows a missing draw or one of 16 bits or fewer. No test here shows a
   larger shortfall: a key drawn from 24 or 32 bits passes.)
-- [ ] No NSec/NBitcoin/Nethermind type in the new signatures (NFR-1); declared in
+- [ ] No NSec/NBitcoin type in the new signatures (NFR-1); declared in
   `PublicAPI.Unshipped.txt` (additive; semver minor).
 - [ ] The `Encryption` and `DependencyInjection` samples call the API on an `IRandomSource`-typed
   value (FR-17). The coverage script's substring match is satisfied by unrelated text for `Fill`
@@ -2285,7 +1769,7 @@ Windows, OpenSSL on Linux, CommonCrypto on macOS.
 
 ### NFR-1 — Public API hygiene (backend isolation)
 
-No type from `NSec.*`, `NBitcoin.*`, `Nethermind.*`, or `NetCrypto.Native` in any public signature. (`Microsoft.IdentityModel.Tokens.JsonWebKey` and `NetCid` types are the sanctioned exceptions.)
+No type from `NSec.*` or `NBitcoin.*` in any public signature. (`Microsoft.IdentityModel.Tokens.JsonWebKey` and `NetCid` types are the sanctioned exceptions.)
 
 **Acceptance criteria:**
 - [ ] Public API surface is captured with `Microsoft.CodeAnalysis.PublicApiAnalyzers` (`PublicAPI.Shipped.txt` committed); CI fails on undeclared surface changes.
@@ -2295,7 +1779,7 @@ No type from `NSec.*`, `NBitcoin.*`, `Nethermind.*`, or `NetCrypto.Native` in an
 Any JSON handling uses `System.Text.Json` (or `Microsoft.IdentityModel.Tokens` 8.x). **AC:** dependency-graph check from AC-1.
 
 ### NFR-3 — Input validation
-Every public method validates lengths/nulls and throws `ArgumentException`/`ArgumentNullException` with the parameter name before any crypto operation. An `ArgumentException` for a value the method does not support, such as a key type the operation cannot use, a JWK `kty` or `crv`, or an unknown multicodec, also names a parameter; its `ParamName` is never `null` (issue #113). A wrong-length raw key/scalar handed to a backend (NSec, Nethermind BLS, platform EC import) must surface as a **parameter-named `ArgumentException`**, never a leaked backend type; the fuzz-lite suite carries **no** "known deviation" allow-list, and any non-contract exception fails it rather than being pinned.
+Every public method validates lengths/nulls and throws `ArgumentException`/`ArgumentNullException` with the parameter name before any crypto operation. An `ArgumentException` for a value the method does not support, such as a key type the operation cannot use, a JWK `kty` or `crv`, or an unknown multicodec, also names a parameter; its `ParamName` is never `null` (issue #113). A wrong-length raw key/scalar handed to a backend (NSec, NBitcoin, platform EC import) must surface as a **parameter-named `ArgumentException`**, never a leaked backend type; the fuzz-lite suite carries **no** "known deviation" allow-list, and any non-contract exception fails it rather than being pinned.
 
 **Caller text in exception messages (issue #139).** A message NetCrypto builds never repeats
 caller-supplied text that the method has not matched against a supported name or validated. An
@@ -2318,9 +1802,9 @@ uncompressed point fails with `ArgumentException(publicKey)` (FR-19, issue #129)
 
 **Ed25519 and X25519 point predicate.** `IsValidEcPoint` throws
 `ArgumentNullException(rawKey)` for these key types and tests the encoding length of non-null
-inputs. The result is `true` for 32 bytes and `false` for other lengths. The SEC1 and BLS
+inputs. The result is `true` for 32 bytes and `false` for other lengths. The SEC1
 branches treat null as a failed point check, preserving their existing predicate contract
-(FR-6, FR-19 and issues #54 and #59). For the SEC1 types the predicate accepts only FR-19's
+(FR-6, FR-19 and issue #59). For the SEC1 types the predicate accepts only FR-19's
 grammar, so a hybrid encoding is `false` (issue #138). A key type outside the enum is a fault in
 the call, not an answer about the bytes: `IsValidEcPoint` and `IsValidKeyLength` throw
 `ArgumentException(keyType)` for it, never `false` or `true`. `IsValidEcPoint` checks the key type
@@ -2361,15 +1845,6 @@ or key bytes, and keys are compared only after decoding to one canonical form: f
 compressed SEC1 point; for a multibase key, `Multikey.TryDecode` and then `FromPublicKey`; for a
 JWK, `ExtractPublicKey`, which returns the compressed point.
 
-**BLS native dependency.** Failure to load blst is an environment fault with a specific
-exception contract. With blst missing, the default BLS `Generate`, `FromPrivateKey` and
-`Sign` throw `DllNotFoundException` when they reach native key generation or scalar import.
-`FromPublicKey`, `IsValidEcPoint` and `ExtractPublicKey` propagate `TypeInitializationException`
-if Nethermind.Crypto.Bls cannot initialize during native point validation. Both `Verify`
-overloads reject a wrong length or a clear compression bit on either input with `false`
-before native decoding. Inputs that pass both checks reach the decoder and propagate
-`TypeInitializationException` if initialization fails.
-
 **Caller-callback exception boundary.** A higher-order public method does not translate an
 exception that escapes execution of a caller-supplied delegate unless that method explicitly
 says otherwise. This includes exceptions raised by code or dependencies the delegate itself
@@ -2383,9 +1858,9 @@ must hold even when the callback throws.
 
 - **(a) Absent** — null, empty.
 - **(b) Wrong-shape** — wrong length, oversized, non-multiple-of-block.
-- **(c) Structurally-valid-but-semantically-wrong** — a structurally valid base64 string that is not valid base64url; an off-curve point that still parses; a coordinate that is on-curve by value but left-zero-trimmed in length; a high-S signature; an index past the message count; an oversized length *parameter*. **This is where the defects hide**, because (a) and (b) usually fail fast in obvious ways. All-zero buffers are a specific blind spot: for P-256, `x = 0` decompresses to a *valid* point, so a zero-filled "bad key" silently takes the happy path.
+- **(c) Structurally-valid-but-semantically-wrong** — a structurally valid base64 string that is not valid base64url; an off-curve point that still parses; a coordinate that is on-curve by value but left-zero-trimmed in length; a high-S signature; an oversized length *parameter*. **This is where the defects hide**, because (a) and (b) usually fail fast in obvious ways. All-zero buffers are a specific blind spot: for P-256, `x = 0` decompresses to a *valid* point, so a zero-filled "bad key" silently takes the happy path.
 
-**Forbidden leaked exception types** originating in NetCrypto or one of its dependencies outside a caller-supplied delegate call, from any public method on any input: `IndexOutOfRangeException`, `NullReferenceException`, `System.FormatException`, `OverflowException`, `KeyNotFoundException` (where not the documented contract), and any backend or platform type (`Nethermind.Crypto.Bls+BlsException`, a platform `CryptographicException` from EC import). All must become `ArgumentException`/`ArgumentNullException` with the parameter name — or a documented `false` for verify-style methods. `CryptographicException` is reserved for genuine crypto failures and must **not** double as the catch-all for malformed input. The caller-callback boundary above is the only general exception: anything escaping delegate execution is propagated, not "leaked" by NetCrypto.
+**Forbidden leaked exception types** originating in NetCrypto or one of its dependencies outside a caller-supplied delegate call, from any public method on any input: `IndexOutOfRangeException`, `NullReferenceException`, `System.FormatException`, `OverflowException`, `KeyNotFoundException` (where not the documented contract), and any backend or platform type (a platform `CryptographicException` from EC import). All must become `ArgumentException`/`ArgumentNullException` with the parameter name — or a documented `false` for verify-style methods. `CryptographicException` is reserved for genuine crypto failures and must **not** double as the catch-all for malformed input. The caller-callback boundary above is the only general exception: anything escaping delegate execution is propagated, not "leaked" by NetCrypto.
 
 **Acceptance criteria:**
 - [ ] Per-primitive negative tests exist (each FR above includes them).
@@ -2401,7 +1876,7 @@ All `Default*` providers and static classes are stateless/thread-safe. **AC:** a
 
 ### NFR-6 — Trust-boundary integrity
 
-Applies to every type that **delegates across a trust boundary** — a key store, an HSM or cloud KMS, an injected `ICryptoProvider`, the native FFI — and especially to one that caches metadata about the delegated-to entity behind a long-lived handle. FR-12b and FR-7b rule 11 specify this concretely for `KeyInstanceSigner` (and, until 2.0.0, `KeyStoreSigner`); the requirement is general, and any new delegating type inherits it.
+Applies to every type that **delegates across a trust boundary** — a key store, an HSM or cloud KMS, an injected `ICryptoProvider` — and especially to one that caches metadata about the delegated-to entity behind a long-lived handle. FR-12b and FR-7b rule 11 specify this concretely for `KeyInstanceSigner` (and, until 2.0.0, `KeyStoreSigner`); the requirement is general, and any new delegating type inherits it.
 
 Validating *input* certifies input handling, not boundary integrity. A delegating type must additionally:
 
@@ -2409,7 +1884,7 @@ Validating *input* certifies input handling, not boundary integrity. A delegatin
 2. **Assert advertised identity matches produced output.** For any type that both advertises an identity and produces identity-bearing output (a recoverable signature literally encodes its signer), recover the identity from the output and compare it to the advertised one before returning; mismatch is a `CryptographicException`. This is what makes **state mutation under a live handle** — deleting an alias and recreating it with a different key — detectable rather than silent identity confusion.
 3. **Hold defensive copies in both directions.** A wrapper that caches identity bytes clones its constructor input and keeps that snapshot separate from any memory it exposes. A wrapper that must verify the original request after the backend returns needs *two* copies — a private verification snapshot and a separate copy handed to the backend — because a backend can recover and mutate the backing array of a `ReadOnlyMemory<byte>` it was given.
    `CapableInMemoryKeyStore` gives its injected providers a call-scoped private-key copy for
-   signing, BBS signing and key agreement, and `KeyPairSigner` applies the same rule to signing.
+   signing and key agreement, and `KeyPairSigner` applies the same rule to signing.
    Signers created by a store delegate through its protected signing path. Each wrapper wipes the
    copy on return or exception. Providers are trusted with the secret's
    contents. Before copying or invoking a provider, both wrappers require the raw private-key
@@ -2428,14 +1903,6 @@ Validating *input* certifies input handling, not boundary integrity. A delegatin
    copies the store's signature before verifying it, once its length passes the algorithm's
    fixed length or DER bound (FR-7b rule 11). It refuses `SignAsync` data over its
    capability's `MaxInputBytes` before making either copy.
-   `BbsHolderStateCustody` (issue #141) treats every record an `IBbsHolderStateStore` returns as
-   untrusted output under rule 1, with the checks FR-5 item 12 lists. Under rule 3 it holds its own
-   copies in both directions. It refuses a returned record longer than any record kind before
-   copying it. It copies the returned array and wipes the store's array before checking or using
-   anything. Whatever the copy captures is what gets checked and used, so a store that keeps writing to
-   that array afterwards changes nothing. It builds each new handle
-   from its own buffers before the store sees the record, so a store that seals the record in place
-   cannot change the handle.
 
 **Acceptance criteria:**
 - [ ] For each delegating type, a test-double backend proves: a malformed result for a valid input is rejected; a wrong-but-well-formed result (correct shape, different key) is rejected; a well-behaved backend's output still round-trips.
@@ -2444,40 +1911,28 @@ Validating *input* certifies input handling, not boundary integrity. A delegatin
 
 ---
 
-## 5. CI, native build, and packaging (Phase C)
+## 5. CI and packaging (Phase C)
 
 ### FR-20 — `build.yml` (every PR and push to main)
 
-Matrix: `ubuntu-latest`, `macos-latest`, `windows-latest`. Steps per leg: install Rust (pinned toolchain version, committed in `rust-toolchain.toml`); `cargo build --release` for the **host** target; copy the binary to the test output's native path; `dotnet build -warnaserror`; `dotnet test`.
-
-The separate `rust-audit.yml` workflow audits the committed
-`native/zkryptium-ffi/Cargo.lock` with a pinned `cargo-audit` on every push and
-pull request and weekly. Each run refreshes RustSec data and fails on every
-vulnerability or warning without a documented exception. Each ignored advisory,
-if one is needed, has a reachability note in the crate's `.cargo/audit.toml`.
+Matrix: `ubuntu-latest`, `macos-latest`, `windows-latest`. Steps per leg: `dotnet build -warnaserror`; `dotnet test`; run every sample; the FR-17 API coverage check. A separate Linux job runs the unit tests of the release admission and metadata scripts (FR-21).
 
 **Acceptance criteria:**
-- [ ] The Rust audit succeeds on the current lockfile and fails on the pre-#51
-  lockfile in branch workflow runs.
-- [ ] All three legs green, including BBS tests (proving the FFI works on all three OS families).
-- [ ] Linux also checks compatibility with the baseline-only library at `40b1232` and
-  the holder-binding library at `61b5e8f`. The latter runs blind issuance and presentation
-  plus the FR-5 pseudonym unavailability tests.
-- [ ] All eleven `samples/` projects are built and executed in each leg; each exits 0 (FR-17).
-- [ ] A fourth leg runs `dotnet test` **without** building the native library, filtered to exclude BBS-required tests but **including** the FR-5 unavailability tests — proving supported BBS-absent mode (concept decision 8). The same leg runs the BBS sample, which must exit 0 via its unavailable-mode path.
+- [ ] All three legs green.
+- [ ] All ten `samples/` projects are built and executed in each leg; each exits 0 (FR-17).
+- [ ] The release-script unit tests run on every PR and push to `main`.
 
 ### FR-21 — `release.yml` (on tag `v*`)
 
 GitHub loads `release.yml` from the tagged commit. When that workflow includes release admission,
 it checks that the tagged commit is reachable from `origin/main` and has a successful `build.yml`
-push run on `main` for its exact SHA before any native build. The check catches mistakes on tags
+push run on `main` for its exact SHA before the package is built. The check catches mistakes on tags
 whose commits carry it. The metadata check then verifies that the tag matches `NetCryptoVersion`,
 the changelog has an empty `[Unreleased]` section followed by dated release notes for the version,
 and `PublicAPI.Unshipped.txt` contains no API entries. Change lists and category headings belong
 inside release sections. HTML comments and link references do not count as notes.
 
-The release workflow calls the FR-20 Rust audit before building native artifacts.
-The package step runs `dotnet pack -warnaserror` so that NuGet audit warnings
+The package step runs only after both checks succeed. It runs `dotnet pack -warnaserror` so that NuGet audit warnings
 during the release restore fail the package step.
 
 The repository belongs to the `OpaqAI` GitHub organization, which sponsors the project. `NetCrypto`
@@ -2507,27 +1962,26 @@ attaching assets. A failed NuGet step leaves GitHub release creation pending. Th
 skips duplicate package versions on retry. GitHub release creation requires the tag to already
 exist. An existing release or draft requires a manual check of its tag and assets before completion.
 
-Builds all five RIDs: `linux-x64` and `linux-arm64` on ubuntu (arm64 via `cross` or an arm64 runner); `osx-arm64` and `osx-x64` on a macOS runner (`x86_64-apple-darwin` target added); `win-x64` natively on windows. Artifacts are assembled into `src/NetCrypto/runtimes/{rid}/native/` with the exact filenames .NET probes for (`libzkryptium_ffi.dylib` / `libzkryptium_ffi.so` / `zkryptium_ffi.dll`); then `dotnet pack`; SHA-256 checksums of all five binaries and the `.nupkg` are published as release assets; push to NuGet gated on all prior jobs.
+Run `dotnet pack`; publish the SHA-256 checksum of the `.nupkg` as a release asset; push to NuGet gated on all prior jobs.
 
 **Acceptance criteria:**
 - [ ] For tagged commits whose workflow includes release admission, a tag outside `main` or
-  without a successful `build.yml` push run on `main` for its exact SHA is rejected before any
-  native build. Verify both cases and a successful case using scratch tags.
+  without a successful `build.yml` push run on `main` for its exact SHA is rejected before the
+  package is built. Verify both cases and a successful case using scratch tags.
 - [ ] GitHub shows an active `v*` tag ruleset and the `nuget-release` environment's tag and
   reviewer rules. NuGet shows the matching Trusted Publishing policy scoped to `NetCrypto`.
   Verify deployment approval and NuGet's environment requirement without publishing a package.
   Record the disposition of legacy API keys for `NetCrypto`.
-- [ ] A dry-run tag produces a `.nupkg`; `unzip -l` shows all five `runtimes/{rid}/native/` entries with correct filenames.
-- [ ] Checksum file lists six entries (5 binaries + nupkg).
-- [ ] Repo after release contains no new binaries (`git status` clean; `.gitignore` rule verified).
+- [ ] The package contains `lib/net10.0/NetCrypto.dll` and no `runtimes/` folder: NetCrypto ships no native library of its own. The package step fails otherwise.
+- [ ] Checksum file lists one entry, the `.nupkg`.
+- [ ] Repo after release contains no new binaries (`git status` clean).
 
-### FR-22 — Per-RID smoke test
+### FR-22 — Package smoke test
 
-Post-pack jobs on `ubuntu-latest`, `macos-latest` (arm64), `windows-latest` install the freshly packed `.nupkg` from a local feed into a minimal console project. It prints `IsAvailable`, signs and verifies messages, derives and verifies a selective-disclosure proof, and rejects the same proof with one byte appended. Any failed check gives a nonzero exit code.
+Post-pack jobs on `ubuntu-latest`, `macos-latest` (arm64), `windows-latest` install the freshly packed `.nupkg` from a local feed into a minimal console project. It generates a key of every type, signs and verifies, agrees on a shared secret, and exercises JWK and multicodec conversion, recoverable secp256k1, XChaCha20-Poly1305 and the reference key store. Any failed check gives a nonzero exit code. NetCrypto has no native library of its own, but NSec and the platform cryptography under the base class library do, so the package is still run on all three operating systems.
 
 **Acceptance criteria:**
-- [ ] Smoke test exits 0 with `IsAvailable == true` on all three runner platforms (covers linux-x64, osx-arm64, win-x64 natively).
-- [ ] If GitHub-hosted arm64 Linux runners (`ubuntu-*-arm`) and/or Intel macOS runners are available to the repository, the smoke matrix extends to linux-arm64 / osx-x64 on them; any RID not smoke-executed is covered by the FR-21 binary-presence + checksum check, with the limitation documented in the workflow file.
+- [ ] Smoke test exits 0 on all three runner platforms.
 
 ---
 
@@ -2535,7 +1989,7 @@ Post-pack jobs on `ubuntu-latest`, `macos-latest` (arm64), `windows-latest` inst
 
 Changes to any other repository are **not** part of this PRD and must not be made by agents implementing it. Specifically:
 
-- **`net-did`** consuming NetCrypto (deleting its `Crypto/`, `Jwk/`, interfaces, FFI, and `runtimes/`; re-pointing namespaces) is a separate, future work item with its own tracking.
+- **`net-did`** consuming NetCrypto (deleting its `Crypto/`, `Jwk/` and interfaces; re-pointing namespaces) is a separate, future work item with its own tracking.
 - **`didcomm-dotnet`** adopting NetCrypto (deleting its internal A256GCM / A256CBC-HS512 / A256KW / XC20P copies and re-pointing its `ConcatKdf` imports) is likewise separate, planned after net-did's adoption.
 
 This PRD's scope ends at a published, fully verified `NetCrypto` package. Both sibling repos serve here only as **read-only references** (§1.4): migration sources, parity-test sources, and proven implementations to port from. Copying their code and tests *into* `crypto-dotnet` is in scope; modifying them is not.
@@ -2551,18 +2005,20 @@ CBOR APIs; Data Integrity / `eddsa-jcs-2022` proof engine; JCS canonicalizer; JO
 | Phase | Contents | Gate |
 |---|---|---|
 | A — Scaffold + migration | §1, FR-1…FR-9 | All Phase-A ACs + NFR suite green on host platform |
-| B — New primitives + examples | FR-10…FR-17 | All spec-vector tests green; all eleven samples run to exit 0; API coverage script passes |
-| C — CI + packaging | FR-20…FR-22, NFR-1 analyzer wiring | Dry-run release produces verified 5-RID package; samples executed in all CI legs; NFR-3 suite green on **all three** OS legs |
+| B — New primitives + examples | FR-10…FR-17 | All spec-vector tests green; all ten samples run to exit 0; API coverage script passes |
+| C — CI + packaging | FR-20…FR-22, NFR-1 analyzer wiring | Dry-run release produces a verified package; samples executed in all CI legs; NFR-3 suite green on **all three** OS legs |
 
-Definition of done = every checkbox in this document checked, plus: README written with the algorithm/spec conformance table (mirroring concept §2, marking BBS as draft-10-pinned) and linking to `samples/README.md` as the primary usage documentation, `PublicAPI.Shipped.txt` reviewed by the maintainer, and the concept-to-FR traceability table verified (every row implemented; no unmapped capability).
+Definition of done = every checkbox in this document checked, plus: README written with the algorithm/spec conformance table (mirroring concept §2) and linking to `samples/README.md` as the primary usage documentation, `PublicAPI.Shipped.txt` reviewed by the maintainer, and the concept-to-FR traceability table verified (every row implemented; no unmapped capability).
 
 **Per-release hygiene.** Before describing a version as published, verify its remote tag and its exact package on NuGet. Every tagged release additionally: promotes `PublicAPI.Unshipped.txt` into `PublicAPI.Shipped.txt` (an API published to NuGet is by definition shipped — leaving it "unshipped" erases the baseline's ability to distinguish frozen surface from surface added since the last release), bumps `NetCryptoVersion` in `Directory.Build.props`, and closes the CHANGELOG's `[Unreleased]` section into a dated version heading with its compare link. SemVer classification follows the documented contract: restoring promised behavior for inputs already outside that contract is a patch; adding backward-compatible functionality is minor; breaking documented valid callers is major.
 
-`2.0.0` is a major release, so its breaking changes need no exception. The BBS derivation change
-below was first approved as a one-release exception to the SemVer rule, when the release was
-planned as a minor one; the maintainer then made it `2.0.0` to remove the alias-only key-store
-layer in it, and the derivation change is now simply one of a major release's breaking changes.
-They are:
+`3.0.0` is a major release. It removes a family of signature schemes with their key types, key-store
+operations and native libraries, with no replacement, gate or deprecation window (owner decision).
+The removal renumbers `KeyType.P521` (FR-1). `KeyStoreOperation.SignDigest` keeps 5 (FR-7b). FR-5, FR-7b rule 8
+and FR-18 item 7 are gone; no other requirement or rule is renumbered. The CHANGELOG lists what was
+removed. ([#151](https://github.com/OpaqAI/crypto-dotnet/issues/151))
+
+`2.0.0` is a major release, so its breaking changes need no exception. Those that still apply are:
 
 The removal of the alias-only key-store layer. `IKeyStore`, `InMemoryKeyStore`,
 `KeyStoreSigner`, and the alias-only members of `CapableInMemoryKeyStore` are gone;
@@ -2570,14 +2026,11 @@ The removal of the alias-only key-store layer. `IKeyStore`, `InMemoryKeyStore`,
 three request-based members an implementer must add; `StoredKeyInfo.InstanceId` is required and
 non-nullable. The CHANGELOG maps every removed member to its replacement. ([#118](https://github.com/OpaqAI/crypto-dotnet/issues/118), [#117](https://github.com/OpaqAI/crypto-dotnet/issues/117))
 
-The BBS derivation change, which aligns proof derivation with the strictly ascending disclosure
-indices required by draft-10 and the existing verifier. ([#49](https://github.com/OpaqAI/crypto-dotnet/issues/49))
-
 One consequence of honoring the documented cancellation token, which the maintainer chose to
 label a breaking change. Members that used to ignore their token now throw
 `OperationCanceledException` for a token that is already cancelled, instead of completing. These
 are:
-- the capable store's signing, BBS, agreement and both `GetInfoAsync` members;
+- the capable store's signing, agreement and both `GetInfoAsync` members;
 - `KeyPairSigner`'s signing methods.
 
 A replay of a request-based mutation is still answered. The request-based mutations already
@@ -2613,20 +2066,19 @@ Normative completeness check for concept §8 package-level criterion 6 ("surface
 
 | Concept ref | Capability | Driver / consumer | FR(s) |
 |---|---|---|---|
-| §2.1 | Signatures — EdDSA, NIST ECDSA (both formats), secp256k1, BLS12-381 | net-did, dataproofs-dotnet, credentials-dotnet | FR-2, FR-3 |
-| §2.1 | BBS sign / verify / proof-gen / proof-verify | credentials-dotnet (`bbs-2023`) | FR-5 |
+| §2.1 | Signatures — EdDSA, NIST ECDSA (both formats), secp256k1 | net-did, dataproofs-dotnet, credentials-dotnet | FR-2, FR-3 |
 | §2.2 | Recoverable secp256k1 over caller digest | did:ethr, EVM payments (wallet layer) | FR-12, FR-12b |
 | §2.3 | X25519 agreement; raw ECDH Z (X25519, P-256, P-384, P-521); Concat KDF; HKDF | didcomm-dotnet (ECDH-ES / ECDH-1PU composition) | FR-3, FR-4 |
 | §2.4 | SHA-2 helpers; Keccak-256 | credentials-dotnet (SD-JWT); did:ethr | FR-10, FR-11 |
 | §2.5 | A256GCM; A256CBC-HS512; A256KW; XC20P | didcomm-dotnet (DIDComm v2.1 suites) | FR-13, FR-14, FR-15, FR-16 |
 | §2.6 | Key model, `KeyType`⇄multicodec, generation, Ed25519→X25519 | all consumers | FR-1, FR-6 |
 | §2.6 | `ISigner` / `KeyPairSigner` / `KeyInstanceSigner` / `ICapableKeyStore` | all signing consumers | FR-7, FR-7b |
-| §2.6 | Capability discovery, namespace + key-instance identity, idempotent mutations, algorithm/encoding-bearing sign & agreement, one-way import, BBS-by-reference, portable error taxonomy | production custody backends (cloud KMS, HSM, encrypted keystore) | FR-7b |
+| §2.6 | Capability discovery, namespace + key-instance identity, idempotent mutations, algorithm/encoding-bearing sign & agreement, one-way import, portable error taxonomy | production custody backends (cloud KMS, HSM, encrypted keystore) | FR-7b |
 | §2.7 | JWK ⇄ raw key conversion | net-did, dataproofs-dotnet, didcomm-dotnet | FR-8 |
 | §2.8 | DI registration (`AddNetCrypto`, TryAdd seam) | all consumers | FR-9 |
-| §2.9 | Random bytes for consumer-drawn values; one replaceable source for the stack | credentials-dotnet (salts, BBS presentation headers), dataproofs-dotnet (SD-JWT salts, JWE IVs) | FR-23, FR-9 |
-| §5 | Ciphersuite parameterization; Posture-1 swap seam; API hygiene | architecture decisions 6, 10 | FR-5, FR-9, NFR-1 |
-| §6 | 5-RID native distribution; BBS-absent supported mode | concept decisions 7, 8 | FR-20, FR-21, FR-22, FR-5 |
+| §2.9 | Random bytes for consumer-drawn values; one replaceable source for the stack | credentials-dotnet (salts), dataproofs-dotnet (SD-JWT salts, JWE IVs) | FR-23, FR-9 |
+| §5 | Posture-1 swap seam; API hygiene | architecture decision 10 | FR-9, NFR-1 |
+| §6 | Packaging and release | concept §6 | FR-20, FR-21, FR-22 |
 | §2 (cross-cutting) | Developer examples for the entire public surface | maintainer requirement | FR-17 |
 | §2.6 (cross-cutting) | HSM-first delegation — a private key that never leaves its store | all key-store consumers | FR-7, FR-7b, FR-12b, **NFR-6** |
 
@@ -2643,7 +2095,5 @@ Normative completeness check for concept §8 package-level criterion 6 ("surface
 | AES Key Wrap | RFC 3394 §4.3, §4.6 |
 | AES-GCM | NIST CAVP GCM vectors (cite file/index per test) |
 | XChaCha20-Poly1305 | draft-irtf-cfrg-xchacha-03 Appendix A AEAD vector |
-| BBS | Published draft-10 BLS12-381-SHA-256 fixtures for key generation (§8.4.1), signatures (§8.4.4.1–2, D.2.1.1–7) and proof verification (§8.4.5.1–3, D.2.2.1–2). Cross-implementation vectors from `@digitalbazaar/bbs-signatures` cover zero messages and proofs that reveal nothing (`Crypto/Vectors/bbs-empty-shapes.json`, regenerated and reverse-checked by `tools/bbs-cross-check`). The identity-point forgery tests (issue #51) pin their test-only forger to §8.4.2 (map to scalar), §8.4.3 (generators) and §8.4.5.3 (domain and challenge, recomputed from the published proof and trace). |
-| BLS12-381 public-key import | Valid keys: draft-10 §8.4.1 public key, Appendix B.1 BP1 and BP2, §7.2.2 P1 (published bytes). Invalid keys are constructed (identity, smallest and varied off-curve and outside-the-subgroup x, non-canonical encodings, x + p of a key whose scalar is pinned), each re-checked independently of the validator (issue #54) |
 | Recoverable secp256k1 | Published Ethereum-ecosystem vector (cited in test) + 100× round-trip property |
 | Multibase/Multikey parity | Captured net-did outputs (pre-migration golden values) |

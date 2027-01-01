@@ -198,7 +198,6 @@ public sealed class WrappingExternalKeyStore : ICapableKeyStore
     public Task<KeyMutationOutcome?> GetMutationOutcomeAsync(KeyMutationKind kind, KeyOperationId operationId, CancellationToken ct = default) => NotThisStore<KeyMutationOutcome?>();
     public Task<StoredKeyInfo?> GetInfoAsync(string alias, KeyInstanceId instanceId, CancellationToken ct = default) => NotThisStore<StoredKeyInfo?>();
     public Task<byte[]> SignAsync(KeySignRequest request, CancellationToken ct = default) => NotThisStore<byte[]>();
-    public Task<byte[]> SignBbsAsync(KeyBbsSignRequest request, CancellationToken ct = default) => NotThisStore<byte[]>();
     public Task<byte[]> DeriveSharedSecretAsync(KeyAgreementRequest request, CancellationToken ct = default) => NotThisStore<byte[]>();
     public Task<RecoverableSignature> SignDigestAsync(KeySignDigestRequest request, CancellationToken ct = default) => NotThisStore<RecoverableSignature>();
     public Task<ISigner> CreateSignerAsync(string alias, KeyInstanceId instanceId, KeyStoreAlgorithmId algorithm, CancellationToken ct = default) => NotThisStore<ISigner>();

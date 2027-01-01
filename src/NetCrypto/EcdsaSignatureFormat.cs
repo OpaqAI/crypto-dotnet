@@ -7,8 +7,8 @@ namespace NetCrypto;
 /// </summary>
 /// <remarks>
 /// Only meaningful for NIST-curve ECDSA (P-256, P-384, P-521). secp256k1 always returns
-/// 64-byte compact (R‖S), which already matches <see cref="IeeeP1363"/>. EdDSA (Ed25519) and
-/// BLS signatures ignore this enum entirely — their wire format is fixed by the algorithm.
+/// 64-byte compact (R‖S), which already matches <see cref="IeeeP1363"/>. EdDSA (Ed25519)
+/// signatures ignore this enum entirely — their wire format is fixed by the algorithm.
 /// </remarks>
 public enum EcdsaSignatureFormat
 {

@@ -1,4 +1,4 @@
-"""Validate release metadata in the tagged checkout before compiling native code."""
+"""Validate release metadata in the tagged checkout before packing."""
 import datetime
 import re
 import sys

@@ -125,70 +125,6 @@ public class DefaultKeyGeneratorTests
         keyPair.MultibasePublicKey.Should().StartWith("z"); // base58btc prefix
     }
 
-    // --- BLS12-381 G1 ---
-
-    [Fact]
-    public void Generate_Bls12381G1_ProducesValidKeyPair()
-    {
-        var keyPair = _generator.Generate(KeyType.Bls12381G1);
-
-        keyPair.KeyType.Should().Be(KeyType.Bls12381G1);
-        keyPair.PublicKey.Should().HaveCount(48); // compressed G1 point
-        keyPair.PrivateKey.Should().HaveCount(32);
-    }
-
-    [Fact]
-    public void Generate_Bls12381G1_ProducesDifferentKeysEachTime()
-    {
-        var a = _generator.Generate(KeyType.Bls12381G1);
-        var b = _generator.Generate(KeyType.Bls12381G1);
-
-        a.PrivateKey.Should().NotEqual(b.PrivateKey);
-        a.PublicKey.Should().NotEqual(b.PublicKey);
-    }
-
-    [Fact]
-    public void FromPrivateKey_Bls12381G1_RestoresPublicKey()
-    {
-        var original = _generator.Generate(KeyType.Bls12381G1);
-        var restored = _generator.FromPrivateKey(KeyType.Bls12381G1, original.PrivateKey);
-
-        restored.PublicKey.Should().Equal(original.PublicKey);
-        restored.PrivateKey.Should().Equal(original.PrivateKey);
-    }
-
-    // --- BLS12-381 G2 ---
-
-    [Fact]
-    public void Generate_Bls12381G2_ProducesValidKeyPair()
-    {
-        var keyPair = _generator.Generate(KeyType.Bls12381G2);
-
-        keyPair.KeyType.Should().Be(KeyType.Bls12381G2);
-        keyPair.PublicKey.Should().HaveCount(96); // compressed G2 point
-        keyPair.PrivateKey.Should().HaveCount(32);
-    }
-
-    [Fact]
-    public void Generate_Bls12381G2_ProducesDifferentKeysEachTime()
-    {
-        var a = _generator.Generate(KeyType.Bls12381G2);
-        var b = _generator.Generate(KeyType.Bls12381G2);
-
-        a.PrivateKey.Should().NotEqual(b.PrivateKey);
-        a.PublicKey.Should().NotEqual(b.PublicKey);
-    }
-
-    [Fact]
-    public void FromPrivateKey_Bls12381G2_RestoresPublicKey()
-    {
-        var original = _generator.Generate(KeyType.Bls12381G2);
-        var restored = _generator.FromPrivateKey(KeyType.Bls12381G2, original.PrivateKey);
-
-        restored.PublicKey.Should().Equal(original.PublicKey);
-        restored.PrivateKey.Should().Equal(original.PrivateKey);
-    }
-
     // ── Generated keys use the whole key space (FR-23: the generator's draws cover the whole buffer) ──
     //
     // No test can measure the entropy of a key. These two catch the coarse failures a refactor of
@@ -202,8 +138,6 @@ public class DefaultKeyGeneratorTests
     [InlineData(KeyType.P384)]
     [InlineData(KeyType.P521)]
     [InlineData(KeyType.Secp256k1)]
-    [InlineData(KeyType.Bls12381G1)]
-    [InlineData(KeyType.Bls12381G2)]
     public void Generate_EveryPrivateKeyByteVariesAcrossKeys(KeyType keyType)
     {
         // A byte position that holds the same value in every generated key was never drawn. The
@@ -227,23 +161,19 @@ public class DefaultKeyGeneratorTests
             $"every byte of a generated {keyType} private key must come from the random draw");
     }
 
-    [Theory]
-    [InlineData(KeyType.Secp256k1)]
-    [InlineData(KeyType.Bls12381G1)]
-    [InlineData(KeyType.Bls12381G2)]
-    public void Generate_ManagedDrawKeyTypes_ManyKeysAreAllDistinct(KeyType keyType)
+    [Fact]
+    public void Generate_Secp256k1_ManyKeysAreAllDistinct()
     {
-        // These are the key types whose random bytes NetCrypto draws itself. The BLS scalar is
-        // derived from the drawn bytes by a hash, so a short draw leaves no constant byte to see;
-        // it shows up as repeated keys instead. 1,500 keys from a draw of 16 bits or fewer collide
-        // with probability above 0.9999999; honest keys collide with probability below 2^-230.
-        // A draw of 24 bits or more is beyond what this many keys can show.
+        // The one key type whose random bytes NetCrypto draws itself. 1,500 keys from a draw of
+        // 16 bits or fewer collide with probability above 0.9999999; honest keys collide with
+        // probability below 2^-230. A draw of 24 bits or more is beyond what this many keys can
+        // show.
         const int keyCount = 1_500;
         var keys = new HashSet<string>();
 
         for (var i = 0; i < keyCount; i++)
         {
-            using var keyPair = _generator.Generate(keyType);
+            using var keyPair = _generator.Generate(KeyType.Secp256k1);
             keys.Add(Convert.ToHexString(keyPair.PrivateKey));
         }
 

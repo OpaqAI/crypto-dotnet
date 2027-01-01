@@ -7,8 +7,7 @@ namespace NetCrypto.Tests.NonFunctional;
 /// NFR-1 — public API hygiene (backend isolation). Reflects over the exported surface of the
 /// NetCrypto assembly and asserts that no parameter type, return type, property type, field
 /// type, base type, or implemented interface originates from a forbidden backend assembly
-/// (simple name starting with NSec, NBitcoin, or Nethermind) or from the
-/// <c>NetCrypto.Native</c> namespace.
+/// (simple name starting with NSec or NBitcoin).
 /// The sweep is a blocklist over <c>GetExportedTypes()</c>, so the PRD-sanctioned exceptions
 /// (Microsoft.IdentityModel.Tokens.JsonWebKey, NetCid types, System/BCL types,
 /// Microsoft.Extensions.DependencyInjection.Abstractions types) pass automatically, and any
@@ -16,15 +15,13 @@ namespace NetCrypto.Tests.NonFunctional;
 /// </summary>
 public class PublicApiHygieneTests
 {
-    private static readonly string[] ForbiddenAssemblyPrefixes = ["NSec", "NBitcoin", "Nethermind"];
-
-    private const string ForbiddenNamespace = "NetCrypto.Native";
+    private static readonly string[] ForbiddenAssemblyPrefixes = ["NSec", "NBitcoin"];
 
     private const BindingFlags DeclaredPublic =
         BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
 
     [Fact]
-    public void ExportedSurface_ContainsNoBackendOrNativeTypes()
+    public void ExportedSurface_ContainsNoBackendTypes()
     {
         var assembly = typeof(KeyType).Assembly;
         var exportedTypes = assembly.GetExportedTypes();
@@ -34,9 +31,6 @@ public class PublicApiHygieneTests
 
         foreach (var type in exportedTypes)
         {
-            // The exported type itself must not live in NetCrypto.Native.
-            CheckType(type, $"{type.FullName} (exported type)", violations);
-
             if (type.BaseType is not null)
                 CheckType(type.BaseType, $"{type.FullName} base type", violations);
 
@@ -70,7 +64,7 @@ public class PublicApiHygieneTests
         }
 
         violations.Should().BeEmpty(
-            "no public signature may expose a backend type (NSec/NBitcoin/Nethermind) or a NetCrypto.Native type (NFR-1)");
+            "no public signature may expose a backend type (NSec/NBitcoin) (NFR-1)");
     }
 
     [Fact]
@@ -101,7 +95,7 @@ public class PublicApiHygieneTests
         // Every remaining operation that addresses a key takes a request record or an instance
         // id; the only member that takes a bare alias and nothing else is the moved lookup.
         string[] requestShaped =
-            ["GenerateAsync", "ImportAsync", "DeleteAsync", "SignAsync", "SignDigestAsync", "SignBbsAsync", "DeriveSharedSecretAsync"];
+            ["GenerateAsync", "ImportAsync", "DeleteAsync", "SignAsync", "SignDigestAsync", "DeriveSharedSecretAsync"];
         foreach (var method in storeMethods.Where(m => requestShaped.Contains(m.Name)))
         {
             method.GetParameters()[0].ParameterType.Name.Should().EndWith("Request",
@@ -168,7 +162,7 @@ public class PublicApiHygieneTests
         // reflection bug could let the main sweep pass vacuously.
         var violations = new List<string>();
 
-        CheckType(typeof(Nethermind.Crypto.Bls.BlsException), "control: direct", violations);
+        CheckType(typeof(NBitcoin.Secp256k1.ECPubKey), "control: direct", violations);
         CheckType(typeof(NSec.Cryptography.Key[]), "control: array element", violations);
         CheckType(typeof(Task<NBitcoin.Secp256k1.ECPrivKey>), "control: generic argument", violations);
 
@@ -185,7 +179,7 @@ public class PublicApiHygieneTests
     /// <summary>
     /// Recursively unwraps arrays, by-ref and pointer types, and generic instantiations, and
     /// records a violation for every constituent type that originates from a forbidden backend
-    /// assembly or the NetCrypto.Native namespace.
+    /// assembly.
     /// </summary>
     private static void CheckType(Type type, string location, List<string> violations)
     {
@@ -215,11 +209,6 @@ public class PublicApiHygieneTests
     private static bool IsForbidden(Type type)
     {
         var assemblyName = type.Assembly.GetName().Name ?? string.Empty;
-        if (ForbiddenAssemblyPrefixes.Any(prefix => assemblyName.StartsWith(prefix, StringComparison.Ordinal)))
-            return true;
-
-        var typeNamespace = type.Namespace ?? string.Empty;
-        return typeNamespace == ForbiddenNamespace
-            || typeNamespace.StartsWith(ForbiddenNamespace + ".", StringComparison.Ordinal);
+        return ForbiddenAssemblyPrefixes.Any(prefix => assemblyName.StartsWith(prefix, StringComparison.Ordinal));
     }
 }

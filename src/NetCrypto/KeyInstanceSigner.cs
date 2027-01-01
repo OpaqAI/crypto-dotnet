@@ -150,8 +150,7 @@ public sealed class KeyInstanceSigner : ISigner, IRecoverableDigestSigner
     /// <see cref="StoredKeyInfo.MultibasePublicKey"/> does for the same info, so for an
     /// uncompressed key it is not the compressed-key multikey the multicodec table defines, and
     /// not an interoperable Multikey or did:key value.
-    /// An Ed25519 public key must be 32 bytes, and a BLS12-381 G1 or G2 public key 48 or 96 bytes;
-    /// for those the length is all the constructor checks.
+    /// An Ed25519 public key must be 32 bytes; the length is all the constructor checks for it.
     /// </para>
     /// </remarks>
     /// <param name="store">The store that holds the key.</param>
@@ -173,7 +172,7 @@ public sealed class KeyInstanceSigner : ISigner, IRecoverableDigestSigner
     /// <paramref name="info"/> has a <c>default</c> or malformed instance id or alias (a <c>null</c>
     /// alias is an <see cref="ArgumentNullException"/> naming <paramref name="info"/>), an undefined
     /// key type, or a public key that is not valid for its key type: for an EC key type, not a
-    /// compressed or uncompressed SEC1 point on the curve; for Ed25519 or BLS12-381, a length the
+    /// compressed or uncompressed SEC1 point on the curve; for Ed25519, a length the
     /// type does not allow. Or <paramref name="capability"/> is not a
     /// <see cref="KeyStoreOperation.Sign"/> capability for <paramref name="info"/>'s key type whose
     /// algorithm is one of the <see cref="KeyStoreOperation.Sign"/> identifiers in
@@ -479,8 +478,8 @@ public sealed class KeyInstanceSigner : ISigner, IRecoverableDigestSigner
 
     /// <summary>
     /// Refuses a public key this signer could not verify against. For the EC key types that is a
-    /// value that is not a SEC1 point on the curve, in either form; for Ed25519 and BLS12-381 it is
-    /// a length the type does not allow.
+    /// value that is not a SEC1 point on the curve, in either form; for Ed25519 it is a length
+    /// the type does not allow.
     /// </summary>
     private static void RequireVerifiablePublicKey(KeyType keyType, byte[] publicKey, string paramName)
     {
@@ -508,8 +507,6 @@ public sealed class KeyInstanceSigner : ISigner, IRecoverableDigestSigner
 
             case KeyType.Ed25519:
             case KeyType.X25519:
-            case KeyType.Bls12381G1:
-            case KeyType.Bls12381G2:
                 if (!keyType.IsValidKeyLength(publicKey.Length))
                     throw new ArgumentException(
                         $"{nameof(StoredKeyInfo)}.{nameof(StoredKeyInfo.PublicKey)} is {publicKey.Length} bytes, " +

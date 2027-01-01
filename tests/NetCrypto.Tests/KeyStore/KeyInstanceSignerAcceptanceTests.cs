@@ -274,9 +274,6 @@ public class KeyInstanceSignerAcceptanceTests
             string alias, KeyInstanceId instanceId, KeyStoreAlgorithmId algorithm, CancellationToken ct = default)
             => throw Forbidden(nameof(CreateSignerAsync));
 
-        public Task<byte[]> SignBbsAsync(KeyBbsSignRequest request, CancellationToken ct = default)
-            => throw Forbidden(nameof(SignBbsAsync));
-
         public Task<byte[]> DeriveSharedSecretAsync(KeyAgreementRequest request, CancellationToken ct = default)
             => throw Forbidden(nameof(DeriveSharedSecretAsync));
 

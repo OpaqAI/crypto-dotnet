@@ -32,7 +32,7 @@ namespace NetCrypto;
 /// public material and metadata only — the defining property of a key store is preserved.
 /// No KDF and no protocol semantics enter either:
 /// <see cref="DeriveSharedSecretAsync(KeyAgreementRequest, CancellationToken)"/>
-/// returns raw Z, and BBS keeps its draft-pinned meaning.
+/// returns raw Z.
 /// </para>
 /// <para><b>The contract, beyond the shape:</b></para>
 /// <list type="number">
@@ -74,7 +74,7 @@ namespace NetCrypto;
 /// <see cref="TransferableKeyMaterial"/>, and only where advertised.
 /// </description></item>
 /// <item><description>
-/// <b>Bounds are finite.</b> Every sign, digest-sign, BBS, and agreement capability carries a
+/// <b>Bounds are finite.</b> Every sign, digest-sign, and agreement capability carries a
 /// positive finite <see cref="KeyStoreCapability.MaxInputBytes"/>; oversize input fails before
 /// backend work. For <see cref="KeyStoreOperation.SignDigest"/> the bound is the digest's fixed
 /// 32 bytes, and a digest of any other length is an argument fault.
@@ -397,64 +397,6 @@ public interface ICapableKeyStore : IKeyStoreCapabilityProvider
     /// </exception>
     Task<ISigner> CreateSignerAsync(
         string alias, KeyInstanceId instanceId, KeyStoreAlgorithmId algorithm, CancellationToken ct = default);
-
-    /// <summary>
-    /// Produces a BBS multi-message signature with a stored BLS12-381 G2 key — the
-    /// by-reference counterpart to <see cref="IBbsCryptoProvider.Sign"/>, which takes a raw
-    /// private scalar and therefore excludes exactly the keys a custody store exists to hold.
-    /// </summary>
-    /// <remarks>
-    /// An empty <see cref="KeyBbsSignRequest.Messages"/> list is valid input, exactly as it is
-    /// for <see cref="IBbsCryptoProvider.Sign"/>: the signature then covers
-    /// <see cref="KeyBbsSignRequest.Header"/> alone. A store that advertises
-    /// <see cref="KeyStoreOperation.BbsSign"/> must accept it rather than report an argument
-    /// fault.
-    /// </remarks>
-    /// <param name="request">The BBS signing request.</param>
-    /// <param name="ct">A token to cancel the operation.</param>
-    /// <returns>The BBS signature.</returns>
-    /// <exception cref="ArgumentNullException">
-    /// <paramref name="request"/> or its <see cref="KeyBbsSignRequest.Messages"/> is <c>null</c>.
-    /// </exception>
-    /// <exception cref="ArgumentException">
-    /// The request's alias, instance id, or algorithm id is invalid; the message list reports a
-    /// negative <c>Count</c> or one above the store's message-count bound (its <c>Count</c> is
-    /// untrusted, and a byte bound cannot limit a count of zero-byte messages); or the total
-    /// message and header size exceeds the advertised
-    /// <see cref="KeyStoreCapability.MaxInputBytes"/>. An empty message list is not a fault.
-    /// </exception>
-    /// <exception cref="KeyNotFoundException">
-    /// The alias holds no key in this namespace, or holds a different key instance.
-    /// </exception>
-    /// <exception cref="KeyStoreException">
-    /// BBS is not advertised for this key (<see cref="KeyStoreError.Unsupported"/>) — including
-    /// when the platform has no BBS implementation — or the backend failed.
-    /// </exception>
-    Task<byte[]> SignBbsAsync(KeyBbsSignRequest request, CancellationToken ct = default);
-
-    /// <summary>Validate a holder commitment and blind-sign it using an advertised issuer key.</summary>
-    /// <param name="request">The key reference, algorithm, issuer inputs and holder commitment.</param>
-    /// <param name="ct">A token to cancel before the signing key is read.</param>
-    /// <returns>The 80-byte blind signature.</returns>
-    /// <exception cref="ArgumentException">The request or its commitment proof is invalid.</exception>
-    /// <exception cref="KeyStoreException">The operation is unsupported or the backend failed.</exception>
-    Task<byte[]> SignBbsBlindAsync(KeyBbsBlindSignRequest request, CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        throw new KeyStoreException(KeyStoreError.Unsupported, "This store does not support blind BBS signing.");
-    }
-
-    /// <summary>Validate a pseudonym commitment and issue a signature using an advertised issuer key.</summary>
-    /// <param name="request">The key reference, profile, issuer inputs and holder commitment.</param>
-    /// <param name="ct">A token to cancel before the signing key is read.</param>
-    /// <returns>The 80-byte signature. Send the supplied issuer entropy with it to the holder.</returns>
-    /// <exception cref="ArgumentException">The request, commitment or issuer entropy is invalid.</exception>
-    /// <exception cref="KeyStoreException">The operation is unsupported or the backend failed.</exception>
-    Task<byte[]> SignBbsPseudonymAsync(KeyBbsPseudonymSignRequest request, CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        throw new KeyStoreException(KeyStoreError.Unsupported, "This store does not support BBS pseudonym signing.");
-    }
 
     /// <summary>
     /// Performs ECDH against a stored key-agreement key under an explicitly named advertised

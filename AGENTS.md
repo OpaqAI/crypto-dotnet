@@ -4,7 +4,7 @@ This file provides instructions for AI agents and human contributors working in 
 
 ## Project Overview
 
-NetCrypto is the single home for every cryptographic primitive in the library stack, behind stable interfaces, so that no domain library ever binds directly to a specific crypto implementation (NSec, NBitcoin.Secp256k1, Nethermind.Crypto.Bls, the zkryptium FFI, or the .NET base class library).
+NetCrypto is the single home for every cryptographic primitive in the library stack, behind stable interfaces, so that no domain library ever binds directly to a specific crypto implementation (NSec, NBitcoin.Secp256k1, or the .NET base class library).
 
 Today these primitives live inside `net-did`, which forces an inversion: future libraries that need signing or key handling — `dataproofs-dotnet`, `credentials-dotnet`, `didcomm-dotnet` — would have to depend on the _DID_ library to get _crypto_. Extracting the primitives into a foundation package restores the intended layering:
 
@@ -53,20 +53,17 @@ For the overall vision use [`netcrypto-concept.md`](netcrypto-concept.md) as the
 - **High-value workflows in this repo**:
   - _Security review_ — fan out over this library's actual risk dimensions:
     input validation (NFR-3), trust-boundary integrity (NFR-6), key-material
-    lifetime and zeroization (FR-18), signature malleability and encoding
-    canonicalization, and native FFI marshalling. Then spawn N skeptics per
-    finding to refute it; keep only findings that survive a majority vote.
+    lifetime and zeroization (FR-18), and signature malleability and encoding
+    canonicalization. Then spawn N skeptics per finding to refute it; keep only
+    findings that survive a majority vote.
   - _Spec-vector coverage sweep_ — one agent per vector source (RFC 8032, 5869,
-    3394, 7518 §5.2.2, draft-irtf-cfrg-bbs-10, draft-irtf-cfrg-xchacha-03, NIST
-    CAVP GCM) → confirm each vector is pinned against **published bytes**, not
-    writer/reader parity → completeness critic flags any FR whose AC cites a
-    spec with no corresponding test.
+    3394, 7518 §5.2.2, draft-irtf-cfrg-xchacha-03, NIST CAVP GCM) → confirm each
+    vector is pinned against **published bytes**, not writer/reader parity →
+    completeness critic flags any FR whose AC cites a spec with no corresponding
+    test.
   - _Public API surface diff_ — reflect over the built assembly, diff against
     `PublicAPI.Shipped.txt` + `PublicAPI.Unshipped.txt`, and check NFR-1
-    (no NSec/NBitcoin/Nethermind/Native type in a public signature).
-  - _Cross-RID packaging verification_ — FR-21/FR-22: unpack the `.nupkg`, prove
-    all five `runtimes/{rid}/native/` payloads are present under the exact
-    filenames .NET probes for, and smoke one BBS round-trip per available RID.
+    (no NSec/NBitcoin type in a public signature).
 - **Default to `pipeline()` over barriers**: verify each finding as its review
   lands; only use a barrier when a stage genuinely needs all prior results
   (e.g. dedup before expensive verification).

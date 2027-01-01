@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using NBitcoin.Secp256k1;
 using NSec.Cryptography;
-using Bls = Nethermind.Crypto.Bls;
 
 namespace NetCrypto;
 
@@ -40,7 +39,6 @@ public sealed class DefaultKeyGenerator : IKeyGenerator
             KeyType.P384 => GenerateEcDsa(ECCurve.NamedCurves.nistP384, KeyType.P384),
             KeyType.P521 => GenerateEcDsa(ECCurve.NamedCurves.nistP521, KeyType.P521),
             KeyType.Secp256k1 => GenerateSecp256k1(),
-            KeyType.Bls12381G1 or KeyType.Bls12381G2 => GenerateBls(keyType),
             _ => throw new ArgumentException($"Unsupported key type: {keyType}", nameof(keyType))
         };
     }
@@ -56,7 +54,6 @@ public sealed class DefaultKeyGenerator : IKeyGenerator
             KeyType.P384 => RestoreEcDsa(privateKey, ECCurve.NamedCurves.nistP384, KeyType.P384),
             KeyType.P521 => RestoreEcDsa(privateKey, ECCurve.NamedCurves.nistP521, KeyType.P521),
             KeyType.Secp256k1 => RestoreSecp256k1(privateKey),
-            KeyType.Bls12381G1 or KeyType.Bls12381G2 => RestoreBls(keyType, privateKey),
             _ => throw new ArgumentException($"Unsupported key type: {keyType}", nameof(keyType))
         };
     }
@@ -79,17 +76,9 @@ public sealed class DefaultKeyGenerator : IKeyGenerator
                 "uncompressed EC point with KeyTypeExtensions.NormalizeToCompressed first.",
                 nameof(publicKey));
 
-        // BLS12-381: the canonical compressed encoding of a point in the prime-order subgroup,
-        // other than the identity (draft-10 §4.2.4.6 octets_to_pubkey; KeyValidate). The identity
-        // is the public key of the zero secret key, under which anyone can sign.
-        if (keyType is KeyType.Bls12381G1 or KeyType.Bls12381G2)
-        {
-            if (BlsPublicKeyValidator.Problem(keyType, raw) is { } problem)
-                throw new ArgumentException($"Invalid {keyType} public key: {problem}.", nameof(publicKey));
-        }
         // Invalid-curve defense for the SEC1 types: a compressed x not on the curve must not
         // become a PublicKeyReference handed to ECDH/verify paths. (No-op for Ed25519/X25519.)
-        else if (!keyType.IsValidEcPoint(raw))
+        if (!keyType.IsValidEcPoint(raw))
             throw new ArgumentException(
                 $"Invalid {keyType} public key: not a valid point on the curve.", nameof(publicKey));
 
@@ -412,61 +401,5 @@ public sealed class DefaultKeyGenerator : IKeyGenerator
         pubKey.WriteToSpan(compressed: true, publicKeyBytes, out _);
 
         return new KeyPair(KeyType.Secp256k1, publicKeyBytes, privateKey);
-    }
-
-    // --- BLS12-381 ---
-
-    private static KeyPair GenerateBls(KeyType keyType)
-    {
-        // Generate 32 bytes of random IKM, then use blst keygen
-        Span<byte> ikm = stackalloc byte[32];
-        Span<byte> storage = stackalloc byte[32];
-        try
-        {
-            PlatformRandom.Fill(ikm);
-            var sk = new Bls.SecretKey(storage);
-            sk.Keygen(ikm);
-            return BuildBlsKeyPair(keyType, sk);
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(ikm);
-            CryptographicOperations.ZeroMemory(storage);
-        }
-    }
-
-    private static KeyPair RestoreBls(KeyType keyType, ReadOnlySpan<byte> privateKey)
-    {
-        // FromBendian throws BlsException on a wrong-length/invalid scalar; normalize to a
-        // parameter-named ArgumentException (NFR-3), matching SignBls.
-        Span<byte> storage = stackalloc byte[32];
-        try
-        {
-            var sk = new Bls.SecretKey(storage);
-            RawKeyGuard.LoadBlsSecretKey(sk, privateKey);
-            return BuildBlsKeyPair(keyType, sk);
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(storage);
-        }
-    }
-
-    private static KeyPair BuildBlsKeyPair(KeyType keyType, Bls.SecretKey sk)
-    {
-        // Extract the scalar once and wipe it after the KeyPair has copied it into its pinned
-        // store (the G2 path previously minted a second, orphaned ToBendian() copy).
-        var scalarBytes = sk.ToBendian();
-        try
-        {
-            var publicKey = keyType == KeyType.Bls12381G1
-                ? new Bls.P1(sk).Compress()
-                : new Bls.P2(sk).Compress();
-            return new KeyPair(keyType, publicKey, scalarBytes);
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(scalarBytes);
-        }
     }
 }

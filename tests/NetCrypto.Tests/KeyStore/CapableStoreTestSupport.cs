@@ -84,18 +84,14 @@ internal static class CapableStoreTestSupport
 {
     internal static readonly DefaultKeyGenerator KeyGenerator = new();
     internal static readonly DefaultCryptoProvider CryptoProvider = new();
-    internal static readonly DefaultBbsCryptoProvider BbsProvider = new();
 
-    /// <summary>A store with its own backend, in the default namespace, without BBS.</summary>
+    /// <summary>A store with its own backend, in the default namespace.</summary>
     internal static CapableInMemoryKeyStore NewStore() => new(KeyGenerator, CryptoProvider);
-
-    /// <summary>A store with its own backend, in the default namespace, with the real BBS provider.</summary>
-    internal static CapableInMemoryKeyStore NewBbsStore() => new(KeyGenerator, CryptoProvider, BbsProvider);
 
     /// <summary>A store over a caller-supplied backend and namespace.</summary>
     internal static CapableInMemoryKeyStore NewStore(
-        InMemoryKeyStoreBackend backend, string ns, ICryptoProvider? crypto = null, IBbsCryptoProvider? bbs = null) =>
-        new(backend, new KeyStoreNamespaceId(ns), KeyGenerator, crypto ?? CryptoProvider, bbs);
+        InMemoryKeyStoreBackend backend, string ns, ICryptoProvider? crypto = null) =>
+        new(backend, new KeyStoreNamespaceId(ns), KeyGenerator, crypto ?? CryptoProvider);
 
     /// <summary>A fresh idempotency key.</summary>
     internal static KeyOperationId NewOperationId() => new(Guid.NewGuid().ToString("N"));
@@ -191,23 +187,8 @@ internal static class CapableStoreTestSupport
         return request;
     }
 
-    /// <summary>
-    /// A copy of <paramref name="request"/> carrying <paramref name="profile"/> even when it is
-    /// outside the enum, which the record's own <c>Profile</c> accessor refuses (issue #78). The
-    /// same seam as <see cref="GenerateRequestBypassingValidation"/>, for the same reason: the
-    /// store's own profile check is reachable only by a request built without the accessor.
-    /// </summary>
-    internal static KeyBbsPseudonymSignRequest WithProfileBypassingValidation(
-        this KeyBbsPseudonymSignRequest request, BbsPseudonymProfile profile)
-    {
-        var copy = request with { };
-        SetBackingField(copy, "_profile", profile);
-        copy.Profile.Should().Be(profile, "the seam must actually carry the value past the accessor");
-        return copy;
-    }
-
-    // FieldInfo.SetValue writes an instance readonly field; the field names are the records'
-    // private backing fields in KeyStoreRequests.cs.
+    // FieldInfo.SetValue writes an instance readonly field; the field name is the record's
+    // private backing field in KeyStoreRequests.cs.
     private static void SetBackingField<T>(object target, string fieldName, T value)
     {
         var field = target.GetType().GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic)
@@ -369,26 +350,4 @@ internal sealed class HostileCryptoProvider : ICryptoProvider
 
         return LastReturnedBuffer = _inner.DeriveSharedSecret(keyType, privateKey, publicKey);
     }
-}
-
-/// <summary>An <see cref="IBbsCryptoProvider"/> that reports itself unavailable and never signs.</summary>
-internal sealed class UnavailableBbsProvider : IBbsCryptoProvider
-{
-    public BbsCiphersuite Ciphersuite => BbsCiphersuite.Bls12381Sha256;
-
-    public bool IsAvailable => false;
-
-    public byte[] Sign(ReadOnlySpan<byte> privateKey, IReadOnlyList<byte[]> messages, ReadOnlySpan<byte> header = default)
-        => throw new BbsUnavailableException("unavailable");
-
-    public bool Verify(ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> signature, IReadOnlyList<byte[]> messages, ReadOnlySpan<byte> header = default)
-        => throw new BbsUnavailableException("unavailable");
-
-    public byte[] DeriveProof(ReadOnlySpan<byte> publicKey, byte[] signature, IReadOnlyList<byte[]> messages,
-        IReadOnlyList<int> revealedIndices, ReadOnlySpan<byte> presentationHeader, ReadOnlySpan<byte> header = default)
-        => throw new BbsUnavailableException("unavailable");
-
-    public bool VerifyProof(ReadOnlySpan<byte> publicKey, byte[] proof, IReadOnlyList<byte[]> revealedMessages,
-        IReadOnlyList<int> revealedIndices, ReadOnlySpan<byte> presentationHeader, ReadOnlySpan<byte> header = default)
-        => throw new BbsUnavailableException("unavailable");
 }

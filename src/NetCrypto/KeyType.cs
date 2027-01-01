@@ -18,12 +18,6 @@ public enum KeyType
     /// <summary>secp256k1 key.</summary>
     Secp256k1,
 
-    /// <summary>BLS12-381 key with the public key in the G1 group.</summary>
-    Bls12381G1,
-
-    /// <summary>BLS12-381 key with the public key in the G2 group.</summary>
-    Bls12381G2,
-
     /// <summary>NIST P-521 (secp521r1) key.</summary>
     P521
 }

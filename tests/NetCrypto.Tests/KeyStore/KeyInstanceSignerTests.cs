@@ -35,8 +35,6 @@ public class KeyInstanceSignerTests
         { "es512-der", KeyType.P521 },
         { "es512-p1363", KeyType.P521 },
         { "es256k", KeyType.Secp256k1 },
-        { "bls12381g1-basic", KeyType.Bls12381G1 },
-        { "bls12381g2-basic", KeyType.Bls12381G2 },
     };
 
     // ------------------------------------------------------------ round trips
@@ -976,7 +974,6 @@ public class KeyInstanceSignerTests
     public static TheoryData<string> UnadvertisedSignerAlgorithms() => new()
     {
         "ecdh-x25519",          // an agreement id
-        "bbs-bls12381-sha256",  // the BBS id is not a plain signing algorithm
         "rs256",                // well formed, but nothing this store knows
         "ED25519",              // identifiers are case-sensitive
     };
@@ -1502,7 +1499,6 @@ public class KeyInstanceSignerTests
                      ("es256-p1363 under secp256k1", SignCapability(KeyType.Secp256k1, KeyStoreAlgorithms.Es256P1363)),
                      // Ids of other operations, presented as Sign.
                      ("ecdh-p256 as Sign", SignCapability(KeyType.Secp256k1, KeyStoreAlgorithms.EcdhP256)),
-                     ("bbs as Sign", SignCapability(KeyType.Secp256k1, KeyStoreAlgorithms.BbsBls12381Sha256)),
                      // Well formed, not in the table.
                      ("es256k-der", SignCapability(KeyType.Secp256k1, new KeyStoreAlgorithmId("es256k-der"))),
                      ("vendor-es256k", SignCapability(KeyType.Secp256k1, new KeyStoreAlgorithmId("vendor-es256k"))),
@@ -1514,7 +1510,6 @@ public class KeyInstanceSignerTests
                      ("Generate", new KeyStoreCapability(KeyType.Secp256k1, KeyStoreOperation.Generate, null, 512)),
                      // A matching Sign id under another operation: only the operation check refuses it.
                      ("es256k as KeyAgreement", new KeyStoreCapability(KeyType.Secp256k1, KeyStoreOperation.KeyAgreement, KeyStoreAlgorithms.Es256K, 256)),
-                     ("es256k as BbsSign", new KeyStoreCapability(KeyType.Secp256k1, KeyStoreOperation.BbsSign, KeyStoreAlgorithms.Es256K, 1024)),
                  })
         {
             FluentActions.Invoking(() => new KeyInstanceSigner(store, info, capability))
@@ -1533,7 +1528,6 @@ public class KeyInstanceSignerTests
                  {
                      (KeyType.P256, KeyStoreAlgorithms.EcdhP256),
                      (KeyType.X25519, KeyStoreAlgorithms.EcdhX25519),
-                     (KeyType.Bls12381G2, KeyStoreAlgorithms.BbsBls12381Sha256),
                  })
         {
             var info = await SeedInfoAsync(store, keyType);
@@ -1810,8 +1804,6 @@ public class KeyInstanceSignerTests
         { "es512-der", KeyType.P521, true },
         { "es512-p1363", KeyType.P521, false },
         { "es256k", KeyType.Secp256k1, false },
-        { "bls12381g1-basic", KeyType.Bls12381G1, false },
-        { "bls12381g2-basic", KeyType.Bls12381G2, false },
     };
 
     [Theory]
@@ -2279,8 +2271,6 @@ internal sealed class HostileCapableStore(CapableInMemoryKeyStore inner) : ICapa
 
     public Task<ISigner> CreateSignerAsync(string alias, KeyInstanceId instanceId, KeyStoreAlgorithmId algorithm, CancellationToken ct = default)
         => Count(inner.CreateSignerAsync(alias, instanceId, algorithm, ct));
-
-    public Task<byte[]> SignBbsAsync(KeyBbsSignRequest request, CancellationToken ct = default) => Count(inner.SignBbsAsync(request, ct));
 
     public Task<byte[]> DeriveSharedSecretAsync(KeyAgreementRequest request, CancellationToken ct = default)
         => Count(inner.DeriveSharedSecretAsync(request, ct));

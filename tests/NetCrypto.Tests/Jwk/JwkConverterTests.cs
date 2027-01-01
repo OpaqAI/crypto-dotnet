@@ -21,12 +21,6 @@ public class JwkConverterTests
     [InlineData(KeyType.X25519, 0)]
     [InlineData(KeyType.X25519, 31)]
     [InlineData(KeyType.X25519, 33)]
-    [InlineData(KeyType.Bls12381G1, 0)]
-    [InlineData(KeyType.Bls12381G1, 47)]
-    [InlineData(KeyType.Bls12381G1, 49)]
-    [InlineData(KeyType.Bls12381G2, 0)]
-    [InlineData(KeyType.Bls12381G2, 95)]
-    [InlineData(KeyType.Bls12381G2, 97)]
     public void ToPublicJwk_OkpWrongLength_NamesPublicKey(KeyType keyType, int length)
     {
         using var pair = new KeyPair

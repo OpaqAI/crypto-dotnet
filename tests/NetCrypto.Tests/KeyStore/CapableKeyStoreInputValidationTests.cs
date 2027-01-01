@@ -70,8 +70,6 @@ public class CapableKeyStoreInputValidationTests
             .Should().ThrowAsync<ArgumentNullException>().WithParameterName("request");
         await FluentActions.Awaiting(() => store.SignAsync((KeySignRequest)null!))
             .Should().ThrowAsync<ArgumentNullException>().WithParameterName("request");
-        await FluentActions.Awaiting(() => store.SignBbsAsync(null!))
-            .Should().ThrowAsync<ArgumentNullException>().WithParameterName("request");
         await FluentActions.Awaiting(() => store.DeriveSharedSecretAsync((KeyAgreementRequest)null!))
             .Should().ThrowAsync<ArgumentNullException>().WithParameterName("request");
         await FluentActions.Awaiting(() => store.SignDigestAsync((KeySignDigestRequest)null!))
@@ -311,8 +309,6 @@ public class CapableKeyStoreInputValidationTests
         FluentActions.Invoking(() => new KeyStoreCapability(KeyType.Ed25519, KeyStoreOperation.Sign, null, 1024))
             .Should().Throw<ArgumentException>();
         FluentActions.Invoking(() => new KeyStoreCapability(KeyType.Ed25519, KeyStoreOperation.KeyAgreement, null, 1024))
-            .Should().Throw<ArgumentException>();
-        FluentActions.Invoking(() => new KeyStoreCapability(KeyType.Ed25519, KeyStoreOperation.BbsSign, null, 1024))
             .Should().Throw<ArgumentException>();
 
         FluentActions.Invoking(() => new KeyStoreCapability(

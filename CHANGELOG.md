@@ -7,6 +7,66 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **Breaking change.** The pairing-based schemes are gone, with no replacement in NetCrypto, no switch and
+  no obsolete shim: plain BLS12-381 signatures, BBS signatures and selective-disclosure proofs, Blind BBS
+  holder binding, BBS per-verifier pseudonyms, and durable holder state. 2.0.0 is the last version that has
+  them. Code that signs, verifies or holds credentials with any of these must stay on 2.x or use another
+  library; 3.0.0 cannot read the holder-state records or the BLS12-381 keys 2.x wrote. What was removed from
+  the public API:
+  - `KeyType.Bls12381G1` and `KeyType.Bls12381G2`;
+  - `KeyStoreAlgorithms.Bls12381G1Basic`, `Bls12381G2Basic`, `BbsBls12381Sha256`, `BbsBlindBls12381Sha256`
+    and `BbsPseudonymBls12381Sha256`, and `KeyStoreOperation.BbsSign`, `BbsBlindSign` and
+    `BbsPseudonymSign`;
+  - `SignBbsAsync`, `SignBbsBlindAsync` and `SignBbsPseudonymAsync` on `ICapableKeyStore` and
+    `CapableInMemoryKeyStore`, and the request types `KeyBbsSignRequest`, `KeyBbsBlindSignRequest` and
+    `KeyBbsPseudonymSignRequest`. A store that implements them can delete them;
+  - every type whose name starts with `Bbs`, `IBbs` or `DefaultBbs`, and `InMemoryBbsHolderStateStore`.
+    `AddNetCrypto()` registers `ICryptoProvider`, `IKeyGenerator` and `IRandomSource`, and nothing else.
+
+  A BLS12-381 key is now refused like any unsupported key. `KeyTypeExtensions.FromMulticodec` throws
+  `ArgumentException` naming `codec` for `0xEA` and `0xEB`, `JwkConverter.ExtractPublicKey` throws
+  `ArgumentException` naming `jwk` for the curves `BLS12381G1` and `BLS12381G2`, and the in-memory store
+  answers the removed algorithm ids with `KeyStoreException(Unsupported)`. NetCid still decodes a BLS12-381
+  Multikey, so the refusal comes from `FromMulticodec`. (#151)
+- The package no longer contains native libraries. The `runtimes/` folder and the dependency on
+  `Nethermind.Crypto.Bls` are gone. NSec still brings libsodium as its own dependency. (#151)
+
+### Changed
+
+- **Breaking change.** Removing the two key types renumbered `KeyType.P521`. **If you stored a `KeyType` as a
+  number, convert the stored values before you upgrade, and store the name from now on.**
+  - `KeyType.P521` is 5; it was 7. The number 5 was `Bls12381G1`, and 6 and 7 are now outside the enum, so
+    they are refused. Ed25519, X25519, P256, P384 and Secp256k1 keep 0 to 4.
+  - **A stored BLS12-381 G1 value, number 5, is now read as P-521.** Importing, signing, verifying, key
+    agreement, JWK conversion and `KeyInstanceSigner` refuse the key for its length. Two things do not fail:
+    a stored `KeyGenerateRequest` for a G1 key creates a P-521 key, and `MultibasePublicKey` on a `KeyPair`,
+    `PublicKeyReference` or `StoredKeyInfo` read back this way gives a different string from before. That
+    string names P-521 over 48 bytes, and NetCid's `Multikey.TryDecode` refuses it.
+
+  `System.Text.Json` writes an enum as its number unless you add `JsonStringEnumConverter`, so a serialized
+  `KeyGenerateRequest` or `KeyStoreCapability` is affected. To migrate stored JSON:
+  1. **Translate each old `KeyType` number with the 2.x meaning, before 3.0.0 reads it:** 0 `Ed25519`, 1 `X25519`,
+     2 `P256`, 3 `P384`, 4 `Secp256k1`, 5 `Bls12381G1`, 6 `Bls12381G2`, 7 `P521`. Write 0 to 4 and 7 back as
+     names. Values 5 and 6 have no 3.0.0 equivalent: drop them, or keep them with 2.x. Do not convert by
+     reading with 3.0.0 and writing the name back. That labels a G1 value `P521` for good.
+  2. **Then read with `new JsonStringEnumConverter<KeyType>(allowIntegerValues: false)`.** It refuses a key
+     type number that was missed, or that a 2.x producer still sends, with `JsonException`. Keep the
+     `<KeyType>`: without it the converter also refuses the number in `KeyStoreCapability.Operation`, which
+     needs no conversion. The default `new JsonStringEnumConverter()` writes names but still accepts
+     numbers, so it reads 5 as `P521`.
+
+  Code compiled against 2.x has the old numbers built in, and so has any package you use that was built
+  against 2.x. Without a recompile such code can get wrong answers instead of errors: its `Bls12381G1` means
+  P-521. Recompile everything that uses NetCrypto against 3.0.0. (#151)
+- `KeyStoreOperation.SignDigest` keeps its number, 5. The numbers 4, 6 and 7 belonged to the removed
+  operations. They are now outside the enum and will not be reused. (#151)
+- **Breaking change.** Both `CapableInMemoryKeyStore` constructors lose their optional `bbsProvider`
+  parameter. In the constructor that takes a backend, `timeProvider` moves up into its place, so a call that
+  passed a `bbsProvider`, or passed `timeProvider` as the sixth argument, no longer compiles; pass
+  `timeProvider` by name or as the fifth argument. The store advertises fewer capabilities, so its `Revision` value changes. (#151)
+
 ## [2.0.0] - 2026-12-15
 
 ### Added

@@ -29,8 +29,6 @@ KeyType[] signingKeyTypes =
     KeyType.P384,       // ECDSA over NIST P-384 (JOSE "ES384")
     KeyType.P521,       // ECDSA over NIST P-521 (JOSE "ES512")
     KeyType.Secp256k1,  // ECDSA over secp256k1 — 64-byte compact R‖S; signing is low-S
-    KeyType.Bls12381G1, // BLS — public key in G1 (48 B), signature in G2 (96 B)
-    KeyType.Bls12381G2, // BLS — public key in G2 (96 B), signature in G1 (48 B)
 ];
 
 foreach (var keyType in signingKeyTypes)

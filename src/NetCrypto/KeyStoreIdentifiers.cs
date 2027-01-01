@@ -47,7 +47,7 @@ public readonly record struct KeyStoreNamespaceId(string Value)
 /// name, and a KMS alias can be re-bound to a different key version. Every generate and
 /// import therefore mints a fresh instance id, deleting a key makes its id permanently
 /// unusable, and re-creating the alias yields a <em>different</em> id. Passing a stale id
-/// in a <see cref="KeySignRequest"/>, <see cref="KeyBbsSignRequest"/> or
+/// in a <see cref="KeySignRequest"/>, <see cref="KeySignDigestRequest"/> or
 /// <see cref="KeyAgreementRequest"/> fails instead of silently signing under whatever key
 /// now answers to the alias.
 /// </para>

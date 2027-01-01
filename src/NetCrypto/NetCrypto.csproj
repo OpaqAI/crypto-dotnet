@@ -5,13 +5,11 @@
     <RootNamespace>NetCrypto</RootNamespace>
     <AssemblyName>NetCrypto</AssemblyName>
     <Version>$(NetCryptoVersion)</Version>
-    <Description>Unified cryptographic primitives for the NetCid/NetDid library stack: EdDSA, ECDSA (NIST + secp256k1, incl. recoverable), BLS12-381, BBS selective-disclosure signatures, X25519/ECDH, KDFs, AEADs, hashing (incl. Keccak-256), key model, signing and key-store abstractions, and JWK conversion.</Description>
-    <PackageTags>cryptography;ed25519;eddsa;ecdsa;secp256k1;bls12-381;bbs;x25519;ecdh;hkdf;aes-gcm;aes-kw;xchacha20;keccak;jwk</PackageTags>
+    <Description>Unified cryptographic primitives for the NetCid/NetDid library stack: EdDSA, ECDSA (NIST + secp256k1, incl. recoverable), X25519/ECDH, KDFs, AEADs, hashing (incl. Keccak-256), key model, signing and key-store abstractions, and JWK conversion.</Description>
+    <PackageTags>cryptography;ed25519;eddsa;ecdsa;secp256k1;x25519;ecdh;hkdf;aes-gcm;aes-kw;xchacha20;keccak;jwk</PackageTags>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <!-- NFR-5: missing XML docs on public members is an error -->
     <WarningsAsErrors>$(WarningsAsErrors);CS1591</WarningsAsErrors>
-    <!-- Required by the LibraryImport-generated span marshalling in the FFI layer -->
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>
@@ -22,7 +20,6 @@
     <PackageReference Include="NetCid" />
     <PackageReference Include="NSec.Cryptography" />
     <PackageReference Include="NBitcoin.Secp256k1" />
-    <PackageReference Include="Nethermind.Crypto.Bls" />
     <PackageReference Include="Microsoft.IdentityModel.Tokens" />
     <!-- Not used directly: lifts Tokens' transitive Microsoft.Bcl.Cryptography 10.0.2 to the patched
          10.0.16 here and in the nuspec (#119, GHSA-jhxf-6qff-p2jg). Must stay a public dependency. -->
@@ -30,11 +27,6 @@
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
     <PackageReference Include="Microsoft.SourceLink.GitHub" PrivateAssets="All" />
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="All" />
-  </ItemGroup>
-
-  <!-- Native BBS payloads: empty in git, populated by release CI at pack time (FR-21) -->
-  <ItemGroup>
-    <None Include="runtimes\**\native\*" Pack="true" PackagePath="runtimes" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

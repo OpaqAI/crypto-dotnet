@@ -106,7 +106,7 @@ public class EcPointValidatorTests
     [Fact]
     public void EnsureOnCurve_NonEcKeyType_IsNoop()
     {
-        // Ed25519 / X25519 / BLS aren't NIST curves; the validator silently returns.
+        // Ed25519 / X25519 aren't NIST curves; the validator silently returns.
         var dummy = new byte[32];
 
         var act = () => EcPointValidator.EnsureOnCurve(KeyType.Ed25519, dummy, dummy);

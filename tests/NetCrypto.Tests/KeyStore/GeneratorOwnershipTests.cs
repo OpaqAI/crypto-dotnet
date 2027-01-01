@@ -654,7 +654,7 @@ public class GeneratorOwnershipTests
     private static CapableInMemoryKeyStore NewStore(
         InMemoryKeyStoreBackend backend, IKeyGenerator generator, TimeProvider? clock = null, CopyRecorder? copies = null) =>
         new(backend, new KeyStoreNamespaceId("ns"), generator, CapableStoreTestSupport.CryptoProvider,
-            bbsProvider: null, timeProvider: clock)
+            timeProvider: clock)
         {
             OwnedCopyCreated = copies is null ? null : copies.Record,
         };
