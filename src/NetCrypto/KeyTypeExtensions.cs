@@ -151,8 +151,9 @@ public static class KeyTypeExtensions
     /// <item><description>Ed25519 and X25519: returns <c>true</c> for a 32-byte encoding and
     /// <c>false</c> for other lengths. This is a length check.</description></item>
     /// <item><description>ML-DSA-87, which has no point: returns <c>true</c> for 2592 bytes and
-    /// <c>false</c> for other lengths. This is a length check too, and complete: every 2592 bytes decode
-    /// to a public key (FIPS 204 Algorithm 23).</description></item>
+    /// <c>false</c> for other lengths. This is a length check too: every 2592 bytes decode to a public key
+    /// (FIPS 204 Algorithm 23). For some of them, such as 2592 zero bytes, anyone can make a signature that
+    /// verifies.</description></item>
     /// <item><description>ML-KEM-1024, which has no point: returns <c>true</c> for a 1568-byte
     /// encapsulation key whose coefficients are all below 3329 (FIPS 203 §7.2), and <c>false</c> for
     /// anything else. It does not show that anyone holds the private key.</description></item>

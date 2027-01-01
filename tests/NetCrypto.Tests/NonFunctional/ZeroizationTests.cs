@@ -567,10 +567,30 @@ public class ZeroizationTests
         var jwk = pair.ToPrivateJwk();
         jwk.D.Should().NotBeNullOrEmpty();
 
-        // The wipe inside ToPrivateJwk must only hit its own transient copy, never the pair.
         pair.PrivateKey.Should().Contain(b => b != 0);
         var again = pair.ToPrivateJwk();
         again.D.Should().Be(jwk.D);
+    }
+
+    [Fact]
+    public void NoNetCryptoCode_ReadsACopyOfAPrivateKey()
+    {
+        // KeyPair.PrivateKey makes an ordinary array. The garbage collector can move it before it is wiped and
+        // leave the old bytes behind, so the library borrows the key with WithPrivateKey instead (FR-18). This
+        // reads the compiled code: it finds a new direct reader, not every way to copy a key.
+        const BindingFlags AllDeclared = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance |
+            BindingFlags.Static | BindingFlags.DeclaredOnly;
+        var calls = typeof(KeyPair).Assembly.GetTypes()
+            .SelectMany(type => type.GetMethods(AllDeclared).Cast<MethodBase>().Concat(type.GetConstructors(AllDeclared)))
+            .SelectMany(method => RandomSourceWiringTests.Instructions(method)
+                .Select(instruction => instruction.Member)
+                .OfType<MethodBase>()
+                .Select(called => (Caller: method, Called: $"{called.DeclaringType!.Name}.{called.Name}")))
+            .ToList();
+
+        calls.Where(call => call.Called == "KeyPair.get_PrivateKey").Should().BeEmpty();
+        calls.Should().Contain(call => call.Called == "KeyPair.WithPrivateKey" && call.Caller.Name == nameof(JwkConverter.ToPrivateJwk),
+            "the reader sees calls on a KeyPair");
     }
 
     // --- Concurrent borrow vs. dispose (F1 regression) ---

@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using FluentAssertions;
@@ -126,7 +127,13 @@ public class PostQuantumSeamTests
     {
         // Each method copies its secret once, and a finally clears that copy.
         Cleared(nameof(BouncyCastlePostQuantumBackend.ImportMlKemSeed), nameof(CryptographicOperations.ZeroMemory), copies: 1);
-        Cleared(nameof(BouncyCastlePostQuantumBackend.ImportMlDsaSeed), nameof(CryptographicOperations.ZeroMemory), copies: 1);
+
+        // The ML-DSA seed is copied to a pinned array, so the garbage collector cannot leave an older copy behind.
+        Cleared(nameof(BouncyCastlePostQuantumBackend.ImportMlDsaSeed), nameof(CryptographicOperations.ZeroMemory), copies: 0);
+        var import = RandomSourceWiringTests.Instructions(typeof(BouncyCastlePostQuantumBackend)
+            .GetMethod(nameof(BouncyCastlePostQuantumBackend.ImportMlDsaSeed), AllDeclared)!).ToList();
+        var allocation = import.FindIndex(instruction => instruction.Member is { Name: nameof(GC.AllocateArray) });
+        import[allocation - 1].OpCode.Should().Be(OpCodes.Ldc_I4_1, "the last argument is pinned: true");
 
         // The random bytes are copied by SingleDraw; the key and the context copied here are not secret.
         Cleared(nameof(BouncyCastlePostQuantumBackend.EncapsulateMlKem1024), nameof(IDisposable.Dispose), copies: 1);

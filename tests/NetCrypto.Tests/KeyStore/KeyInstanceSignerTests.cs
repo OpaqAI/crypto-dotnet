@@ -1895,17 +1895,20 @@ public class KeyInstanceSignerTests
         await FluentActions.Awaiting(() => signer.SignAsync(Payload)).Should().ThrowExactlyAsync<CryptographicException>();
     }
 
-    [Fact]
-    public async Task HostileStore_Ordinary_ThatKeepsAndRewritesItsResult_CannotChangeWhatWasReturned()
+    [Theory]
+    [InlineData(KeyType.Ed25519, "ed25519")]
+    [InlineData(KeyType.MlDsa87, "ml-dsa-87")]
+    public async Task HostileStore_Ordinary_ThatKeepsAndRewritesItsResult_CannotChangeWhatWasReturned(
+        KeyType keyType, string algorithm)
     {
         using var inner = CapableStoreTestSupport.NewStore();
-        var info = await SeedInfoAsync(inner, KeyType.Ed25519);
+        var info = await SeedInfoAsync(inner, keyType);
         byte[]? retained = null;
         var store = new HostileCapableStore(inner)
         {
             Sign = async (request, ct) => retained = await inner.SignAsync(request, ct),
         };
-        var signer = new KeyInstanceSigner(store, info, SignCapability(KeyType.Ed25519, KeyStoreAlgorithms.Ed25519));
+        var signer = new KeyInstanceSigner(store, info, SignCapability(keyType, new KeyStoreAlgorithmId(algorithm)));
 
         var signature = await signer.SignAsync(Payload);
         var returned = (byte[])signature.Clone();
@@ -1913,7 +1916,7 @@ public class KeyInstanceSignerTests
 
         signature.Should().Equal(returned);
         signature.Should().NotBeSameAs(retained);
-        CapableStoreTestSupport.CryptoProvider.Verify(KeyType.Ed25519, info.PublicKey, Payload, signature).Should().BeTrue();
+        CapableStoreTestSupport.CryptoProvider.Verify(keyType, info.PublicKey, Payload, signature).Should().BeTrue();
     }
 
     [Fact]

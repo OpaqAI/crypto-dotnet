@@ -81,8 +81,8 @@ public static class JwkConverter
     /// <remarks>
     /// The private key leaves this method as a base64url <em>string</em> in the JWK, <c>d</c> or, for
     /// ML-DSA-87, <c>priv</c>, which managed code cannot wipe — only take this egress when a serialized
-    /// private JWK is genuinely required. The converter checks the private key's encoding length and wipes
-    /// the transient byte copy on success and failure.
+    /// private JWK is genuinely required. The converter reads the private key in place, and makes the string
+    /// only after it has checked the key's length and, for ML-DSA-87, the pair.
     /// <para>
     /// For ML-DSA-87 <c>priv</c> is the 32-byte seed, and the converter also derives the public key from it
     /// and refuses a pair whose public half is another one: RFC 9964 §7.4 warns that using such a JWK can
@@ -100,28 +100,23 @@ public static class JwkConverter
     {
         ArgumentNullException.ThrowIfNull(keyPair);
         var jwk = ToPublicJwk(keyPair);
-        var privateKey = keyPair.PrivateKey;
-        try
+        var keyType = keyPair.KeyType;
+
+        // The key is read in place, so there is no copy to wipe. It becomes a string, which nothing can
+        // wipe, only after every check has passed: a refused pair leaves none behind.
+        var encoded = keyPair.WithPrivateKey(privateKey =>
         {
-            RawKeyGuard.RequireLength(privateKey, keyPair.KeyType.PrivateKeyLength(), nameof(privateKey),
-                $"The {keyPair.KeyType} private key");
-            var encoded = Multibase.Encode(privateKey, MultibaseEncoding.Base64Url, includePrefix: false);
-            if (keyPair.KeyType == KeyType.MlDsa87)
-            {
-                if (CreateMlDsa87Jwk(MlDsa87.Default.DerivePublicKey(privateKey)).Pub != jwk.Pub)
-                    throw new ArgumentException(
-                        "The ML-DSA-87 public key does not belong to the private key.", "publicKey");
-                jwk.Priv = encoded;
-            }
-            else
-            {
-                jwk.D = encoded;
-            }
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(privateKey);
-        }
+            RawKeyGuard.RequireLength(privateKey, keyType.PrivateKeyLength(), nameof(privateKey), $"The {keyType} private key");
+            if (keyType == KeyType.MlDsa87
+                && CreateMlDsa87Jwk(MlDsa87.Default.DerivePublicKey(privateKey)).Pub != jwk.Pub)
+                throw new ArgumentException("The ML-DSA-87 public key does not belong to the private key.", "publicKey");
+            return Multibase.Encode(privateKey, MultibaseEncoding.Base64Url, includePrefix: false);
+        });
+
+        if (keyType == KeyType.MlDsa87)
+            jwk.Priv = encoded;
+        else
+            jwk.D = encoded;
         return jwk;
     }
 
@@ -154,7 +149,12 @@ public static class JwkConverter
     /// </para>
     /// <para>
     /// <b>ML-DSA-87 keys</b> (AKP, RFC 9964) require an <c>alg</c> of exactly <c>ML-DSA-87</c> and a decoded
-    /// <c>pub</c> of exactly 2592 bytes. Every such value is a public key.
+    /// <c>pub</c> of exactly 2592 bytes. Every such value is a public key, and for some of them anyone can make
+    /// a signature that verifies (see <see cref="IKeyGenerator.FromPublicKey"/>).
+    /// </para>
+    /// <para>
+    /// <b>Trust the returned <see cref="KeyType"/>, not the JWK's <c>alg</c>.</b> <c>alg</c> is read only in an AKP
+    /// JWK. An OKP or EC JWK that says <c>"alg": "ML-DSA-87"</c> still gives the classical key it holds.
     /// </para>
     /// <para>
     /// <b>A private member is ignored</b>: <c>d</c>, or <c>priv</c> in an AKP JWK. The result is the public

@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using FluentAssertions;
 using NetCid;
 using NetCrypto.Tests.KeyStore;
+using Org.BouncyCastle.Crypto.Digests;
 
 namespace NetCrypto.Tests.Crypto;
 
@@ -59,7 +60,7 @@ public class MlDsa87SigningTests
     [InlineData(2593)]
     public void APublicKeyOfAnotherLength_IsRefused_NamingPublicKey_NeverReportedAsABadSignature(int length)
     {
-        // FIPS 204 §3.6.2 would return false. NetCrypto throws, as it does for every other key type (FR-26).
+        // FIPS 204 §3.6.2 would return false. NetCrypto throws, as it does for Ed25519 (FR-26).
         var publicKey = RandomNumberGenerator.GetBytes(length);
 
         FluentActions.Invoking(() => Generator.FromPublicKey(KeyType.MlDsa87, publicKey))
@@ -245,6 +246,40 @@ public class MlDsa87SigningTests
 
         FluentActions.Invoking(() => new KeyInstanceSigner(store, info, capability))
             .Should().ThrowExactly<ArgumentException>().WithParameterName("info");
+    }
+
+    // ------------------------------------------------------------ a key anyone can sign for
+
+    [Fact]
+    public void AKeyOfZeros_IsAPublicKey_AndVerifiesASignatureMadeWithoutAnyPrivateKey()
+    {
+        // FIPS 204 accepts both, and so does Wycheproof (ZeroPublicKey). FR-26 rule 5 and the docs of FromPublicKey
+        // tell callers, and this shows that what they say is true. With t1 = 0 the signature equation has the
+        // solution z = 0 and no hints, for which w1 is zero.
+        var key = new byte[2592];
+        Generator.FromPublicKey(KeyType.MlDsa87, key).PublicKey.Should().Equal(key);
+        JwkConverter.ExtractPublicKey(JwkConverter.ToPublicJwk(KeyType.MlDsa87, key)).PublicKey.Should().Equal(key);
+        KeyType.MlDsa87.IsValidEcPoint(key).Should().BeTrue();
+
+        var mu = Shake256(Shake256(key), [0, 0], Message);
+        var signature = new byte[4627];
+        Shake256(mu, new byte[1024]).CopyTo(signature, 0);
+        for (var i = 64; i < 64 + 7 * 640; i += 5)      // z = 0: two 20-bit fields of 2^19 in every 5 bytes
+            (signature[i + 2], signature[i + 4]) = (0x08, 0x80);
+
+        Crypto.Verify(KeyType.MlDsa87, key, Message, signature).Should().BeTrue();
+        using var real = Generator.Generate(KeyType.MlDsa87);
+        Crypto.Verify(KeyType.MlDsa87, real.PublicKey, Message, signature).Should().BeFalse("it is made for the other key");
+    }
+
+    private static byte[] Shake256(params byte[][] parts)
+    {
+        var shake = new ShakeDigest(256);
+        foreach (var part in parts)
+            shake.BlockUpdate(part, 0, part.Length);
+        var output = new byte[64];
+        shake.OutputFinal(output, 0, output.Length);
+        return output;
     }
 
     // ------------------------------------------------------------ Multikey

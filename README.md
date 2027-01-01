@@ -45,7 +45,9 @@ It is the strict inverse, so one key has one string: it refuses any other base, 
 a non-key multicodec, a wrong length and an EC key that is not compressed. It does not check the
 point, so pass `KeyTypeExtensions.FromMulticodec(codec)` and `key` to `IKeyGenerator.FromPublicKey`,
 which checks the point for the EC key types, the coefficients for ML-KEM-1024, and the length only for
-Ed25519, X25519 and ML-DSA-87. An ML-DSA-87 key starts with `u` (base64url), as did:key requires for that
+Ed25519, X25519 and ML-DSA-87. None of these checks shows that someone holds the private key, and for some
+ML-DSA-87 keys, such as 2592 zero bytes, anyone can make a signature that verifies. Accept a key because of
+where it came from. An ML-DSA-87 key starts with `u` (base64url), as did:key requires for that
 type, and every other key with `z` (base58btc).
 Do not read keys with `NetCid.Multibase.Decode`: it reads base58btc, base64url, base32 and base36 (the last
 two in any case, mixed case included) for every key type, so several strings decode to the same key.

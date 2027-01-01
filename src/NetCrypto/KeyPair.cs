@@ -24,6 +24,8 @@ namespace NetCrypto;
 /// <see cref="ToPrivateJwk"/>) are outside this type's control — the same caveat under which
 /// <see cref="System.Security.Cryptography.CryptographicOperations.ZeroMemory"/> itself operates. Prefer
 /// <see cref="WithPrivateKey{T}"/>, which exposes the secret as a span without creating a copy.
+/// For ML-KEM-1024 and ML-DSA-87 the backend also leaves expanded private keys in memory, which disposing the
+/// pair does not clear (see <see cref="DefaultKemProvider"/> and <see cref="DefaultCryptoProvider"/>).
 /// </para>
 /// </remarks>
 public sealed class KeyPair : IDisposable

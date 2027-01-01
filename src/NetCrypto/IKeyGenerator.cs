@@ -19,7 +19,8 @@ public interface IKeyGenerator
     /// expanded private key.</summary>
     /// <remarks>
     /// A private key does not say its type. 32 bytes can be a key of several types, so check where the type
-    /// came from: with the wrong one you get another key pair, not an error.
+    /// came from: with the wrong one you get another key pair, not an error. Do not use the same bytes for keys
+    /// of two types: whoever breaks the weaker one then has the other.
     /// </remarks>
     /// <exception cref="ArgumentException"><paramref name="keyType"/> is outside the enum, or
     /// <paramref name="privateKey"/> is not a valid private key for it.
@@ -34,6 +35,11 @@ public interface IKeyGenerator
     /// coefficient is below 3329 (FIPS 203 §7.2). They throw
     /// <see cref="ArgumentException"/> with parameter name <c>publicKey</c> on invalid input.
     /// </summary>
+    /// <remarks>
+    /// A valid key is not a trusted one: nothing here shows that anyone holds the private key. For some ML-DSA-87
+    /// keys, such as 2592 zero bytes, anyone can make a signature that verifies, and FIPS 204 accepts both the key and
+    /// the signature. Accept a key because of where it came from.
+    /// </remarks>
     PublicKeyReference FromPublicKey(KeyType keyType, ReadOnlySpan<byte> publicKey);
 
     /// <summary>Derive an X25519 key agreement key from an Ed25519 key pair.</summary>

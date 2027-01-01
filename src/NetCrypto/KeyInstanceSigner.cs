@@ -53,8 +53,8 @@ namespace NetCrypto;
 /// <para>
 /// The signer returns whatever valid signature the store produced, so its signatures are
 /// deterministic exactly when the store's are. A store that randomizes its nonces, as an HSM or
-/// KMS may, gives different valid bytes for the same input. So does every ML-DSA-87 signature of
-/// <see cref="CapableInMemoryKeyStore"/>. The recoverable digest signatures of
+/// KMS may, gives different valid bytes for the same input. So does ML-DSA-87 signing in a
+/// <see cref="CapableInMemoryKeyStore"/> over <see cref="DefaultCryptoProvider"/>. The recoverable digest signatures of
 /// <see cref="CapableInMemoryKeyStore"/> are deterministic (RFC 6979 nonces).
 /// </para>
 /// <para>

@@ -15,7 +15,7 @@ public provider:
 |---|---|---|
 | 69 valid | none, or empty | return `true` |
 | 161 invalid | none | return `false`. Three of them have a signature of 4626 or 4628 bytes. |
-| 4 invalid | none | throw `ArgumentException` naming `publicKey`, because the key is 2591 or 2593 bytes. Wycheproof, like FIPS 204, expects a refusal. NetCrypto refuses too, but with an exception, as it does for every other key type (PRD FR-26). |
+| 4 invalid | none | throw `ArgumentException` naming `publicKey`, because the key is 2591 or 2593 bytes. Wycheproof, like FIPS 204, expects a refusal. NetCrypto refuses too, but with an exception, as it does for Ed25519 (PRD FR-26). |
 | 2 valid | 7 and 255 bytes | return `false`, because the public API always uses an empty context. The test also gives the internal operation the context, and there the signature is valid. |
 | 5 invalid | 256 bytes | return `false` |
 

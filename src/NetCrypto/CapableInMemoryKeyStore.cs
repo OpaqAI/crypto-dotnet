@@ -42,7 +42,9 @@ namespace NetCrypto;
 /// place, and the store checks its result like any other. Decapsulation
 /// (<see cref="DecapsulateAsync(KeyDecapsulateRequest, CancellationToken)"/>) involves none either: the
 /// library's own ML-KEM code reads the stored seed in place. So an <see cref="IKemProvider"/> that an
-/// application registers in place of the default does not reach this store.
+/// application registers in place of the default does not reach this store. The post-quantum backend leaves
+/// expanded private keys in memory that neither deleting a key nor disposing the store clears (see
+/// <see cref="DefaultCryptoProvider"/> and <see cref="DefaultKemProvider"/>).
 /// </para>
 /// <para>
 /// Request-based signing and agreement report provider argument faults naming

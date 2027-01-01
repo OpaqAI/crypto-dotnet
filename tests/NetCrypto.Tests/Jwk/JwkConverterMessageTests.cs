@@ -259,8 +259,9 @@ public class JwkConverterMessageTests
 
         var reads = uses.Where(use => use.Accessor.StartsWith("get_", StringComparison.Ordinal)).ToList();
         reads.Where(use => !Same(use.Method, extract))
-            .Select(use => $"{use.Method.DeclaringType!.Name}.{use.Method.Name}.{use.Accessor}")
-            .Should().BeEquivalentTo(new[] { "JwkConverter.ToPrivateJwk.get_Pub", "JwkConverter.ToPrivateJwk.get_Pub" },
+            .Select(use => $"{use.Method.DeclaringType!.FullName}.{use.Method.Name}.{use.Accessor}")
+            .Should().HaveCount(2).And.OnlyContain(
+                use => use.StartsWith("NetCrypto.JwkConverter+") && use.Contains("<ToPrivateJwk>") && use.EndsWith(".get_Pub"),
                 "no NetCrypto method other than ExtractPublicKey reads a JWK it was given: ToPrivateJwk compares " +
                 "the pub of two JWKs it has just made");
         reads.Where(use => Same(use.Method, extract)).Select(use => use.Accessor)

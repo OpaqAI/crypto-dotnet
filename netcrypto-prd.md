@@ -1146,9 +1146,9 @@ Migrate `JwkConverter` verbatim (`ToPublicJwk(KeyType, byte[])`, `ToPublicJwk(Ke
 - [ ] **Private encoding lengths (#59).** `ToPrivateJwk` and its `KeyPair` convenience method
   require the raw private-key width for the pair's type. P-384 requires 48 bytes, P-521 requires
   66, and each other supported type requires 32. A wrong length throws
-  `ArgumentException(privateKey)` after public conversion succeeds. The transient private
-  copy is wiped even when the length check fails. Source review verifies this by construction.
-  The length check and encoding share the `try` whose `finally` wipes the copy.
+  `ArgumentException(privateKey)` after public conversion succeeds. The private key is read in
+  place (FR-18), and encoded only after this check and, for ML-DSA-87, the comparison of the two halves, so a
+  refused pair leaves no string with the key. Source review verifies the order.
 - [ ] **On-curve guarantee (invalid-curve defense, RFC 7518 §6.2.2):** `ExtractPublicKey` validates every
   EC point against the stated curve via `EcPointValidator.EnsureOnCurve` **before** returning, throwing
   `CryptographicException` for an off-curve / out-of-range / identity point whose coordinates pass the
@@ -1500,7 +1500,7 @@ extends the FR-1/FR-7 surface of `KeyPair`, the reference key store, and `KeyPai
 5. **Generator/provider intermediates wiped in `finally`:** the Ed25519 expanded scalar and
    clamped X25519 scalar in `DeriveX25519FromEd25519` (stack-allocated and cleared), exported
    NSec private blobs, `ECParameters.D` after every platform import (`DefaultCryptoProvider`
-   sign/ECDH and generator restore paths), secp256k1 stack buffers, the ML-KEM-1024 or ML-DSA-87 seed drawn for a new key, and `JwkConverter.ToPrivateJwk`'s transient clone. secp256k1 generation,
+   sign/ECDH and generator restore paths), secp256k1 stack buffers, and the ML-KEM-1024 or ML-DSA-87 seed drawn for a new key. secp256k1 generation,
    restoration, and both signing paths dispose the temporary NBitcoin `ECPrivKey` on exit
    to wipe the scalar it owns. The pinned NBitcoin.Secp256k1 4.0.0 leaves two complete
    copies of the private key in uncleared backend-owned managed hash buffers after every
@@ -1533,7 +1533,9 @@ extends the FR-1/FR-7 surface of `KeyPair`, the reference key store, and `KeyPai
 
 **Honesty rule (docs):** managed-memory zeroization is best-effort — JIT spills, caller-held
 clones, and strings (JWK `d`) are outside the library's control; the XML docs of `KeyPair`,
-`WithPrivateKey`, and `ToPrivateJwk` state this explicitly.
+`WithPrivateKey`, and `ToPrivateJwk` state this explicitly. Those of `KeyPair`, `KeyPairSigner`,
+`CapableInMemoryKeyStore`, `DefaultKemProvider` and `DefaultCryptoProvider` also say what the post-quantum backend
+leaves behind (FR-24 rule 8).
 
 **Acceptance criteria:**
 - [ ] Disposing a `KeyPair` zeroizes the backing store (asserted via reflection) and makes
@@ -1548,8 +1550,8 @@ clones, and strings (JWK `d`) are outside the library's control; the XML docs of
   of an existing alias leaves the stored pair intact.
 - [ ] `KeyPairSigner` disposal destroys the wrapped pair by default and leaves it alive with
   `ownsKeyPair: false`; post-dispose members throw.
-- [ ] No internal NetCrypto code path reads `KeyPair.PrivateKey` without a matching wipe
-  (`JwkConverter.ToPrivateJwk` is the only remaining reader and wipes its clone).
+- [ ] No internal NetCrypto code path reads `KeyPair.PrivateKey`, whose every read is a copy that is not pinned
+  (read from the compiled assembly).
 - [ ] The pinned backing array is not relocated by a forced compacting GC (fixed-pointer
   stability test).
 - [ ] Every `Generate`/`FromPrivateKey` key type round-trips and its backing store zeroes on
@@ -1923,7 +1925,8 @@ FR-20, which runs the vectors on each of the five RIDs.
    generator that hands out the 32 bytes once, in one piece, and throws if asked for anything else, so a
    release that drew differently fails. BouncyCastle's own generator is never used. Signing is hedged: 32
    fresh bytes go into every signature.
-8. **Memory.** NetCrypto clears the seed copies and random bytes it makes. **BouncyCastle's own copies stay
+8. **Memory.** NetCrypto clears the seed copies and random bytes it makes. Its copy of an ML-DSA seed is pinned,
+   because BouncyCastle makes none of its own. **BouncyCastle's own copies stay
    in memory, and it offers no way to clear them:** the expanded private key, its copies of an ML-KEM seed
    and of the random bytes, and the secret polynomials and hashes computed on the way. They remain on the
    heap until the garbage collector reuses the memory, and some remain on the stack until it is overwritten.
@@ -2065,19 +2068,24 @@ signing API, with no interface of its own. Other parameter sets, HashML-DSA and 
 
 1. **The private key is the seed.** FIPS 204 §3.6.3 allows storing it and expanding it again. The expanded key
    (4896 bytes) is never accepted or returned. 32 bytes are also a private key of other types, and the bytes do not say
-   which. `IKeyGenerator.FromPrivateKey` says so in its docs.
+   which. `IKeyGenerator.FromPrivateKey` says so in its docs, and says not to use the same bytes for keys of two types.
 2. **Pure ML-DSA with an empty context, and no option to change it.** RFC 9964 §5 requires an empty context for JOSE and
    COSE. A signature made elsewhere with a context does not verify here. A context can be added later without a
    breaking change.
-3. **Signing is hedged** (FIPS 204 §3.4): 32 fresh bytes go into every signature, so two signatures of one message differ.
-   FR-23 rule 1 governs how they are drawn. Nothing that calls this API may rely on equal signatures.
+3. **`DefaultCryptoProvider` signs in the hedged mode** (FIPS 204 §3.4): 32 fresh bytes go into every signature, so two
+   signatures of one message differ. FR-23 rule 1 governs how they are drawn. Another provider or store may sign
+   deterministically, and its signatures are as valid. So a caller relies neither on equal signatures nor on different ones.
 4. **What `Verify` answers.** `false` for any signature that does not verify, one of another length included.
    `ArgumentException(publicKey)` for a key that is not 2592 bytes, as for Ed25519: the caller has the wrong key, and
    the signature was never looked at. FIPS 204 §3.6.2 returns `false` for both lengths, so this differs from it on
    purpose. `CryptographicException`, **never `false`**, when the backend fails, because then nobody knows whether the
    signature is valid (FR-24 rule 5).
-5. **A public key is checked for length only.** FIPS 204 Algorithm 23 decodes every 2592 bytes to a key, so there is nothing
-   else to check, and a key from another party can be one that nobody can sign for.
+5. **A public key is checked for length only.** FIPS 204 Algorithm 23 decodes every 2592 bytes to a key. So a key from
+   another party can be one that nobody can sign for, **or one that everybody can**: when the `t1` part is zero, as in a
+   key of 2592 zero bytes, a valid signature takes no private key, and the same holds for 2592 bytes of `0xFF`. `Verify`
+   answers `true` for such a signature, as FIPS 204 and Wycheproof (`ZeroPublicKey`) require, and the library does not
+   refuse the key. The docs of `FromPublicKey`, `IsValidEcPoint` and `ExtractPublicKey` say so, and the README says to
+   accept a key because of where it came from.
 6. **`EcdsaSignatureFormat` is ignored**, as for Ed25519. An undefined value is still refused (FR-3).
 7. **Key stores.** The store and `KeyInstanceSigner` check the length, exactly 4627 bytes, and then the signature, as for
    every other `Sign` id (FR-7b rule 11). The reference store's bound for the data stays 1 MiB. ML-DSA-87 signs
@@ -2087,7 +2095,8 @@ signing API, with no interface of its own. Other parameter sets, HashML-DSA and 
 9. **JWK.** RFC 9964: `kty` is `AKP`, `alg` is `ML-DSA-87` and required, `pub` is the public key, and `priv` is the seed.
    There is no `crv`, `x` or `d`. `ToPrivateJwk` derives the public key from the seed and refuses a pair whose public
    half is another one, naming `publicKey`, because RFC 9964 §7.4 warns that using such a JWK can expose the private key.
-   `ExtractPublicKey` ignores `priv`, as it ignores `d`.
+   `ExtractPublicKey` ignores `priv`, as it ignores `d`. It reads `alg` only when `kty` is `AKP`, so its docs say to
+   trust the returned key type and not the JWK's `alg`.
 
 **Acceptance criteria:**
 - [ ] `Generate`, `FromPrivateKey` and `FromPublicKey` give a 2592-byte public key, and a 32-byte private key where there
@@ -2098,6 +2107,8 @@ signing API, with no interface of its own. Other parameter sets, HashML-DSA and 
   and for a signature made with a context.
 - [ ] Public keys of 0, 1952, 2591 and 2593 bytes name `publicKey` in `FromPublicKey`, and in `Verify` whether the
   signature's length is right or not. Private keys of 0, 31, 33, 64 and 4896 bytes name `privateKey`.
+- [ ] A signature made without any private key verifies under a key of 2592 zero bytes, which every public path
+  accepts (rule 5). The test states what FIPS 204 requires; it is not a goal.
 - [ ] With the BouncyCastle assembly missing, generating, signing and verifying throw `CryptographicException`.
 - [ ] All 241 cases of Wycheproof's ML-DSA-87 verification file (commit, hash and license in the fixture's record) run
   through the provider. The 234 without a context get the published answer, where a refusal is an exception for the
