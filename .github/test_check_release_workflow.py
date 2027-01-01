@@ -3,6 +3,8 @@ from pathlib import Path
 import re
 import unittest
 
+import yaml
+
 
 WORKFLOW = Path(__file__).with_name("workflows") / "release.yml"
 
@@ -28,13 +30,13 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertRegex(self.jobs["publish"], r"(?m)^    needs: \[pack, smoke\]$")
 
     def test_publish_runs_two_actions_and_needs_no_checkout(self):
-        publish = self.jobs["publish"]
-        self.assertEqual(re.findall(r"(?m)^ +(?:- )?uses: ([^@\n]+)@", publish),
+        steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["publish"]["steps"]
+        self.assertEqual([step["uses"].split("@")[0] for step in steps if "uses" in step],
                          ["actions/download-artifact", "NuGet/login"])
         # Without a checkout, gh finds the repository only through GH_REPO. Losing it would fail
         # the release step after the package is already on NuGet.
-        self.assertRegex(publish[publish.index("- name: Create GitHub release"):],
-                         r"(?m)^          GH_REPO: \$\{\{ github\.repository \}\}")
+        release = next(step for step in steps if "gh release create" in step.get("run", ""))
+        self.assertEqual(release["env"]["GH_REPO"], "${{ github.repository }}")
 
     def test_nuget_login_and_push_precede_github_release(self):
         publish = self.jobs["publish"]

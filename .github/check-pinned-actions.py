@@ -2,8 +2,9 @@
 
 This reads what each `uses:` says. It cannot tell whether a SHA belongs to the repository it is
 written against, or whether the version comment beside it is true: check both when a pin changes.
-It does not look inside pinned actions, Dockerfiles, container images or scripts. It catches
-mistakes, not someone who also edits this check, the job that runs it, or how git writes the files.
+It reads only `uses:`. It does not look inside pinned actions, or at scripts, Dockerfiles and the
+images that `container:`, `services:` or a Docker action's `image:` name. It catches mistakes, not
+someone who also edits this check, the job that runs it, or how git writes the files.
 """
 import re
 import sys
@@ -19,7 +20,8 @@ DOCKER = re.compile(r"docker://[^\s@]+@sha256:[0-9a-f]{64}")
 # YAML parsers disagree on whether these end a line, so one could hide a step from this check.
 ODD_LINE_BREAK = re.compile("[\x85\u2028\u2029]|\r(?!\n)")
 ADVICE = ("Use owner/repo@<40-character commit SHA>, docker://image@sha256:<digest>, or "
-          "$/.github/... for an action or workflow in this repository (not ./, which is the workspace).")
+          "$/.github/... (not ./) for an action or workflow in this repository. "
+          "A key that contains ${{ is treated as `uses`.")
 
 
 def uses_values(node, seen):
@@ -43,7 +45,7 @@ def is_pinned(reference, files):
     if REMOTE.fullmatch(reference) or DOCKER.fullmatch(reference):
         return True
     # `$/` is this repository at the running commit, so a file this check reads is pinned with it.
-    # `./` is the workspace, where an earlier step may have put other code.
+    # `./` is not accepted: in a step it is the workspace, where an earlier step may have put other code.
     if not reference.startswith("$/"):
         return False
     target = Path(reference[2:])
@@ -51,10 +53,13 @@ def is_pinned(reference, files):
 
 
 def main():
-    files = {path for path in Path(".github/workflows").glob("*") if path.suffix.lower() in {".yml", ".yaml"}}
+    # GitHub also runs a workflow whose whole name is `.yml`, which has no suffix to Path.
+    files = {path for path in Path(".github/workflows").glob("*")
+             if path.name.lower().endswith((".yml", ".yaml"))}
     if not files:
         sys.exit("No workflow files found under .github/workflows")
-    files.update(Path(".github").rglob("action.yml"), Path(".github").rglob("action.yaml"))
+    files.update(path for path in Path(".github").rglob("*")
+                 if path.name.lower() in {"action.yml", "action.yaml"})
     problems = []
     checked = 0
     for path in sorted(files):

@@ -141,6 +141,16 @@ class PinnedActionsTests(unittest.TestCase):
             ".github/codeql/codeql-config.yml": "queries:\n  - uses: security-extended\n",
         })
 
+    def test_unusual_file_names_are_checked(self):
+        unpinned = workflow("      - uses: actions/cache@v4")
+        for name in ("workflows/.yml", "workflows/.yaml", "workflows/..yml", "workflows/CI.YML",
+                     "actions/setup/Action.yml"):
+            with self.subTest(name=name):
+                self.assert_refused({
+                    ".github/workflows/build.yml": workflow(f"      - uses: actions/checkout@{SHA}"),
+                    f".github/{name}": unpinned,
+                }, f".github/{name}:6:")
+
     def test_unused_composite_action_is_checked(self):
         self.assert_refused({
             ".github/workflows/build.yml": workflow("      - run: make"),
