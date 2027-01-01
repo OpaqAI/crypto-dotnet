@@ -417,10 +417,11 @@ public interface ICapableKeyStore : IKeyStoreCapabilityProvider
     /// <exception cref="ArgumentException">
     /// The request's alias, instance id, or algorithm id is invalid, the peer public key
     /// exceeds the advertised <see cref="KeyStoreCapability.MaxInputBytes"/>, or the peer public
-    /// key is not usable with the requested algorithm: it has the wrong length or prefix; on a NIST
-    /// curve, it is out of range, off the curve or the point at infinity; on X25519, it is a
-    /// low-order point. A backend may refuse a key for reasons of its own, such as an encoding it does
-    /// not support. The same request will be refused again, so do not retry it.
+    /// key is not usable with the requested algorithm. For the ids in <see cref="KeyStoreAlgorithms"/>,
+    /// that is a key with the wrong length or prefix; on a NIST curve, one that is out of range, off
+    /// the curve or the point at infinity; on X25519, a low-order point. A backend may also refuse a
+    /// usable key for a reason of its own, such as an encoding it does not support. The same request
+    /// will be refused again, so do not retry it unchanged.
     /// </exception>
     /// <exception cref="KeyNotFoundException">
     /// The alias holds no key in this namespace, or holds a different key instance.
@@ -430,11 +431,11 @@ public interface ICapableKeyStore : IKeyStoreCapabilityProvider
     /// (<see cref="KeyStoreError.Unsupported"/>), or the backend refused the caller or failed.
     /// Branch on <see cref="KeyStoreException.Error"/>, as <see cref="KeyStoreError"/> describes.
     /// Stop on <see cref="KeyStoreError.AccessDenied"/>. On <see cref="KeyStoreError.Throttled"/>,
-    /// wait before you retry. On <see cref="KeyStoreError.Unavailable"/>, consider a bounded retry
-    /// only for a transient failure: an unusable stored key is reported the same way, and no retry
-    /// repairs it. When <see cref="KeyStoreException.RetryAfter"/> is set, wait at least that long. A
-    /// backend failure is not a verdict on the peer public key, so do not reject the peer because of
-    /// it.
+    /// wait before you retry. On <see cref="KeyStoreError.Unavailable"/>, consider a bounded retry or
+    /// failover for a transient failure. The error does not say whether it is one, so stop if it
+    /// repeats: an unusable stored key is reported the same way, and no retry repairs it. When
+    /// <see cref="KeyStoreException.RetryAfter"/> is set, wait at least that long. A backend failure is
+    /// not a verdict on the peer public key, so do not reject the peer because of it.
     /// </exception>
     Task<byte[]> DeriveSharedSecretAsync(KeyAgreementRequest request, CancellationToken ct = default);
 }

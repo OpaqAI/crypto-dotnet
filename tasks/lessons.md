@@ -1250,7 +1250,7 @@ A test of a shared helper reaches it through every caller that uses it.
 PR #157's external review found two problems with one cause. The XML docs of
 `ICapableKeyStore.DeriveSharedSecretAsync` described every backend failure as `Unavailable` and told
 callers to retry a bounded number of times. That is true of `CapableInMemoryKeyStore`, the only store in
-this repository. A remote store can also raise `AccessDenied`, where a retry never helps, or `Throttled`,
+this repository. A remote store can also raise `AccessDenied`, where a retry does not help, or `Throttled`,
 where the caller must wait, and `KeyStoreException.cs` already said so. Rule 10 in the README and the PRD
 then told every adapter author to refuse an "off-curve" peer key. That is right on the NIST curves. On
 X25519 it refuses usable keys on the twist, which the library accepts. Two adversarial rounds had checked
@@ -1261,7 +1261,7 @@ search for the rest.
 Before writing on an interface, or in a rule for adapter authors, ask what a different implementation does:
 a remote store, a provider with fewer encodings, another key type. A sentence that holds only for our
 implementation goes on that class and names it. A policy that is already stated on a type, such as
-`KeyStoreError`, is cited and agreed with, not written a second time. Brief the reviewer of such text to
+`KeyStoreError`, is cited, and every summary of it is checked against it. Brief the reviewer of such text to
 check it against an implementation that is not in the repository. When a finding names one false sentence,
 search every document for the same claim before calling it fixed.
 

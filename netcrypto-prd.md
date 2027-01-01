@@ -474,20 +474,23 @@ precisely so that it can — but must never reuse one of these for different obs
     platform exception type leaks**, and the original is preserved as `InnerException`. Argument
     faults remain parameter-named `ArgumentException`/`ArgumentNullException` per NFR-3 — a
     caller's own mistake must not be retried as a backend condition, so an unusable peer public key
-    is a parameter fault, not `Unavailable`. Unusable means the wrong length or prefix; on a NIST
-    curve, a point that is out of range, off the curve or the identity; on X25519, a low-order point.
-    X25519 reduces a coordinate at or above p and also works on the curve's twist (RFC 7748), so
-    neither makes an X25519 key unusable. The store decides **from the key itself, before it calls its
-    provider**. A `CryptographicException` does not say which side is at fault, so once the peer key
-    has passed, that exception is a backend failure, `Unavailable`, as it is on a path whose only
-    caller input is opaque bytes (issue #110). A cancellation claim is honored only when the caller's
-    token was actually cancelled.
+    is a parameter fault, not `Unavailable`. For the ids in `KeyStoreAlgorithms`, unusable means the
+    wrong length or prefix; on a NIST curve, a point that is out of range, off the curve or the
+    identity; on X25519, a low-order point. X25519 ignores the top bit, reduces a coordinate at or
+    above p and also works on the curve's twist (RFC 7748), so none of these makes an X25519 key
+    unusable. A store that advertises an agreement id of its own makes the checks that id's curve
+    needs. The store decides **from the key itself, before it calls its provider**. A
+    `CryptographicException` does not say which side is at fault, so once the peer key has passed,
+    that exception is a backend failure, `Unavailable`, as it is on a path whose only caller input is
+    opaque bytes (issue #110). A backend that says unambiguously that it refuses a usable key, for
+    example in an encoding it does not support, still gives a parameter fault. A cancellation claim is
+    honored only when the caller's token was actually cancelled.
     Callers apply retry policy to the outer error code and retry hint, and treat the inner exception
     as diagnostic only. They stop on `AccessDenied`, wait before they retry on `Throttled`, and
-    consider a bounded retry of `Unavailable` only for a transient failure, because it may describe a
-    permanent one, such as an unusable stored key. When `RetryAfter` is set, they wait at least that
-    long. On agreement, a backend failure is not a verdict on the peer key, so the caller does not
-    reject the peer because of it.
+    consider a bounded retry of `Unavailable` for a transient failure. The code does not say whether
+    the failure is transient, and it can be permanent, as an unusable stored key is, so they stop if it
+    repeats. When `RetryAfter` is set, they wait at least that long. On agreement, a backend failure is
+    not a verdict on the peer key, so the caller does not reject the peer because of it.
 
 **Integrity obligations the FR-7b gates added** (each is NFR-6 applied to this surface; all four
 were found by the adversarial pass or the NFR-3 sweep against a first implementation that looked
@@ -755,8 +758,8 @@ so a token cancelled while the call waited is honored. The three request-based m
 that token check differently: after the replay lookup. A cancelled token throws
 `OperationCanceledException`, and the call has no effect. Transferred import material stays
 unread. So the store's checks on the call itself take precedence over cancellation. Faults found
-only once the key has been read are not reached: an unknown alias or stale instance, a stored key that cannot perform
-the operation (for `SignDigestAsync`, a key that is not secp256k1; for `CreateSignerAsync`, a key
+only once the key has been looked up are not reached: an unknown alias or stale instance, a stored
+key that cannot perform the operation (for `SignDigestAsync`, a key that is not secp256k1; for `CreateSignerAsync`, a key
 whose type does not match an advertised algorithm), or an unusable peer public key. An
 algorithm `CreateSignerAsync` does not advertise at all is the store's own check and is reported
 ahead of the cancellation. Providers, and the digest producer, take no token. Once one is
@@ -1056,12 +1059,12 @@ composition. A paged `ListKeysAsync` is out of scope and tracked separately.
     the size bound is `ArgumentException(request)` with the default provider's exception type inside, and
     the provider is not called. Its message is the same for every key refused under one algorithm.
     Every input except the pseudo-random ones also states the expected verdict. The inputs cover
-    compressed and uncompressed points, X = 0, coordinates at and above p, NIST points off the curve,
-    X25519 points on the twist, the identity, hybrid and unknown prefixes, lengths one byte off, and
-    points of the other curves.
+    coordinates at and above p and lengths one byte off on all four algorithms; on X25519, points on
+    the twist; and on the NIST curves, compressed and uncompressed points, X = 0, points off the curve,
+    the identity, hybrid and unknown prefixes, and points of the other curves.
   - All 14 encodings of a low-order X25519 point (five values, two of them also as u + p, each with
-    and without bit 255) are refused. The verdict on each X25519 input is the same for every private
-    key tried, unclamped edge values included.
+    and without bit 255) are refused. The verdict on each 32-byte X25519 input is the same for every
+    private key tried, unclamped edge values included.
   - With a usable peer key, a provider's `CryptographicException`, or any subclass of it, is `Unavailable`
     on every agreement algorithm, with the same exception inside and a null `RetryAfter`. A failure of the
     store's own check is `Unavailable` in the same way, for any exception other than the two it refuses a

@@ -70,13 +70,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `CryptographicException` from the injected `ICryptoProvider` as a fault in the request. It now checks the
   peer public key itself, with the library's own code, before it calls the provider.
   - That exception is now `KeyStoreException(Unavailable)` with the original inside. It was
-    `ArgumentException` naming `request`, which told callers to discard a good peer key. If you catch
-    `ArgumentException` to detect a provider failure, catch `KeyStoreException` too. From this store,
-    `Unavailable` is not a verdict on the peer key, and it can be permanent: consider a bounded retry only
-    for a transient failure, and otherwise look at the provider and the stored key. Other stores can also
-    raise `AccessDenied` or `Throttled`, so code that works with any `ICapableKeyStore` branches on `Error`.
-  - An unusable peer key is still `ArgumentException` naming `request`: one with the wrong length or prefix,
-    a NIST point that is out of range, off the curve or at infinity, or a low-order X25519 point.
+    `ArgumentException` naming `request`, which told callers to discard a peer key that could be good. If
+    you catch `ArgumentException` to detect a provider failure, catch `KeyStoreException` too. From this
+    store, `Unavailable` is not a verdict on the peer key, and it can be permanent: consider a bounded retry
+    for a transient failure, and if it repeats, look at the provider and the stored key. Other stores can
+    also raise `AccessDenied` or `Throttled`, so code that works with any `ICapableKeyStore` branches on
+    `Error`.
+  - An unusable peer key is `ArgumentException` naming `request`: one with the wrong length or prefix,
+    a NIST point that is out of range, off the curve or at infinity, or a low-order X25519 point. With
+    `DefaultCryptoProvider` that is unchanged. With a custom provider that failed on such a key in another
+    way, for example with `FormatException`, the call used to give `Unavailable`.
   - The store refuses exactly the peer keys `DefaultCryptoProvider` refuses, whatever provider is injected. A
     custom provider that accepted others, such as hybrid SEC1 points, no longer receives them. One that
     accepts fewer should throw `ArgumentException` naming `publicKey`, which is still reported against
