@@ -2275,6 +2275,9 @@ internal sealed class HostileCapableStore(CapableInMemoryKeyStore inner) : ICapa
     public Task<byte[]> DeriveSharedSecretAsync(KeyAgreementRequest request, CancellationToken ct = default)
         => Count(inner.DeriveSharedSecretAsync(request, ct));
 
+    public Task<byte[]> DecapsulateAsync(KeyDecapsulateRequest request, CancellationToken ct = default)
+        => Count(inner.DecapsulateAsync(request, ct));
+
     public Task<StoredKeyInfo?> GetInfoAsync(string alias, CancellationToken ct = default) => Count(inner.GetInfoAsync(alias, ct));
 
     private T Count<T>(T value)

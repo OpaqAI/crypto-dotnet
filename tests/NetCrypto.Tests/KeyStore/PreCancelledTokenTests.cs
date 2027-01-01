@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using FluentAssertions;
+using NetCrypto.Tests.Crypto;
 
 namespace NetCrypto.Tests.KeyStore;
 
@@ -260,7 +261,7 @@ public class PreCancelledTokenTests
 
         await ShouldBeCancelledBy(() => Call(fixture.Store, member, seeded, cts.Token), cts.Token);
 
-        await ShouldHaveChangedNothingAsync(fixture, seeded, generatedBefore, "ed", "k1", "x");
+        await ShouldHaveChangedNothingAsync(fixture, seeded, generatedBefore, "ed", "k1", "x", "kem");
     }
 
     // ------------------------------------------------------------ capable store: argument faults win on every member
@@ -275,6 +276,7 @@ public class PreCancelledTokenTests
         { SignDigestRequest, "request" },
         { CreateSignerRequest, "alias" },
         { AgreeRequest, "request" },
+        { DecapsulateRequest, "request" },
     };
 
     [Theory]
@@ -340,7 +342,7 @@ public class PreCancelledTokenTests
     // ------------------------------------------------------------ disposal is reported before cancellation
 
     public static TheoryData<string> StoreDisposalCases() => new(
-        SignRequest, AgreeRequest, GetInfoByAlias, GetInfoByInstance, GetMutationOutcome,
+        SignRequest, AgreeRequest, DecapsulateRequest, GetInfoByAlias, GetInfoByInstance, GetMutationOutcome,
         SignDigestRequest, CreateSignerRequest, ListKeys, GenerateRequest, ImportRequest, DeleteRequest);
 
     [Theory]
@@ -361,7 +363,7 @@ public class PreCancelledTokenTests
     }
 
     public static TheoryData<string> BackendDisposalCases() => new(
-        SignRequest, AgreeRequest, GetInfoByAlias, GetInfoByInstance, GetMutationOutcome,
+        SignRequest, AgreeRequest, DecapsulateRequest, GetInfoByAlias, GetInfoByInstance, GetMutationOutcome,
         SignDigestRequest, CreateSignerRequest, ListKeys, GenerateRequest, ImportRequest, DeleteRequest);
 
     [Theory]
@@ -428,7 +430,7 @@ public class PreCancelledTokenTests
     /// </summary>
     private static readonly string[] InLockMembers =
     [
-        SignRequest, AgreeRequest, GetInfoByAlias, GetInfoByInstance, GetMutationOutcome,
+        SignRequest, AgreeRequest, DecapsulateRequest, GetInfoByAlias, GetInfoByInstance, GetMutationOutcome,
         SignDigestRequest, CreateSignerRequest, ListKeys,
         GenerateRequest, ImportRequest, DeleteRequest,
         GenerateExistingAlias, ImportExistingAlias,
@@ -455,7 +457,8 @@ public class PreCancelledTokenTests
             .Which.CancellationToken.Should().Be(cts.Token, "the waiter's own token was cancelled while it waited");
         fixture.Crypto.SignCalls.Should().Be(1, "only the call holding the lock reached the signing provider");
         fixture.Crypto.AgreeCalls.Should().Be(0, "the cancelled call did not reach the agreement provider");
-        await ShouldHaveChangedNothingAsync(fixture, seeded, generatedBefore, "ed", "k1", "x", "holder");
+        fixture.PostQuantum.DecapsulateCalls.Should().Be(0, "the cancelled call decapsulated nothing");
+        await ShouldHaveChangedNothingAsync(fixture, seeded, generatedBefore, "ed", "k1", "x", "kem", "holder");
     }
 
     // ------------------------------------------------------------ disposed while waiting for the lock
@@ -503,6 +506,7 @@ public class PreCancelledTokenTests
             $"a {disposed} disposed while the call waited is reported ahead of the cancellation");
         fixture.Crypto.SignCalls.Should().Be(1, "only the call holding the lock reached the signing provider");
         fixture.Crypto.AgreeCalls.Should().Be(0, "the waiter did not reach the agreement provider");
+        fixture.PostQuantum.DecapsulateCalls.Should().Be(0, "the waiter decapsulated nothing");
 
         if (disposed == "backend")
         {
@@ -516,7 +520,7 @@ public class PreCancelledTokenTests
         }
         else
         {
-            await ShouldHaveChangedNothingAsync(fixture, seeded, generatedBefore, "ed", "k1", "x", "holder");
+            await ShouldHaveChangedNothingAsync(fixture, seeded, generatedBefore, "ed", "k1", "x", "kem", "holder");
         }
     }
 
@@ -638,7 +642,7 @@ public class PreCancelledTokenTests
     // ------------------------------------------------------------ cancelled while waiting, for an alias that does not exist
 
     public static TheoryData<string> KeyLookupCases() => new(
-        SignRequest, AgreeRequest, GetInfoByAlias, GetInfoByInstance, SignDigestRequest, CreateSignerRequest, DeleteRequest);
+        SignRequest, AgreeRequest, DecapsulateRequest, GetInfoByAlias, GetInfoByInstance, SignDigestRequest, CreateSignerRequest, DeleteRequest);
 
     [Theory]
     [MemberData(nameof(KeyLookupCases))]
@@ -671,7 +675,7 @@ public class PreCancelledTokenTests
     /// pins what it reports once it has it.
     /// </summary>
     public static TheoryData<string> PreLockCases() => new(
-        SignRequest, AgreeRequest, GetInfoByAlias, GetInfoByInstance, GetMutationOutcome,
+        SignRequest, AgreeRequest, DecapsulateRequest, GetInfoByAlias, GetInfoByInstance, GetMutationOutcome,
         SignDigestRequest, CreateSignerRequest, ListKeys);
 
     [Theory]
@@ -694,6 +698,7 @@ public class PreCancelledTokenTests
             .Which.CancellationToken.Should().Be(cts.Token, "the waiter's own token was already cancelled");
         fixture.Crypto.SignCalls.Should().Be(1, "only the call holding the lock reached the signing provider");
         fixture.Crypto.AgreeCalls.Should().Be(0, "the cancelled call did not reach the agreement provider");
+        fixture.PostQuantum.DecapsulateCalls.Should().Be(0, "the cancelled call decapsulated nothing");
         fixture.Generator.GenerateCalls.Should().Be(generated, "the cancelled call generated nothing");
     }
 
@@ -896,6 +901,7 @@ public class PreCancelledTokenTests
             Ed25519 = await GenerateAsync(store, "ed", KeyType.Ed25519),
             Secp256k1 = await GenerateAsync(store, "k1", KeyType.Secp256k1),
             X25519 = await GenerateAsync(store, "x", KeyType.X25519),
+            MlKem1024 = await GenerateAsync(store, "kem", KeyType.MlKem1024),
             PeerPublicKey = peer.PublicKey,
         };
 
@@ -930,6 +936,7 @@ public class PreCancelledTokenTests
 
     private const string SignRequest = "SignAsync(KeySignRequest)";
     private const string AgreeRequest = "DeriveSharedSecretAsync(KeyAgreementRequest)";
+    private const string DecapsulateRequest = "DecapsulateAsync(KeyDecapsulateRequest)";
     private const string GetInfoByAlias = "GetInfoAsync(alias)";
     private const string GetInfoByInstance = "GetInfoAsync(alias, instanceId)";
     private const string GetMutationOutcome = "GetMutationOutcomeAsync";
@@ -954,6 +961,9 @@ public class PreCancelledTokenTests
         AgreeRequest => store.DeriveSharedSecretAsync(
             new KeyAgreementRequest(seeded.X25519.Alias, seeded.X25519.InstanceId, KeyStoreAlgorithms.EcdhX25519,
                 seeded.PeerPublicKey), ct),
+        DecapsulateRequest => store.DecapsulateAsync(
+            new KeyDecapsulateRequest(seeded.MlKem1024.Alias, seeded.MlKem1024.InstanceId, KeyStoreAlgorithms.MlKem1024,
+                new byte[1568]), ct),
         GetInfoByAlias => store.GetInfoAsync(seeded.Ed25519.Alias, ct),
         GetInfoByInstance => store.GetInfoAsync(seeded.Ed25519.Alias, seeded.Ed25519.InstanceId, ct),
         GetMutationOutcome => store.GetMutationOutcomeAsync(
@@ -994,6 +1004,8 @@ public class PreCancelledTokenTests
         CreateSignerRequest => store.CreateSignerAsync(alias, NewInstanceId(), KeyStoreAlgorithms.Ed25519, ct),
         AgreeRequest => store.DeriveSharedSecretAsync(
             new KeyAgreementRequest(alias, NewInstanceId(), KeyStoreAlgorithms.EcdhX25519, new byte[32]), ct),
+        DecapsulateRequest => store.DecapsulateAsync(
+            new KeyDecapsulateRequest(alias, NewInstanceId(), KeyStoreAlgorithms.MlKem1024, new byte[1568]), ct),
         _ => throw new ArgumentOutOfRangeException(nameof(member), member, "Not an alias-taking member this suite calls."),
     };
 
@@ -1206,7 +1218,10 @@ public class PreCancelledTokenTests
     {
         internal Fixture()
         {
-            Store = new CapableInMemoryKeyStore(Backend, new KeyStoreNamespaceId(Namespace), Generator, Crypto);
+            Store = new CapableInMemoryKeyStore(Backend, new KeyStoreNamespaceId(Namespace), Generator, Crypto)
+            {
+                MlKem1024Override = new MlKem1024(PostQuantum),
+            };
         }
 
         internal InMemoryKeyStoreBackend Backend { get; } = new();
@@ -1214,6 +1229,9 @@ public class PreCancelledTokenTests
         internal CapableInMemoryKeyStore Store { get; }
 
         internal HostileCryptoProvider Crypto { get; } = new();
+
+        /// <summary>What the store decapsulates with; its generator makes keys with the real backend.</summary>
+        internal StubPostQuantumBackend PostQuantum { get; } = new();
 
         internal RecordingKeyGenerator Generator { get; } = new();
 
@@ -1234,6 +1252,8 @@ public class PreCancelledTokenTests
         internal required StoredKeyInfo Secp256k1 { get; init; }
 
         internal required StoredKeyInfo X25519 { get; init; }
+
+        internal required StoredKeyInfo MlKem1024 { get; init; }
 
         internal required byte[] PeerPublicKey { get; init; }
 
@@ -1264,6 +1284,7 @@ public class PreCancelledTokenTests
             Ed25519 = MissingInfo("missing-ed", KeyType.Ed25519),
             Secp256k1 = MissingInfo("missing-k1", KeyType.Secp256k1),
             X25519 = MissingInfo("missing-x", KeyType.X25519),
+            MlKem1024 = MissingInfo("missing-kem", KeyType.MlKem1024),
             PeerPublicKey = peerPublicKey,
         };
 

@@ -127,7 +127,7 @@ public class KeyModelParityTests
     public void GetMulticodec_FromMulticodec_IsIdentityForEveryKeyType()
     {
         var allKeyTypes = Enum.GetValues<KeyType>();
-        allKeyTypes.Should().HaveCount(6);
+        allKeyTypes.Should().HaveCount(7);
 
         foreach (var keyType in allKeyTypes)
         {

@@ -112,11 +112,11 @@ public class JwkConverterMessageTests
     [InlineData(Site.Kty)]
     public void ExtractPublicKey_UnsupportedMember_ListsExactlyTheValuesToPublicJwkEmits(Site site)
     {
-        // The values ToPublicJwk emits for this member (OKP curves, EC curves, or key types), from every key
-        // type's JWK, each of which ExtractPublicKey accepts back as that key type. So this checks that the
+        // The values ToPublicJwk emits for this member (OKP curves, EC curves, or key types), from the JWK of
+        // every key type but ML-KEM-1024, which has none, each of which ExtractPublicKey accepts back as that key type. So this checks that the
         // message lists exactly those values and that ExtractPublicKey accepts each; it cannot check that
         // ExtractPublicKey accepts nothing else, which would take every string.
-        var emitted = Enum.GetValues<KeyType>().Select(keyType =>
+        var emitted = Enum.GetValues<KeyType>().Where(keyType => keyType != KeyType.MlKem1024).Select(keyType =>
         {
             using var pair = KeyGen.Generate(keyType);
             var jwk = JwkConverter.ToPublicJwk(pair);

@@ -28,19 +28,27 @@ namespace NetCrypto;
 /// alias-only members belong to no interface any more.
 /// </para>
 /// <para>
+/// 3.0.0 added <see cref="DecapsulateAsync(KeyDecapsulateRequest, CancellationToken)"/> (issue #72), also
+/// without a default implementation. A store that cannot decapsulate advertises no
+/// <see cref="KeyStoreOperation.Decapsulate"/> capability and throws <see cref="KeyStoreException"/> with
+/// <see cref="KeyStoreError.Unsupported"/> from it. A store that forwards to another store must forward
+/// this member too, or remove the capability from what it advertises.
+/// </para>
+/// <para>
 /// It adds no export operation anywhere. Discovery, info, and mutation results expose
 /// public material and metadata only — the defining property of a key store is preserved.
 /// No KDF and no protocol semantics enter either:
 /// <see cref="DeriveSharedSecretAsync(KeyAgreementRequest, CancellationToken)"/>
-/// returns raw Z.
+/// returns raw Z, and <see cref="DecapsulateAsync(KeyDecapsulateRequest, CancellationToken)"/> returns the
+/// KEM's shared secret.
 /// </para>
 /// <para><b>The contract, beyond the shape:</b></para>
 /// <list type="number">
 /// <item><description>
 /// <b>Discovery honesty is bidirectional.</b> Every advertised
 /// <see cref="KeyStoreCapability"/> genuinely works; every unadvertised combination fails with
-/// <see cref="KeyStoreError.Unsupported"/> <em>before</em> key creation, signing, or agreement
-/// — never a silent downgrade of algorithm, curve, hash, or encoding.
+/// <see cref="KeyStoreError.Unsupported"/> <em>before</em> key creation, signing, agreement, or
+/// decapsulation — never a silent downgrade of algorithm, curve, hash, or encoding.
 /// </description></item>
 /// <item><description>
 /// <b>Algorithm ids bind the observable encoding.</b> A request signs the exact supplied bytes
@@ -74,10 +82,11 @@ namespace NetCrypto;
 /// <see cref="TransferableKeyMaterial"/>, and only where advertised.
 /// </description></item>
 /// <item><description>
-/// <b>Bounds are finite.</b> Every sign, digest-sign, and agreement capability carries a
+/// <b>Bounds are finite.</b> Every sign, digest-sign, agreement, and decapsulation capability carries a
 /// positive finite <see cref="KeyStoreCapability.MaxInputBytes"/>; oversize input fails before
 /// backend work. For <see cref="KeyStoreOperation.SignDigest"/> the bound is the digest's fixed
-/// 32 bytes, and a digest of any other length is an argument fault.
+/// 32 bytes, and a digest of any other length is an argument fault. The same holds for
+/// <see cref="KeyStoreOperation.Decapsulate"/> and the length its algorithm fixes for a ciphertext.
 /// </description></item>
 /// <item><description>
 /// <b>Produced output speaks for the advertised key.</b> Before a signature from a
@@ -85,7 +94,8 @@ namespace NetCrypto;
 /// advertises for the addressed key instance, through a verifier independent of whatever
 /// produced it. That covers the recoverable output of
 /// <see cref="SignDigestAsync(KeySignDigestRequest, CancellationToken)"/> too: its shape, low-S,
-/// and recovery to that public key. Failure is <see cref="KeyStoreError.Unavailable"/>.
+/// and recovery to that public key. Failure is <see cref="KeyStoreError.Unavailable"/>. A shared
+/// secret, from agreement or decapsulation, has no such check: only its length can be checked.
 /// </description></item>
 /// <item><description>
 /// <b>Errors are portable.</b> Routed operations surface <see cref="KeyStoreException"/>; no
@@ -438,4 +448,46 @@ public interface ICapableKeyStore : IKeyStoreCapabilityProvider
     /// not a verdict on the peer public key, so do not reject the peer because of it.
     /// </exception>
     Task<byte[]> DeriveSharedSecretAsync(KeyAgreementRequest request, CancellationToken ct = default);
+
+    /// <summary>
+    /// Recovers the shared secret from a KEM ciphertext with a stored key, under an explicitly named
+    /// advertised algorithm.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>A wrong ciphertext is not an error</b>, as for <see cref="IKemProvider.Decapsulate"/>. One that was
+    /// changed, or made for another key, gives a different secret of the same length. A store must return
+    /// that secret like any other. If it can tell that the ciphertext did not match, it must not say so, in
+    /// an exception, a log or any other way (FIPS 203 §6.3). The caller finds out when an authenticated step
+    /// that uses the secret fails.
+    /// </para>
+    /// <para>
+    /// A store checks the ciphertext's length before it uses the key. Nothing else about a ciphertext can be
+    /// refused, so a failure of the decapsulation itself is the backend's, never a fault in the request.
+    /// </para>
+    /// </remarks>
+    /// <param name="request">The decapsulation request.</param>
+    /// <param name="ct">A token to cancel the operation.</param>
+    /// <returns>
+    /// The shared secret, in the length the algorithm fixes: 32 bytes for
+    /// <see cref="KeyStoreAlgorithms.MlKem1024"/>. The caller owns the array and clears it after use. The
+    /// store keeps no reference to it.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="request"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">
+    /// The request's alias, instance id, or algorithm id is invalid, or
+    /// <see cref="KeyDecapsulateRequest.Ciphertext"/> does not have the length the algorithm fixes, longer
+    /// or shorter.
+    /// </exception>
+    /// <exception cref="KeyNotFoundException">
+    /// The alias holds no key in this namespace, or holds a different key instance.
+    /// </exception>
+    /// <exception cref="KeyStoreException">
+    /// The algorithm is not advertised or does not match the key
+    /// (<see cref="KeyStoreError.Unsupported"/>), or the backend refused the caller or failed. Branch on
+    /// <see cref="KeyStoreException.Error"/>, as for
+    /// <see cref="DeriveSharedSecretAsync(KeyAgreementRequest, CancellationToken)"/>. A backend failure says
+    /// nothing about the ciphertext, so do not reject the sender because of it.
+    /// </exception>
+    Task<byte[]> DecapsulateAsync(KeyDecapsulateRequest request, CancellationToken ct = default);
 }

@@ -62,6 +62,24 @@ public class KeyInstanceIdentityTests
     }
 
     [Fact]
+    public async Task StaleInstanceId_FailsDecapsulation()
+    {
+        using var store = CapableStoreTestSupport.NewStore();
+        var stale = (await store.GenerateAsync(
+            new KeyGenerateRequest(CapableStoreTestSupport.NewOperationId(), "k", KeyType.MlKem1024))).Info;
+
+        await store.DeleteAsync(new KeyDeleteRequest(CapableStoreTestSupport.NewOperationId(), "k", stale.InstanceId));
+        await store.GenerateAsync(new KeyGenerateRequest(CapableStoreTestSupport.NewOperationId(), "k", KeyType.MlKem1024));
+
+        // Without the instance check the new key would decapsulate this to a wrong secret, in silence.
+        var ciphertext = new DefaultKemProvider().Encapsulate(KeyType.MlKem1024, stale.PublicKey).Ciphertext;
+        var act = () => store.DecapsulateAsync(
+            new KeyDecapsulateRequest("k", stale.InstanceId, KeyStoreAlgorithms.MlKem1024, ciphertext));
+
+        await act.Should().ThrowAsync<KeyNotFoundException>();
+    }
+
+    [Fact]
     public async Task StaleInstanceId_MakesGetInfoReturnNull()
     {
         using var store = CapableStoreTestSupport.NewStore();

@@ -11,7 +11,8 @@ namespace NetCrypto.ExternalStore.Tests;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Every other member throws: this is not a reference store and must never be mistaken for one.
+/// The mutations and key operations it does not implement throw: this is not a reference store and
+/// must never be mistaken for one.
 /// The point of the type is the <em>compile</em>: an assembly with no
 /// <c>InternalsVisibleTo</c> grant can implement the import half of the contract at all.
 /// </para>
@@ -201,6 +202,14 @@ public sealed class WrappingExternalKeyStore : ICapableKeyStore
     public Task<byte[]> DeriveSharedSecretAsync(KeyAgreementRequest request, CancellationToken ct = default) => NotThisStore<byte[]>();
     public Task<RecoverableSignature> SignDigestAsync(KeySignDigestRequest request, CancellationToken ct = default) => NotThisStore<RecoverableSignature>();
     public Task<ISigner> CreateSignerAsync(string alias, KeyInstanceId instanceId, KeyStoreAlgorithmId algorithm, CancellationToken ct = default) => NotThisStore<ISigner>();
+
+    // Added to the contract in 3.0.0, and written the way ICapableKeyStore asks of a store that cannot
+    // decapsulate: nothing advertised in GetCapabilitiesAsync, and Unsupported here.
+    public Task<byte[]> DecapsulateAsync(KeyDecapsulateRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        throw new KeyStoreException(KeyStoreError.Unsupported, "This store does not decapsulate.");
+    }
 
     // Discovery is implemented: every key in custody, with the instance id the import minted for
     // it, and the alias-only lookup through which a caller learns that id.

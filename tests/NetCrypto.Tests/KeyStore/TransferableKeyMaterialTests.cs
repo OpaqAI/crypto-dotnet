@@ -19,6 +19,7 @@ public class TransferableKeyMaterialTests
         (KeyType.P384, 49, 48),
         (KeyType.P521, 67, 66),
         (KeyType.Secp256k1, 33, 32),
+        (KeyType.MlKem1024, 1568, 64),
     ];
 
     public static TheoryData<KeyType, int, int> ExpectedKeyLengths()

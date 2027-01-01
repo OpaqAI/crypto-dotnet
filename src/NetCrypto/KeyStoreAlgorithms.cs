@@ -2,13 +2,13 @@ namespace NetCrypto;
 
 /// <summary>
 /// The algorithm identifiers NetCrypto mints and understands, one per concrete
-/// (curve, hash, <em>observable encoding</em>) combination.
+/// (curve, hash, <em>observable encoding</em>) combination, and one for ML-KEM-1024.
 /// </summary>
 /// <remarks>
 /// <para>
 /// A store advertises these through <see cref="KeyStoreCapability.Algorithm"/> and a caller
-/// selects one through <see cref="KeySignRequest.Algorithm"/> or
-/// <see cref="KeyAgreementRequest.Algorithm"/>. An identifier a store does not advertise is
+/// selects one through <see cref="KeySignRequest.Algorithm"/>,
+/// <see cref="KeyAgreementRequest.Algorithm"/> or <see cref="KeyDecapsulateRequest.Algorithm"/>. An identifier a store does not advertise is
 /// refused with <see cref="KeyStoreError.Unsupported"/> before any backend work — never
 /// silently downgraded to a different curve, hash, or encoding.
 /// </para>
@@ -67,6 +67,12 @@ public static class KeyStoreAlgorithms
 
     /// <summary>Raw P-521 ECDH — returns the 66-byte shared secret Z, no KDF. Key type: <see cref="KeyType.P521"/>.</summary>
     public static KeyStoreAlgorithmId EcdhP521 { get; } = new("ecdh-p521");
+
+    /// <summary>
+    /// ML-KEM-1024 decapsulation (FIPS 203): a 1568-byte ciphertext gives a 32-byte shared secret. Key
+    /// type: <see cref="KeyType.MlKem1024"/>.
+    /// </summary>
+    public static KeyStoreAlgorithmId MlKem1024 { get; } = new("ml-kem-1024");
 }
 
 /// <summary>
@@ -101,6 +107,7 @@ internal static class KeyStoreAlgorithmTable
         new(KeyStoreAlgorithms.EcdhP256, KeyType.P256, KeyStoreOperation.KeyAgreement, EcdsaSignatureFormat.Der),
         new(KeyStoreAlgorithms.EcdhP384, KeyType.P384, KeyStoreOperation.KeyAgreement, EcdsaSignatureFormat.Der),
         new(KeyStoreAlgorithms.EcdhP521, KeyType.P521, KeyStoreOperation.KeyAgreement, EcdsaSignatureFormat.Der),
+        new(KeyStoreAlgorithms.MlKem1024, KeyType.MlKem1024, KeyStoreOperation.Decapsulate, EcdsaSignatureFormat.Der),
     ];
 
     private static readonly Dictionary<string, KeyStoreAlgorithmSpec> ById =

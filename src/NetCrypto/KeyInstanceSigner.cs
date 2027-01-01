@@ -504,8 +504,10 @@ public sealed class KeyInstanceSigner : ISigner, IRecoverableDigestSigner
 
                 return;
 
+            // X25519 and ML-KEM-1024 cannot sign: the constructor's capability check refuses them next.
             case KeyType.Ed25519:
             case KeyType.X25519:
+            case KeyType.MlKem1024:
                 if (!keyType.IsValidKeyLength(publicKey.Length))
                     throw new ArgumentException(
                         $"{nameof(StoredKeyInfo)}.{nameof(StoredKeyInfo.PublicKey)} is {publicKey.Length} bytes, " +

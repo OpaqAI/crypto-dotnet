@@ -30,6 +30,14 @@ public enum KeyStoreOperation
     // Explicit, so a capability serialized by 2.x keeps its meaning. 4, 6 and 7 belonged to
     // operations removed in 3.0.0 (#151). Do not reuse them: a new operation starts at 8.
     SignDigest = 5,
+
+    /// <summary>
+    /// Recover the shared secret from a KEM ciphertext with a stored key. See
+    /// <see cref="ICapableKeyStore.DecapsulateAsync(KeyDecapsulateRequest, CancellationToken)"/>. There is
+    /// no operation for encapsulation, which uses only a public key: see
+    /// <see cref="IKemProvider.Encapsulate"/>.
+    /// </summary>
+    Decapsulate = 8,
 }
 
 /// <summary>
@@ -40,15 +48,16 @@ public enum KeyStoreOperation
 /// <para>
 /// Discovery honesty is bidirectional. Every advertised capability must genuinely work, and
 /// every combination that is <em>not</em> advertised must fail with
-/// <see cref="KeyStoreError.Unsupported"/> before key creation, signing, or agreement — never
-/// as a silent downgrade of curve, hash, or encoding.
+/// <see cref="KeyStoreError.Unsupported"/> before key creation, signing, agreement, or
+/// decapsulation — never as a silent downgrade of curve, hash, or encoding.
 /// </para>
 /// </remarks>
 /// <param name="KeyType">The key type this capability applies to.</param>
 /// <param name="Operation">The operation this capability describes.</param>
 /// <param name="Algorithm">
 /// The algorithm identifier, which also binds the observable encoding. Required for
-/// <see cref="KeyStoreOperation.Sign"/> and <see cref="KeyStoreOperation.KeyAgreement"/>; must be <c>null</c> for
+/// <see cref="KeyStoreOperation.Sign"/>, <see cref="KeyStoreOperation.KeyAgreement"/> and
+/// <see cref="KeyStoreOperation.Decapsulate"/>; must be <c>null</c> for
 /// <see cref="KeyStoreOperation.Generate"/>, <see cref="KeyStoreOperation.Import"/>, and
 /// <see cref="KeyStoreOperation.SignDigest"/>, which select no algorithm.
 /// </param>
@@ -58,7 +67,9 @@ public enum KeyStoreOperation
 /// <see cref="KeyStoreOperation.Generate"/> and <see cref="KeyStoreOperation.Import"/>;
 /// <see cref="KeySignRequest.Data"/> for <see cref="KeyStoreOperation.Sign"/>;
 /// <see cref="KeyAgreementRequest.PeerPublicKey"/> for
-/// <see cref="KeyStoreOperation.KeyAgreement"/>; and <see cref="KeySignDigestRequest.Digest32"/> for
+/// <see cref="KeyStoreOperation.KeyAgreement"/>; <see cref="KeyDecapsulateRequest.Ciphertext"/> for
+/// <see cref="KeyStoreOperation.Decapsulate"/>, where the algorithm fixes one length and a shorter input
+/// is refused too; and <see cref="KeySignDigestRequest.Digest32"/> for
 /// <see cref="KeyStoreOperation.SignDigest"/>, which is always exactly 32 bytes, so a
 /// <see cref="KeyStoreOperation.SignDigest"/> capability carries exactly 32. Always positive and
 /// finite — neither <c>null</c> nor zero is available to mean "unbounded", because an unbounded
@@ -122,7 +133,7 @@ public sealed record KeyStoreCapability(
     /// The <c>init</c> accessor also re-validates the operation and algorithm together against the
     /// current <see cref="Algorithm"/>: mutating the operation alone must not leave an algorithm
     /// on a Generate/Import/SignDigest capability, or strip the one a
-    /// Sign/KeyAgreement capability requires. A consequence is that a <c>with</c> expression cannot change
+    /// Sign/KeyAgreement/Decapsulate capability requires. A consequence is that a <c>with</c> expression cannot change
     /// <see cref="Operation"/> and <see cref="Algorithm"/> across that divide in either order —
     /// construct a new capability instead.
     /// </para>
@@ -219,9 +230,10 @@ public sealed record KeyStoreCapability(
 
     private static KeyStoreAlgorithmId? ValidateAlgorithm(KeyStoreOperation operation, KeyStoreAlgorithmId? algorithm)
     {
-        // Sign and KeyAgreement name an algorithm; Generate, Import and SignDigest select none, so for
-        // them the identifier must be absent.
-        var required = operation is KeyStoreOperation.Sign or KeyStoreOperation.KeyAgreement;
+        // Sign, KeyAgreement and Decapsulate name an algorithm; Generate, Import and SignDigest select
+        // none, so for them the identifier must be absent.
+        var required = operation is KeyStoreOperation.Sign or KeyStoreOperation.KeyAgreement
+            or KeyStoreOperation.Decapsulate;
         if (required && algorithm is null)
             throw new ArgumentException($"Operation {operation} requires an algorithm identifier.", nameof(algorithm));
         if (!required && algorithm is not null)

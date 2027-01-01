@@ -14,14 +14,14 @@ namespace NetCrypto;
 /// A signing call can finish after the pair is disposed. Each path wipes its private snapshot
 /// after signing returns or throws. Ordinary calls that share a key pair can invoke the injected
 /// provider concurrently. Signing requires
-/// the raw key length (48 bytes for P-384, 66 for P-521, 32 for the other supported types).
+/// the raw key length (48 bytes for P-384, 66 for P-521, 64 for ML-KEM-1024, 32 for the other types).
 /// For a signing algorithm, a different length raises <see cref="ArgumentException"/> naming <c>privateKey</c> before
 /// the provider is invoked, even if a custom provider accepts that representation. For
-/// <see cref="KeyType.X25519"/>, which has no signing algorithm, a key of a different length in a live
+/// <see cref="KeyType.X25519"/> and <see cref="KeyType.MlKem1024"/>, which have no signing algorithm, a key of a different length in a live
 /// pair instead makes <see cref="SignAsync"/> raise the <see cref="ArgumentException"/> that
 /// <see cref="DefaultCryptoProvider"/> raises for that key type, naming <c>keyType</c>, the key pair's,
-/// not a parameter of this class. A 32-byte X25519 key reaches the provider, and
-/// <see cref="DefaultCryptoProvider"/> rejects it the same way. A key type outside the enum is refused
+/// not a parameter of this class. A key of the right length for one of those types reaches the provider,
+/// and <see cref="DefaultCryptoProvider"/> rejects it the same way. A key type outside the enum is refused
 /// in a live pair before the provider is invoked, whatever the key's length, with the
 /// <see cref="ArgumentException"/> <see cref="DefaultCryptoProvider"/> raises for that value, also
 /// naming <c>keyType</c>. (<see cref="SignDigestAsync"/>,

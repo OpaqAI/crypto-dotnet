@@ -24,7 +24,8 @@ public class UnsupportedInputParameterNameTests
 
     [Theory]
     [InlineData(KeyType.X25519)]
-    [InlineData((KeyType)8)]
+    [InlineData(KeyType.MlKem1024)]
+    [InlineData((KeyType)7)]
     [InlineData((KeyType)(-1))]
     [InlineData((KeyType)int.MaxValue)]
     public void Sign_KeyTypeThatCannotSign_NamesKeyType_InBothOverloads(KeyType keyType)
@@ -39,7 +40,8 @@ public class UnsupportedInputParameterNameTests
 
     [Theory]
     [InlineData(KeyType.X25519)]
-    [InlineData((KeyType)8)]
+    [InlineData(KeyType.MlKem1024)]
+    [InlineData((KeyType)7)]
     [InlineData((KeyType)(-1))]
     [InlineData((KeyType)int.MaxValue)]
     public void Verify_KeyTypeThatCannotVerify_NamesKeyType_InBothOverloads(KeyType keyType)
@@ -54,7 +56,8 @@ public class UnsupportedInputParameterNameTests
 
     [Theory]
     [InlineData(KeyType.X25519)]
-    [InlineData((KeyType)8)]
+    [InlineData(KeyType.MlKem1024)]
+    [InlineData((KeyType)7)]
     public void SignAndVerify_KeyTypeAndFormatBothInvalid_NameFormat(KeyType keyType)
     {
         // The documented precedence: the format is checked before the key type.
@@ -98,7 +101,7 @@ public class UnsupportedInputParameterNameTests
     public void FromPrivateKey_UndefinedKeyTypeAndAWrongLengthKey_NamesKeyType()
     {
         // IKeyGenerator.FromPrivateKey documents keyType when both arguments are at fault.
-        FluentActions.Invoking(() => Generator.FromPrivateKey((KeyType)8, new byte[] { 1 }))
+        FluentActions.Invoking(() => Generator.FromPrivateKey((KeyType)7, new byte[] { 1 }))
             .Should().ThrowExactly<ArgumentException>().WithParameterName("keyType");
     }
 
@@ -109,7 +112,8 @@ public class UnsupportedInputParameterNameTests
 
     [Theory]
     [InlineData(KeyType.X25519)]
-    [InlineData((KeyType)8)]
+    [InlineData(KeyType.MlKem1024)]
+    [InlineData((KeyType)7)]
     [InlineData((KeyType)(-1))]
     public async Task KeyPairSigner_KeyTypeThatCannotSign_NamesKeyType_TheKeyPairs(KeyType keyType)
     {
@@ -124,7 +128,7 @@ public class UnsupportedInputParameterNameTests
     // ── DefaultKeyGenerator: an undefined key type ──
 
     [Theory]
-    [InlineData((KeyType)8)]
+    [InlineData((KeyType)7)]
     [InlineData((KeyType)(-1))]
     [InlineData((KeyType)int.MaxValue)]
     public void Generate_And_FromPrivateKey_UndefinedKeyType_NameKeyType(KeyType keyType)
@@ -138,7 +142,7 @@ public class UnsupportedInputParameterNameTests
     // ── JwkConverter: an undefined key type ──
 
     [Theory]
-    [InlineData((KeyType)8)]
+    [InlineData((KeyType)7)]
     [InlineData((KeyType)(-1))]
     public void ToPublicJwk_FromRawKey_UndefinedKeyType_NamesKeyType(KeyType keyType)
     {
@@ -170,7 +174,7 @@ public class UnsupportedInputParameterNameTests
         // These four name the component at fault, not the containing pair, as
         // TransferableKeyMaterial.FromKeyPair documents: keyType here, publicKey for the pair's
         // public half below.
-        using var pair = new KeyPair { KeyType = (KeyType)8, PrivateKey = Key32(), PublicKey = Key32() };
+        using var pair = new KeyPair { KeyType = (KeyType)7, PrivateKey = Key32(), PublicKey = Key32() };
 
         FluentActions.Invoking(() => ConvertThrough(path, pair))
             .Should().ThrowExactly<ArgumentException>().WithParameterName("keyType");
@@ -181,7 +185,7 @@ public class UnsupportedInputParameterNameTests
     public void KeyPairJwkPaths_DisposedPair_UndefinedKeyTypeIsReportedFirst_OtherwiseDisposal(string path)
     {
         // The documented order: the key type stays readable after disposal and is checked first.
-        var undefined = new KeyPair { KeyType = (KeyType)8, PrivateKey = Key32(), PublicKey = Key32() };
+        var undefined = new KeyPair { KeyType = (KeyType)7, PrivateKey = Key32(), PublicKey = Key32() };
         undefined.Dispose();
         var defined = Generator.Generate(KeyType.Secp256k1);
         defined.Dispose();

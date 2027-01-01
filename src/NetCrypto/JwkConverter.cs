@@ -17,7 +17,8 @@ public static class JwkConverter
     /// (Ed25519 and X25519) the converter checks that the encoding is 32 bytes.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="publicKey"/> is <c>null</c>.</exception>
-    /// <exception cref="ArgumentException"><paramref name="keyType"/> is outside the enum, naming
+    /// <exception cref="ArgumentException"><paramref name="keyType"/> is outside the enum, or is
+    /// <see cref="KeyType.MlKem1024"/>, which has no JWK form here, naming
     /// <paramref name="keyType"/>. For an OKP key, a wrong-length key names <paramref name="publicKey"/>.
     /// For an EC key type, <paramref name="publicKey"/> is not a
     /// compressed (<c>0x02</c>/<c>0x03</c>) or uncompressed (<c>0x04</c>) SEC1 encoding of that
@@ -38,6 +39,8 @@ public static class JwkConverter
             KeyType.P384 => CreateEcJwk("P-384", publicKey),
             KeyType.P521 => CreateEcJwk("P-521", publicKey),
             KeyType.Secp256k1 => CreateEcJwk("secp256k1", publicKey),
+            KeyType.MlKem1024 => throw new ArgumentException(
+                "NetCrypto has no JWK form for ML-KEM-1024 keys.", nameof(keyType)),
             _ => throw new ArgumentException($"Unsupported key type: {keyType}", nameof(keyType))
         };
     }
@@ -48,8 +51,9 @@ public static class JwkConverter
     /// <see cref="ToPublicJwk(KeyType, byte[])"/> checks its arguments.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="keyPair"/> is <c>null</c>.</exception>
-    /// <exception cref="ArgumentException">The pair's key type is outside the enum, or its public key
-    /// is refused as <see cref="ToPublicJwk(KeyType, byte[])"/> refuses one.
+    /// <exception cref="ArgumentException">The pair's key type is outside the enum or has no JWK form
+    /// (<see cref="KeyType.MlKem1024"/>), or its public key is refused as
+    /// <see cref="ToPublicJwk(KeyType, byte[])"/> refuses one.
     /// <see cref="ArgumentException.ParamName"/> names the component at fault, <c>keyType</c> or
     /// <c>publicKey</c>, rather than the containing <paramref name="keyPair"/> argument, as
     /// <see cref="TransferableKeyMaterial.FromKeyPair"/> does.</exception>

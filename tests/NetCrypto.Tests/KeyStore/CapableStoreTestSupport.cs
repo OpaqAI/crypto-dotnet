@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Numerics;
 using System.Reflection;
@@ -74,6 +75,27 @@ internal static class LongestDerSignature
         target[2] = 0x00;
         value.TryWriteBytes(target[3..], out var written, isUnsigned: true, isBigEndian: true).Should().BeTrue();
         written.Should().Be(coordinateLength);
+    }
+}
+
+/// <summary>Memory whose contents differ from one read to the next, and which counts the reads.</summary>
+internal sealed class ChangingMemory(byte[] first, byte[] later) : MemoryManager<byte>
+{
+    internal int Reads { get; private set; }
+
+    public override Span<byte> GetSpan() => Reads++ == 0 ? first : later;
+
+    // MemoryManager.Memory asks for a span to learn the length; this does not count as a read.
+    public override Memory<byte> Memory => CreateMemory(first.Length);
+
+    public override MemoryHandle Pin(int elementIndex = 0) => throw new NotSupportedException();
+
+    public override void Unpin()
+    {
+    }
+
+    protected override void Dispose(bool disposing)
+    {
     }
 }
 

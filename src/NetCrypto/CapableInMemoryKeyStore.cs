@@ -32,14 +32,17 @@ namespace NetCrypto;
 /// For signing and key agreement, the injected provider receives a temporary copy of the private key. The
 /// store wipes that copy on success or failure and keeps the stored key isolated from writes.
 /// Provider-backed signing and agreement require the raw key length: 48 bytes
-/// for P-384, 66 for P-521 and 32 for the other supported types. For a supported operation, a different
+/// for P-384, 66 for P-521 and 32 for the other types that sign or agree. For a supported operation, a different
 /// length is rejected before provider invocation and reported as
 /// <see cref="KeyStoreError.Unavailable"/>. Every key this store holds was generated or imported
 /// through a member that checks both lengths, so this guards the store's own state rather than
 /// anything a caller can send. Recoverable digest signing
 /// (<see cref="SignDigestAsync(KeySignDigestRequest, CancellationToken)"/>) involves no injected
 /// provider: the library's own <see cref="Secp256k1Recoverable.Sign"/> reads the stored key in
-/// place, and the store checks its result like any other.
+/// place, and the store checks its result like any other. Decapsulation
+/// (<see cref="DecapsulateAsync(KeyDecapsulateRequest, CancellationToken)"/>) involves none either: the
+/// library's own ML-KEM code reads the stored seed in place. So an <see cref="IKemProvider"/> that an
+/// application registers in place of the default does not reach this store.
 /// </para>
 /// <para>
 /// Request-based signing and agreement report provider argument faults naming
@@ -67,7 +70,7 @@ namespace NetCrypto;
 /// <para>
 /// <b>Cancellation.</b> Discovery, the queries (both <see cref="GetInfoAsync(string, CancellationToken)"/>
 /// overloads, <see cref="GetMutationOutcomeAsync"/> and <see cref="ListKeysAsync"/>), signing,
-/// recoverable digest signing, key agreement, and signer creation
+/// recoverable digest signing, key agreement, decapsulation, and signer creation
 /// (<see cref="CreateSignerAsync(string, KeyInstanceId, KeyStoreAlgorithmId, CancellationToken)"/>)
 /// check the token after the checks the store makes on the call itself (arguments, store disposal, algorithm, capability, input bounds) and
 /// before they copy the input for the provider, read a stored key, generate a key, or invoke a
@@ -80,7 +83,7 @@ namespace NetCrypto;
 /// itself take precedence, so a request that fails one of them still reports its own fault with a
 /// cancelled token. A fault found only once the key has been looked up — an alias that holds no
 /// key, a stored key that cannot perform the operation, a peer public key that is not usable
-/// with the algorithm — is not reached. Providers, and the recoverable digest signer, take no token, so
+/// with the algorithm — is not reached. Providers, the recoverable digest signer and the ML-KEM code take no token, so
 /// once one has been invoked the store does not stop the call for cancellation. The request-based mutations instead check the
 /// token only inside the backend lock, after the replay lookup and before anything changes, so a
 /// recognized replay is still answered (see the cancellation rule on
@@ -94,8 +97,8 @@ namespace NetCrypto;
 /// <para>
 /// <b>Which errors it can raise.</b> Of the portable taxonomy, this store produces
 /// <see cref="KeyStoreError.Unsupported"/>, <see cref="KeyStoreError.IdempotencyConflict"/>,
-/// and <see cref="KeyStoreError.Unavailable"/> (for a provider, digest-signer, key-generator or
-/// time-provider failure, including a backend result that fails a return-path check; for a stored key
+/// and <see cref="KeyStoreError.Unavailable"/> (for a provider, digest-signer, decapsulation,
+/// key-generator or time-provider failure, including a backend result that fails a return-path check; for a stored key
 /// that is unusable; and when the store could not complete its own peer-key check). It never produces
 /// <see cref="KeyStoreError.AccessDenied"/>, <see cref="KeyStoreError.Throttled"/>, or
 /// <see cref="KeyStoreError.OutcomeUnknown"/>: there is no remote call to be denied, throttled,
@@ -114,6 +117,9 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
 
     /// <summary>The <see cref="KeyStoreOperation.SignDigest"/> bound: a digest is always exactly 32 bytes.</summary>
     internal const int MaxDigestInputBytes = 32;
+
+    /// <summary>The <see cref="KeyStoreOperation.Decapsulate"/> bound: the one length an ML-KEM-1024 ciphertext has.</summary>
+    internal const int MaxDecapsulateInputBytes = MlKem1024.CiphertextSize;
 
     // Every store advertises the same capabilities, whichever providers it was given.
     private static readonly KeyStoreCapabilitySet Capabilities = BuildCapabilities();
@@ -144,6 +150,14 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
     /// a test could not show that the store checks the result rather than trusting it.
     /// </summary>
     internal Func<ReadOnlySpan<byte>, ReadOnlySpan<byte>, (byte[] Signature64, int RecoveryId)>? RecoverableSignOverride { get; init; }
+
+    /// <summary>
+    /// Test hook: replaces the ML-KEM code
+    /// <see cref="DecapsulateAsync(KeyDecapsulateRequest, CancellationToken)"/> runs, which is otherwise
+    /// <see cref="MlKem1024.Default"/>. The library never sets it. The real backend does not fail on a
+    /// valid seed, so without this a test could not show how the store reports a backend that does.
+    /// </summary>
+    internal MlKem1024? MlKem1024Override { get; init; }
 
     /// <summary>
     /// Test hook: replaces the peer-key check
@@ -780,6 +794,69 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
                 callerInputParameterName: "publicKey");
 
             return Task.FromResult(CheckedResult(z, sharedSecretLength, "shared secret"));
+        }
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// <para>
+    /// The library's own ML-KEM code decapsulates, not an injected <see cref="IKemProvider"/>, and it reads
+    /// the stored seed in place through <see cref="KeyPair.WithPrivateKey{T}"/>, so the store makes no copy
+    /// of the key. What the backend leaves in memory is described on <see cref="DefaultKemProvider"/>.
+    /// </para>
+    /// <para>
+    /// The ciphertext is copied once, before the store takes its lock, and that copy is what is
+    /// decapsulated. It is public, so it is not cleared.
+    /// </para>
+    /// <para>
+    /// A failure of the decapsulation, including a secret of the wrong length, is
+    /// <see cref="KeyStoreError.Unavailable"/> with the original as the inner exception.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ObjectDisposedException">This store or its backend is disposed.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled before the store read the key, including while the call waited for the store's lock. An invalid request, or a store or backend disposed before the store read the key, including while the call waited for the lock, reports its own fault first.</exception>
+    public Task<byte[]> DecapsulateAsync(KeyDecapsulateRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        KeyStoreIdentifier.RequireAlias(request.Alias, MaxAliasBytes, nameof(request), $"{nameof(KeyDecapsulateRequest)}.{nameof(KeyDecapsulateRequest.Alias)}");
+        KeyStoreIdentifier.Require(request.InstanceId.Value, nameof(request), $"{nameof(KeyDecapsulateRequest)}.{nameof(KeyDecapsulateRequest.InstanceId)}");
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        var spec = ResolveAlgorithm(request.Algorithm, KeyStoreOperation.Decapsulate, nameof(request),
+            $"{nameof(KeyDecapsulateRequest)}.{nameof(KeyDecapsulateRequest.Algorithm)}");
+        var capability = RequireCapability(spec.KeyType, KeyStoreOperation.Decapsulate, spec.Algorithm);
+
+        // A ciphertext has one length, so the advertised bound is that length. This is the only fault a
+        // ciphertext can have (FIPS 203 §7.3), and it is found before the key is read.
+        if (request.Ciphertext.Length != capability.MaxInputBytes)
+            throw new ArgumentException(
+                $"{nameof(KeyDecapsulateRequest)}.{nameof(KeyDecapsulateRequest.Ciphertext)} must be exactly " +
+                $"{capability.MaxInputBytes} bytes for algorithm '{spec.Algorithm.Value}', got {request.Ciphertext.Length}.",
+                nameof(request));
+
+        // Same placement as SignAsync, and a snapshot for the same reason.
+        ThrowIfDisposedOrCancelled(ct);
+        var ciphertext = request.Ciphertext.ToArray();
+
+        using var operation = OperationScope.Enter();
+        lock (_backend.Gate)
+        {
+            ThrowIfDisposedOrCancelled(ct);
+            var entry = RequireEntry(request.Alias, request.InstanceId);
+            RequireKeyMatchesAlgorithm(entry, spec);
+
+            var mlKem1024 = MlKem1024Override ?? MlKem1024.Default;
+            try
+            {
+                return Task.FromResult(entry.KeyPair.WithPrivateKey(seed => mlKem1024.Decapsulate(seed, ciphertext)));
+            }
+            catch (Exception ex)
+            {
+                // The request was validated in full above, and this is not injected code: whatever fails
+                // here is the backend or the stored key, never the caller or the ciphertext.
+                throw new KeyStoreException(
+                    KeyStoreError.Unavailable, "The key store could not complete decapsulation.", ex);
+            }
         }
     }
 
@@ -1426,6 +1503,7 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
     {
         KeyStoreOperation.Sign => MaxSignInputBytes,
         KeyStoreOperation.KeyAgreement => MaxAgreementInputBytes,
+        KeyStoreOperation.Decapsulate => MaxDecapsulateInputBytes,
         _ => throw new ArgumentOutOfRangeException(nameof(operation), operation,
             "Not an operation that selects an algorithm: Generate, Import and SignDigest select none, so no " +
             "algorithm table entry can carry them."),
@@ -1448,6 +1526,7 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
             KeyType.P384,
             KeyType.Secp256k1,
             KeyType.P521,
+            KeyType.MlKem1024,
         ];
         foreach (var keyType in generateAndImport)
         {

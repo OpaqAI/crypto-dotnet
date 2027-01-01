@@ -13,7 +13,7 @@ namespace NetCrypto.Tests.NonFunctional;
 /// arm. The theory runs every dispatcher, and every public path that reads the key type from an
 /// object (<see cref="KeyPair"/>, <see cref="PublicKeyReference"/>, <see cref="StoredKeyInfo"/>,
 /// the JWK conversions, <see cref="TransferableKeyMaterial.FromKeyPair"/> and the store's import),
-/// over every member and over three values outside the enum, and reports every one that disagrees
+/// over every member and over values outside the enum, and reports every one that disagrees
 /// in one run. A member appended to the enum without an expectation row here fails it, listing
 /// what each of them did with the new member.
 /// </summary>
@@ -21,6 +21,7 @@ public class KeyTypeDispatchTests
 {
     private static readonly DefaultKeyGenerator Generator = CapableStoreTestSupport.KeyGenerator;
     private static readonly DefaultCryptoProvider Crypto = CapableStoreTestSupport.CryptoProvider;
+    private static readonly DefaultKemProvider Kem = new();
     private static readonly byte[] Data = "payload"u8.ToArray();
 
     // A valid compressed P-256 point with prefix 0x02 (the negation of a generated point, if the
@@ -65,13 +66,17 @@ public class KeyTypeDispatchTests
     /// <param name="Multicodec">The public-key multicodec.</param>
     /// <param name="CanSign">Whether <see cref="DefaultCryptoProvider"/> signs with it.</param>
     /// <param name="SharedSecretLength">The length of Z from <see cref="DefaultCryptoProvider.DeriveSharedSecret"/>, or <c>null</c> when it cannot agree.</param>
+    /// <param name="HasJwk">Whether <see cref="JwkConverter"/> has a JWK form for it.</param>
+    /// <param name="KemSecretLength">The length of the secret from <see cref="DefaultKemProvider"/>, or <c>null</c> when it is not a KEM type.</param>
     private sealed record Expectation(
         int PublicKeyLength,
         int PrivateKeyLength,
         int? Sec1CoordinateLength,
         ulong Multicodec,
         bool CanSign,
-        int? SharedSecretLength);
+        int? SharedSecretLength,
+        bool HasJwk = true,
+        int? KemSecretLength = null);
 
     // One explicit arm per member, and a default that has no answer: a member appended to the enum
     // reaches it, and the theory fails until a row is added here and an arm in every dispatcher.
@@ -83,14 +88,17 @@ public class KeyTypeDispatchTests
         KeyType.P384 => new(49, 48, 48, Multicodec.P384Pub, CanSign: true, SharedSecretLength: 48),
         KeyType.P521 => new(67, 66, 66, Multicodec.P521Pub, CanSign: true, SharedSecretLength: 66),
         KeyType.Secp256k1 => new(33, 32, 32, Multicodec.Secp256k1Pub, CanSign: true, SharedSecretLength: null),
+        KeyType.MlKem1024 => new(1568, 64, null, Multicodec.MlKem1024Pub, CanSign: false, SharedSecretLength: null,
+            HasJwk: false, KemSecretLength: 32),
         _ => null,
     };
 
     /// <summary>
-    /// Every member of the enum, then three values outside it computed from the enum as it is:
-    /// −1, one past the largest member, and <see cref="int.MaxValue"/>.
+    /// Every member of the enum, then values outside it: −1, one past the largest member and
+    /// <see cref="int.MaxValue"/>, computed from the enum as it is, and 6 and 7, the gap that the
+    /// removed pairing key types left (issue #151).
     /// </summary>
-    public static TheoryData<KeyType> EveryMemberAndThreeValuesOutsideTheEnum()
+    public static TheoryData<KeyType> EveryMemberAndValuesOutsideTheEnum()
     {
         var data = new TheoryData<KeyType>();
         foreach (var keyType in Enum.GetValues<KeyType>())
@@ -107,7 +115,7 @@ public class KeyTypeDispatchTests
     private static KeyType[] OutsideTheEnumValues()
     {
         var largest = Enum.GetValues<KeyType>().Max(keyType => (int)keyType);
-        KeyType[] values = [(KeyType)(-1), (KeyType)(largest + 1), (KeyType)int.MaxValue];
+        KeyType[] values = [(KeyType)(-1), (KeyType)6, (KeyType)7, (KeyType)(largest + 1), (KeyType)int.MaxValue];
         values.Should().OnlyContain(value => !Enum.IsDefined(value));
         return values;
     }
@@ -115,7 +123,7 @@ public class KeyTypeDispatchTests
     // ------------------------------------------------------------------ the enumeration theory
 
     [Theory]
-    [MemberData(nameof(EveryMemberAndThreeValuesOutsideTheEnum))]
+    [MemberData(nameof(EveryMemberAndValuesOutsideTheEnum))]
     public async Task EveryDispatcher_AnswersEachMember_AndRefusesEveryValueOutsideTheEnum(KeyType keyType)
     {
         var findings = new Findings(keyType);
@@ -260,9 +268,35 @@ public class KeyTypeDispatchTests
                     check.Should().ThrowExactly<ArgumentException>().WithParameterName("keyType");
             });
 
+            // ── DefaultKemProvider ──
+            findings.Check("DefaultKemProvider.Encapsulate / Decapsulate", () =>
+            {
+                if (row.KemSecretLength is { } length)
+                {
+                    var encapsulation = Kem.Encapsulate(keyType, publicKey);
+                    var secret = encapsulation.GetSharedSecret();
+                    secret.Should().HaveCount(length);
+                    Kem.Decapsulate(keyType, privateKey, encapsulation.Ciphertext).Should().Equal(secret);
+                }
+                else
+                {
+                    FluentActions.Invoking(() => Kem.Encapsulate(keyType, publicKey))
+                        .Should().ThrowExactly<ArgumentException>().WithParameterName("keyType");
+                    FluentActions.Invoking(() => Kem.Decapsulate(keyType, privateKey, new byte[1568]))
+                        .Should().ThrowExactly<ArgumentException>().WithParameterName("keyType");
+                }
+            });
+
             // ── JwkConverter, TransferableKeyMaterial ──
             findings.Check("JwkConverter.ToPublicJwk / ExtractPublicKey", () =>
             {
+                if (!row.HasJwk)
+                {
+                    FluentActions.Invoking(() => JwkConverter.ToPublicJwk(keyType, publicKey))
+                        .Should().ThrowExactly<ArgumentException>().WithParameterName("keyType");
+                    return;
+                }
+
                 var (extractedType, extractedKey) = JwkConverter.ExtractPublicKey(JwkConverter.ToPublicJwk(keyType, publicKey));
                 extractedType.Should().Be(keyType);
                 extractedKey.Should().Equal(publicKey);
@@ -281,6 +315,15 @@ public class KeyTypeDispatchTests
             });
             findings.Check("JwkConverter.ToPublicJwk(KeyPair) / KeyPair.ToPublicJwk", () =>
             {
+                if (!row.HasJwk)
+                {
+                    FluentActions.Invoking(() => JwkConverter.ToPublicJwk(pair))
+                        .Should().ThrowExactly<ArgumentException>().WithParameterName("keyType");
+                    FluentActions.Invoking(() => pair.ToPublicJwk())
+                        .Should().ThrowExactly<ArgumentException>().WithParameterName("keyType");
+                    return;
+                }
+
                 foreach (var jwk in new[] { JwkConverter.ToPublicJwk(pair), pair.ToPublicJwk() })
                 {
                     var (extractedType, extractedKey) = JwkConverter.ExtractPublicKey(jwk);
@@ -290,6 +333,15 @@ public class KeyTypeDispatchTests
             });
             findings.Check("JwkConverter.ToPrivateJwk(KeyPair) / KeyPair.ToPrivateJwk", () =>
             {
+                if (!row.HasJwk)
+                {
+                    FluentActions.Invoking(() => JwkConverter.ToPrivateJwk(pair))
+                        .Should().ThrowExactly<ArgumentException>().WithParameterName("keyType");
+                    FluentActions.Invoking(() => pair.ToPrivateJwk())
+                        .Should().ThrowExactly<ArgumentException>().WithParameterName("keyType");
+                    return;
+                }
+
                 foreach (var jwk in new[] { JwkConverter.ToPrivateJwk(pair), pair.ToPrivateJwk() })
                 {
                     var d = Base64Url.Decode(jwk.D);
@@ -386,6 +438,8 @@ public class KeyTypeDispatchTests
                 entries.Any(spec => spec.Operation == KeyStoreOperation.Sign).Should().Be(row.CanSign, "a Sign entry exactly when the type signs");
                 entries.Any(spec => spec.Operation == KeyStoreOperation.KeyAgreement)
                     .Should().Be(row.SharedSecretLength is not null, "a KeyAgreement entry exactly when the type agrees");
+                entries.Any(spec => spec.Operation == KeyStoreOperation.Decapsulate)
+                    .Should().Be(row.KemSecretLength is not null, "a Decapsulate entry exactly when the type is a KEM type");
             });
             foreach (var spec in entries)
             {
@@ -411,6 +465,17 @@ public class KeyTypeDispatchTests
                 {
                     findings.Check($"{entry}: SharedSecretLengthOf", () =>
                         KeyStoreAlgorithmTable.SharedSecretLengthOf(spec).Should().Be(row.SharedSecretLength));
+                }
+                else if (spec.Operation == KeyStoreOperation.Decapsulate)
+                {
+                    await findings.CheckAsync($"{entry}: CapableInMemoryKeyStore.DecapsulateAsync", async () =>
+                    {
+                        imported.Should().NotBeNull("ImportAsync must have succeeded");
+                        var encapsulation = Kem.Encapsulate(keyType, publicKey);
+                        var secret = await store.DecapsulateAsync(new KeyDecapsulateRequest(
+                            "imported", imported!.InstanceId, spec.Algorithm, encapsulation.Ciphertext));
+                        secret.Should().HaveCount(row.KemSecretLength!.Value).And.Equal(encapsulation.GetSharedSecret());
+                    });
                 }
             }
         }
@@ -444,6 +509,10 @@ public class KeyTypeDispatchTests
         findings.Refuses<ArgumentException>("DefaultCryptoProvider.Verify (format)", () => Crypto.Verify(keyType, Key32(), Data, new byte[64], EcdsaSignatureFormat.Der), "keyType");
         findings.Refuses<ArgumentException>("DefaultCryptoProvider.DeriveSharedSecret", () => Crypto.DeriveSharedSecret(keyType, Key32(), Key32()), "keyType");
         findings.Refuses<ArgumentException>("DefaultCryptoProvider.EnsureUsablePeerKey", () => DefaultCryptoProvider.EnsureUsablePeerKey(keyType, Key32()), "keyType");
+
+        // ── DefaultKemProvider ──
+        findings.Refuses<ArgumentException>("DefaultKemProvider.Encapsulate", () => Kem.Encapsulate(keyType, Key32()), "keyType");
+        findings.Refuses<ArgumentException>("DefaultKemProvider.Decapsulate", () => Kem.Decapsulate(keyType, Key32(), Key32()), "keyType");
 
         // ── JwkConverter, TransferableKeyMaterial ──
         findings.Refuses<ArgumentException>("JwkConverter.ToPublicJwk", () => JwkConverter.ToPublicJwk(keyType, Key32()), "keyType");
@@ -547,6 +616,8 @@ public class KeyTypeDispatchTests
                 DefaultCryptoProvider.EnsureUsablePeerKey(keyType, Key32());
                 return "accepted";
             }),
+            Describe("DefaultKemProvider.Encapsulate(32 bytes)", () => Kem.Encapsulate(keyType, Key32()).Ciphertext),
+            Describe("DefaultKemProvider.Decapsulate(32 bytes, 32 bytes)", () => Kem.Decapsulate(keyType, Key32(), Key32())),
             Describe("JwkConverter.ToPublicJwk(32 bytes)", () => JwkConverter.ToPublicJwk(keyType, Key32()).Kty),
             Describe("TransferableKeyMaterial.FromRawKey(32, 32)", () =>
             {
@@ -890,6 +961,7 @@ public class KeyTypeDispatchTests
     {
         CapableInMemoryKeyStore.CapabilityBoundOf(KeyStoreOperation.Sign).Should().Be(CapableInMemoryKeyStore.MaxSignInputBytes);
         CapableInMemoryKeyStore.CapabilityBoundOf(KeyStoreOperation.KeyAgreement).Should().Be(CapableInMemoryKeyStore.MaxAgreementInputBytes);
+        CapableInMemoryKeyStore.CapabilityBoundOf(KeyStoreOperation.Decapsulate).Should().Be(1568);
 
         using var store = CapableStoreTestSupport.NewStore();
         var capabilities = (await store.GetCapabilitiesAsync()).Capabilities;

@@ -74,6 +74,8 @@ public class CapableKeyStoreInputValidationTests
             .Should().ThrowAsync<ArgumentNullException>().WithParameterName("request");
         await FluentActions.Awaiting(() => store.SignDigestAsync((KeySignDigestRequest)null!))
             .Should().ThrowAsync<ArgumentNullException>().WithParameterName("request");
+        await FluentActions.Awaiting(() => store.DecapsulateAsync(null!))
+            .Should().ThrowAsync<ArgumentNullException>().WithParameterName("request");
     }
 
     [Fact]
@@ -111,6 +113,14 @@ public class CapableKeyStoreInputValidationTests
 
         await FluentActions.Awaiting(() => store.DeriveSharedSecretAsync(
                 new KeyAgreementRequest(alias, instanceId, default, Data)))
+            .Should().ThrowAsync<ArgumentException>().WithParameterName("request");
+
+        await FluentActions.Awaiting(() => store.DecapsulateAsync(
+                new KeyDecapsulateRequest(alias, default, KeyStoreAlgorithms.MlKem1024, new byte[1568])))
+            .Should().ThrowAsync<ArgumentException>().WithParameterName("request");
+
+        await FluentActions.Awaiting(() => store.DecapsulateAsync(
+                new KeyDecapsulateRequest(alias, instanceId, default, new byte[1568])))
             .Should().ThrowAsync<ArgumentException>().WithParameterName("request");
 
         await FluentActions.Awaiting(() => store.DeleteAsync(new KeyDeleteRequest(default, alias, instanceId)))
@@ -309,6 +319,8 @@ public class CapableKeyStoreInputValidationTests
         FluentActions.Invoking(() => new KeyStoreCapability(KeyType.Ed25519, KeyStoreOperation.Sign, null, 1024))
             .Should().Throw<ArgumentException>();
         FluentActions.Invoking(() => new KeyStoreCapability(KeyType.Ed25519, KeyStoreOperation.KeyAgreement, null, 1024))
+            .Should().Throw<ArgumentException>();
+        FluentActions.Invoking(() => new KeyStoreCapability(KeyType.MlKem1024, KeyStoreOperation.Decapsulate, null, 1568))
             .Should().Throw<ArgumentException>();
 
         FluentActions.Invoking(() => new KeyStoreCapability(

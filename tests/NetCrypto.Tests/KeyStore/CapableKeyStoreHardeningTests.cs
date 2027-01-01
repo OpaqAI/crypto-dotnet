@@ -69,7 +69,8 @@ public class CapableKeyStoreHardeningTests
 
     [Theory]
     [InlineData(KeyType.X25519, "X25519 is a key agreement algorithm, not a signing algorithm.")]
-    [InlineData((KeyType)8, "Unsupported key type for signing: 8")]
+    [InlineData(KeyType.MlKem1024, "ML-KEM-1024 is a key encapsulation algorithm, not a signing algorithm.")]
+    [InlineData((KeyType)7, "Unsupported key type for signing: 7")]
     public async Task MalformedSigningPair_PreservesUnsupportedAlgorithmDiagnostic(KeyType keyType, string message)
     {
         // A wrong-length pair of a type that cannot sign keeps the provider's diagnostic, not the

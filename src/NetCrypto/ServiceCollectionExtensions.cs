@@ -11,8 +11,9 @@ public static class ServiceCollectionExtensions
     /// <summary>
     /// Add the default NetCrypto providers to the dependency injection container:
     /// <see cref="ICryptoProvider"/> → <see cref="DefaultCryptoProvider"/>,
-    /// <see cref="IKeyGenerator"/> → <see cref="DefaultKeyGenerator"/>, and
-    /// <see cref="IRandomSource"/> → <see cref="DefaultRandomSource"/>, each as a singleton.
+    /// <see cref="IKeyGenerator"/> → <see cref="DefaultKeyGenerator"/>,
+    /// <see cref="IRandomSource"/> → <see cref="DefaultRandomSource"/>, and
+    /// <see cref="IKemProvider"/> → <see cref="DefaultKemProvider"/>, each as a singleton.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -24,6 +25,10 @@ public static class ServiceCollectionExtensions
     /// <see cref="CapableInMemoryKeyStore"/> require private key bytes of the algorithm's raw
     /// length before calling a provider. For opaque HSM handles of a different size, register a
     /// handle-aware <see cref="ICapableKeyStore"/>.
+    /// </para>
+    /// <para>
+    /// An <see cref="IKemProvider"/> registered in place of the default is what your code resolves.
+    /// <see cref="CapableInMemoryKeyStore"/> does not use it: its decapsulation is the library's own.
     /// </para>
     /// <para>
     /// <see cref="IRandomSource"/> is registered so that libraries built on NetCrypto can
@@ -52,6 +57,7 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<ICryptoProvider, DefaultCryptoProvider>();
         services.TryAddSingleton<IKeyGenerator, DefaultKeyGenerator>();
         services.TryAddSingleton<IRandomSource, DefaultRandomSource>();
+        services.TryAddSingleton<IKemProvider, DefaultKemProvider>();
 
         return services;
     }

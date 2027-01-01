@@ -19,5 +19,13 @@ public enum KeyType
     Secp256k1,
 
     /// <summary>NIST P-521 (secp521r1) key.</summary>
-    P521
+    P521,
+
+    /// <summary>
+    /// ML-KEM-1024 key (FIPS 203), for key encapsulation with <see cref="IKemProvider"/>. The public
+    /// key is the 1568-byte encapsulation key. The private key is the 64-byte seed <c>d ‖ z</c>, never
+    /// the 3168-byte expanded decapsulation key. It cannot sign or agree, and it has no JWK form here.
+    /// </summary>
+    // Explicit: 6 and 7 meant other key types before 3.0.0 (#151). Do not reuse them.
+    MlKem1024 = 8,
 }
