@@ -7,7 +7,7 @@ using NetCrypto;
 // KeyStoreOperation, KeyStoreAlgorithms, KeyStoreAlgorithmId,
 // KeyStoreNamespaceId, KeyInstanceId, KeyOperationId, KeyMutationKind,
 // KeyGenerateRequest, KeyImportRequest, KeyDeleteRequest, KeySignRequest,
-// KeySignDigestRequest, KeyBbsSignRequest, KeyAgreementRequest,
+// KeySignDigestRequest, KeyAgreementRequest,
 // KeyMutationResult, KeyDeleteResult, KeyMutationOutcome, KeyGeneratedOutcome,
 // KeyImportedOutcome, KeyDeletionOutcome, TransferableKeyMaterial,
 // KeyInstanceSigner, KeyStoreException, KeyStoreError
@@ -27,15 +27,14 @@ using NetCrypto;
 
 var keyGenerator = new DefaultKeyGenerator();
 var cryptoProvider = new DefaultCryptoProvider();
-var bbsProvider = new DefaultBbsCryptoProvider();
 
 // One backend, two tenants. Sharing the backend is what makes namespace
 // scoping meaningful — over two separate dictionaries it would prove nothing.
 using var backend = new InMemoryKeyStoreBackend();
 using var issuer = new CapableInMemoryKeyStore(
-    backend, new KeyStoreNamespaceId("tenant/issuer"), keyGenerator, cryptoProvider, bbsProvider);
+    backend, new KeyStoreNamespaceId("tenant/issuer"), keyGenerator, cryptoProvider);
 using var neighbour = new CapableInMemoryKeyStore(
-    backend, new KeyStoreNamespaceId("tenant/neighbour"), keyGenerator, cryptoProvider, bbsProvider);
+    backend, new KeyStoreNamespaceId("tenant/neighbour"), keyGenerator, cryptoProvider);
 
 ICapableKeyStore store = issuer;
 Console.WriteLine($"Namespace: {store.NamespaceId}");
@@ -75,7 +74,6 @@ KeyStoreAlgorithmId[] signingAlgorithms =
     KeyStoreAlgorithms.Es384Der, KeyStoreAlgorithms.Es384P1363,
     KeyStoreAlgorithms.Es512Der, KeyStoreAlgorithms.Es512P1363,
     KeyStoreAlgorithms.Es256K,
-    KeyStoreAlgorithms.Bls12381G1Basic, KeyStoreAlgorithms.Bls12381G2Basic,
 ];
 KeyStoreAlgorithmId[] agreementAlgorithms =
 [
@@ -84,7 +82,6 @@ KeyStoreAlgorithmId[] agreementAlgorithms =
 ];
 Console.WriteLine($"  Signing ids:   {string.Join(", ", signingAlgorithms.Select(a => a.Value))}");
 Console.WriteLine($"  Agreement ids: {string.Join(", ", agreementAlgorithms.Select(a => a.Value))}");
-Console.WriteLine($"  BBS id:        {KeyStoreAlgorithms.BbsBls12381Sha256.Value}");
 
 // -------------------------------------------------------
 // 2. Idempotent generate — a retry is not a second key
@@ -255,51 +252,9 @@ replayedMaterial.Discard();
 Console.WriteLine($"  Replay path — Discard() destroyed it unread: consumed={replayedMaterial.IsConsumed}");
 
 // -------------------------------------------------------
-// 6. BBS multi-message signing by reference
+// 6. Namespace scoping is authorization, not naming
 // -------------------------------------------------------
-Console.WriteLine("\n=== 6. BBS by reference ===");
-
-// Advertised exactly when the platform can do it — a store never claims a
-// capability it cannot honor, and never advertises plain BLS signing as BBS.
-if (capabilities.Find(KeyType.Bls12381G2, KeyStoreOperation.BbsSign, KeyStoreAlgorithms.BbsBls12381Sha256) is not null)
-{
-    KeyMutationResult bbsKey = await store.GenerateAsync(new KeyGenerateRequest(
-        new KeyOperationId(Guid.NewGuid().ToString("N")), "bbs-key", KeyType.Bls12381G2));
-
-    byte[][] claims =
-    [
-        "given-name=Ada"u8.ToArray(),
-        "family-name=Lovelace"u8.ToArray(),
-        "birth-year=1815"u8.ToArray(),
-    ];
-    var header = "mandatory-disclosure"u8.ToArray();
-
-    byte[] bbsSignature = await store.SignBbsAsync(new KeyBbsSignRequest(
-        "bbs-key", bbsKey.Info.InstanceId, KeyStoreAlgorithms.BbsBls12381Sha256,
-        claims.Select(c => new ReadOnlyMemory<byte>(c)).ToList(), header));
-
-    StoredKeyInfo? bbsInfo = await store.GetInfoAsync("bbs-key", bbsKey.Info.InstanceId);
-    Console.WriteLine($"  Signed {claims.Length} messages → {bbsSignature.Length} bytes");
-    Console.WriteLine($"  Verifies: {bbsProvider.Verify(bbsInfo!.PublicKey, bbsSignature, claims, header)}");
-
-    // An empty message list is valid input: the signature then covers the header
-    // alone. This is what the W3C bbs-2023 cryptosuite signs when every statement
-    // of a credential is mandatory (it binds those through the header).
-    byte[] headerOnly = await store.SignBbsAsync(new KeyBbsSignRequest(
-        "bbs-key", bbsKey.Info.InstanceId, KeyStoreAlgorithms.BbsBls12381Sha256, [], header));
-    Console.WriteLine($"  Signed 0 messages → {headerOnly.Length} bytes");
-    Console.WriteLine($"  Verifies over no messages: {bbsProvider.Verify(bbsInfo.PublicKey, headerOnly, [], header)}");
-}
-else
-{
-    // The supported BBS-absent mode: discovery told us, so nothing failed.
-    Console.WriteLine("  BBS is not available on this platform — it is simply not advertised.");
-}
-
-// -------------------------------------------------------
-// 7. Namespace scoping is authorization, not naming
-// -------------------------------------------------------
-Console.WriteLine("\n=== 7. Namespace isolation ===");
+Console.WriteLine("\n=== 6. Namespace isolation ===");
 
 Console.WriteLine($"  issuer sees:    {string.Join(", ", (await issuer.ListKeysAsync()).Select(k => k.Alias))}");
 Console.WriteLine($"  neighbour sees: [{string.Join(", ", (await neighbour.ListKeysAsync()).Select(k => k.Alias))}]");
@@ -315,9 +270,9 @@ catch (KeyNotFoundException)
 }
 
 // -------------------------------------------------------
-// 8. Instance identity survives alias reuse
+// 7. Instance identity survives alias reuse
 // -------------------------------------------------------
-Console.WriteLine("\n=== 8. Instance identity ===");
+Console.WriteLine("\n=== 7. Instance identity ===");
 
 var deleteOperation = new KeyOperationId(Guid.NewGuid().ToString("N"));
 KeyDeleteResult deleteResult = await store.DeleteAsync(
@@ -344,11 +299,11 @@ catch (KeyNotFoundException)
 }
 
 // -------------------------------------------------------
-// 8b. Discovery, digest signing and bound signers
+// 8. Discovery, digest signing and bound signers
 // -------------------------------------------------------
 // Listing, recoverable digest signing and store-backed signers follow the same rule as everything
 // above: a key is named by alias AND instance, so a rebound alias is always noticed.
-Console.WriteLine("\n=== 8b. Discovery, digest signing and signers ===");
+Console.WriteLine("\n=== 8. Discovery, digest signing and signers ===");
 
 // ListKeysAsync is the namespace-wide counterpart of GetInfoAsync(alias): every key in the
 // namespace right now, each with its alias, key type, public key and KeyInstanceId.

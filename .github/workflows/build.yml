@@ -1,8 +1,6 @@
 # PRD FR-20 — runs on every PR and push to main.
-# Three OS legs build the native BBS library for the host target and run the full
-# suite (BBS included); a fourth leg proves the supported BBS-absent mode
-# (concept decision 8): no native library, managed primitives green,
-# BbsUnavailableException tests included.
+# Three OS legs build the solution, run the full suite and every sample, and check
+# that the samples cover the public API. A separate job tests the release scripts.
 name: build
 
 on:
@@ -31,26 +29,13 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      # rustup honors native/zkryptium-ffi/rust-toolchain.toml (pinned toolchain, FR-20).
-      - name: Build native BBS library (host target)
-        shell: bash
-        run: |
-          cd native/zkryptium-ffi
-          # --locked: build against the committed Cargo.lock exactly; fail loudly if it is
-          # stale rather than silently resolving newer (unaudited) transitive crates.
-          cargo build --release --locked
-          cargo test --release --locked
-          ${{ runner.os == 'Windows' && 'python' || 'python3' }} tests/test_quiet_errors.py
-
-      # The test and Bbs-sample projects copy the freshly built binary into their
-      # outputs via Exists()-conditional items, so building after cargo suffices.
       - name: Build (warnings as errors)
         shell: bash
         run: dotnet build NetCrypto.sln --configuration Release -warnaserror
 
-      - name: Test (native present; BbsAbsent-mode tests excluded)
+      - name: Test
         shell: bash
-        run: dotnet test NetCrypto.sln --configuration Release --no-build --filter "Category!=BbsAbsent"
+        run: dotnet test NetCrypto.sln --configuration Release --no-build
 
       # FR-17: every sample is executed and must exit 0 on all three OS legs.
       - name: Run all samples
@@ -62,85 +47,17 @@ jobs:
             dotnet run --project "${proj}" --configuration Release --no-build
           done
 
-      - name: Test managed BBS with a baseline-only native library
-        if: matrix.os == 'ubuntu-latest'
-        shell: bash
-        run: |
-          set -euo pipefail
-          baseline=40b123268814a280664ddab708cffae6428c911d
-          scratch=$(mktemp -d "$RUNNER_TEMP/bbs-baseline.XXXXXX")
-          git fetch --no-tags --depth=1 origin "$baseline"
-          git archive "$baseline" native/zkryptium-ffi | tar -x -C "$scratch"
-          (cd "$scratch/native/zkryptium-ffi" && cargo build --release --locked)
-          cp -R samples/NetCrypto.Samples.Bbs/bin/Release/net10.0 "$scratch/sample"
-          cp "$scratch/native/zkryptium-ffi/target/release/libzkryptium_ffi.so" "$scratch/sample/"
-          dotnet "$scratch/sample/NetCrypto.Samples.Bbs.dll" --expect-baseline-only
-
-      - name: Test holder binding without pseudonym exports
-        if: matrix.os == 'ubuntu-latest'
-        shell: bash
-        run: |
-          set -euo pipefail
-          blind=61b5e8f797ab3d71e1b5e707cae344317b72a62a
-          scratch=$(mktemp -d "$RUNNER_TEMP/bbs-blind.XXXXXX")
-          git fetch --no-tags --depth=1 origin "$blind"
-          git archive "$blind" native/zkryptium-ffi | tar -x -C "$scratch"
-          (cd "$scratch/native/zkryptium-ffi" && cargo build --release --locked)
-          cp -R samples/NetCrypto.Samples.Bbs/bin/Release/net10.0 "$scratch/sample"
-          cp -R tests/NetCrypto.Tests/bin/Release/net10.0 "$scratch/tests"
-          for destination in sample tests; do
-            cp "$scratch/native/zkryptium-ffi/target/release/libzkryptium_ffi.so" "$scratch/$destination/"
-          done
-          dotnet "$scratch/sample/NetCrypto.Samples.Bbs.dll" --expect-blind-only
-          dotnet test "$scratch/tests/NetCrypto.Tests.dll" --environment NETCRYPTO_EXPECT_BLIND_ONLY=1 \
-            --filter "FullyQualifiedName~BbsPseudonymUnavailableTests"
-
       # FR-17 coverage check: every public type/member name must appear in samples/.
       - name: API coverage check
         shell: bash
         run: dotnet run --project tools/ApiCoverageCheck --configuration Release --no-build -- samples
 
-      - name: Build the Linux arm64 package target
-        if: matrix.os == 'ubuntu-latest'
-        working-directory: native/zkryptium-ffi
-        shell: bash
-        env:
-          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu
-          rustup target add aarch64-unknown-linux-gnu
-          cargo build --release --locked --target aarch64-unknown-linux-gnu
-
-      - name: Build the macOS x64 package target
-        if: matrix.os == 'macos-latest'
-        working-directory: native/zkryptium-ffi
-        shell: bash
-        run: |
-          rustup target add x86_64-apple-darwin
-          cargo build --release --locked --target x86_64-apple-darwin
-
-  # FR-20 fourth leg — BBS-absent supported mode: the native library is never built,
-  # BBS-required tests are filtered out, the FR-5 unavailability tests run, and the
-  # BBS sample must exit 0 via its graceful-degradation path.
-  no-native:
-    name: no-native (BBS-absent supported mode)
+  # The admission and metadata checks release.yml runs before it packs.
+  release-checks:
+    name: release-checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Test release admission and metadata
         run: python3 -m unittest discover -s .github -p 'test_check_release*.py'
-
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-
-      - name: Build (no native library on purpose)
-        run: dotnet build NetCrypto.sln --configuration Release -warnaserror
-
-      - name: Test without native library (BbsAbsent tests included)
-        run: dotnet test NetCrypto.sln --configuration Release --no-build --filter "Category!=NativeFFI"
-
-      - name: BBS sample exits 0 via unavailable-mode path
-        run: dotnet run --project samples/NetCrypto.Samples.Bbs --configuration Release --no-build

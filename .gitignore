@@ -4,12 +4,6 @@ obj/
 artifacts/
 *.user
 
-# Native payloads are CI-produced only; the repo stays source-only (PRD FR-20/FR-21)
-**/runtimes/**/native/*
-
-# Rust build output
-native/zkryptium-ffi/target/
-
 # OS noise
 .DS_Store
 
@@ -18,7 +12,3 @@ native/zkryptium-ffi/target/
 .claude/settings.json
 .claude/settings.local.json
 .claude/worktrees/
-
-# Development-only Node tool (tools/bbs-cross-check): dependencies are restored from its
-# lockfile with `npm ci --ignore-scripts`, never committed.
-node_modules/

@@ -25,7 +25,7 @@ void Check(bool condition, string what)
 // -------------------------------------------------------
 Console.WriteLine("=== 1. AddNetCrypto on a ServiceCollection ===");
 
-// One call registers all four defaults as singletons: they are
+// One call registers all three defaults as singletons: they are
 // stateless and cheap, so a single shared instance is ideal.
 // (AddNetCrypto is an extension method declared on the static class
 // ServiceCollectionExtensions — this line is sugar for
@@ -35,17 +35,14 @@ services.AddNetCrypto();
 using var provider = services.BuildServiceProvider();
 
 var crypto = provider.GetRequiredService<ICryptoProvider>();
-var bbs = provider.GetRequiredService<IBbsCryptoProvider>();
 var keyGen = provider.GetRequiredService<IKeyGenerator>();
 var random = provider.GetRequiredService<IRandomSource>();
 
 Console.WriteLine($"  ICryptoProvider    -> {crypto.GetType().Name}");
-Console.WriteLine($"  IBbsCryptoProvider -> {bbs.GetType().Name}");
 Console.WriteLine($"  IKeyGenerator      -> {keyGen.GetType().Name}");
 Console.WriteLine($"  IRandomSource      -> {random.GetType().Name}");
 
 Check(crypto is DefaultCryptoProvider, "ICryptoProvider resolves to DefaultCryptoProvider");
-Check(bbs is DefaultBbsCryptoProvider, "IBbsCryptoProvider resolves to DefaultBbsCryptoProvider");
 Check(keyGen is DefaultKeyGenerator, "IKeyGenerator resolves to DefaultKeyGenerator");
 Check(random is DefaultRandomSource, "IRandomSource resolves to DefaultRandomSource");
 
@@ -107,12 +104,7 @@ var custom = new ServiceCollection();
 custom.AddSingleton<ICryptoProvider>(new AuditingCryptoProvider(new DefaultCryptoProvider()));
 custom.AddNetCrypto(); // TryAdd preserves the consumer's ICryptoProvider.
 
-// The holder-binding service follows the final BBS provider registration.
-var boundedBbs = new DefaultBbsCryptoProvider { MaxProofMessageCount = 64 };
-custom.AddSingleton<IBbsCryptoProvider>(boundedBbs);
 using var customProvider = custom.BuildServiceProvider();
-Check(ReferenceEquals(customProvider.GetRequiredService<IBbsHolderBindingProvider>(), boundedBbs),
-    "holder binding uses the configured BBS provider and its proof limit");
 
 var swapped = customProvider.GetRequiredService<ICryptoProvider>();
 Console.WriteLine($"  ICryptoProvider    -> {swapped.GetType().Name} (your registration won)");
