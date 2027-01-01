@@ -113,7 +113,15 @@ byte[] senderSecret = sent.GetSharedSecret();  // keep it; send sent.Ciphertext
 
 byte[] recipientSecret = recipient.WithPrivateKey(
     seed => kem.Decapsulate(KeyType.MlKem1024, seed, sent.Ciphertext)); // the same 32 bytes
+
+// Derive your keys from the secret here. Then clear it: nothing else does.
+// CryptographicOperations is in System.Security.Cryptography.
+CryptographicOperations.ZeroMemory(senderSecret);
+CryptographicOperations.ZeroMemory(recipientSecret);
 ```
+
+Clear the keys you derive too, and do it all in a `finally` block, so that an exception does not skip it. The
+[KeyAgreement sample](samples/NetCrypto.Samples.KeyAgreement/Program.cs) shows this.
 
 **A wrong ciphertext is not an error.** If it was changed, or made for another key, the recipient gets a
 different secret, and nothing says so. Derive a key from the secret and use it in an authenticated step, such as an AEAD:
@@ -201,9 +209,11 @@ names. The three new members replace alias-only `IKeyStore` members:
   `Decapsulate` capabilities from what you advertise, and `Generate` and `Import` for `KeyType.MlKem1024` too unless
   callers can use those keys some other way. If you support it, advertise it with
   `KeyStoreAlgorithms.MlKem1024` and `MaxInputBytes` 1568, and refuse a ciphertext of any other length as an
-  argument fault naming `request`. Nothing else can be wrong with a ciphertext, so a later failure is
-  `Unavailable`. If your backend can tell that a ciphertext did not match the key, do not report or log it:
-  return the secret it gives you.
+  argument fault naming `request`. Nothing else can be wrong with a ciphertext. If your backend can tell that a
+  ciphertext did not match the key, do not report or log it: return the secret it gives you. Other failures
+  keep the meaning they have for your other operations (rule 10 below): `KeyNotFoundException` for a missing or
+  replaced key, `Unsupported` for a key of another type, `AccessDenied`, and `Throttled` with its `RetryAfter`.
+  `Unavailable` is for a backend that failed.
 
 `CapableInMemoryKeyStore` is the reference implementation and the contract oracle;
 `samples/NetCrypto.Samples.CapableKeyStore` is the worked example.
@@ -397,8 +407,9 @@ This aligned secp256k1 with the NIST curves' long-standing behavior rather than 
 one. `Secp256k1Recoverable` is likewise high-S tolerant and documents that recovery hands the
 canonicality decision to the caller.
 
-**ML-DSA-87 signatures are not unique either.** Each one includes fresh random bytes, so the signer can make any
-number of valid signatures of one message. FIPS 204 designed it so that nobody else can. The advice is the same:
+**ML-DSA-87 signatures are not unique either.** `DefaultCryptoProvider` puts fresh random bytes into each one, and
+whoever holds the private key can make any number of valid signatures of one message. FIPS 204 designed it so that nobody
+else can. The advice is the same:
 bind replay protection to the message.
 
 **Compare decoded values, not spellings.** Deny lists, key pinning, replay caches, deduplication and

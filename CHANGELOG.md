@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     key of the wrong length. If the post-quantum backend fails, it throws `CryptographicException` and never returns
     `false`.
   - The JWK has `kty` `AKP`, `alg` `ML-DSA-87` and `pub` (RFC 9964), and the private JWK adds the seed as `priv`.
+    `priv` is a string, which nobody can clear from memory, as `d` is for the other key types.
     `ToPrivateJwk` refuses a pair whose public key does not belong to its private key.
   - `MultibasePublicKey` of these keys is base64url and starts with `u`, as did:key requires for them.
 - **ML-KEM-1024 key encapsulation (FIPS 203), for post-quantum key exchange.** (#72)
@@ -92,8 +93,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `KeyStoreOperation.Decapsulate` capabilities from what you advertise. Otherwise you promise an operation that fails.
     Remove `Generate` and `Import` for `KeyType.MlKem1024` too, unless callers can use those keys some other way.
   - **Your store supports it:** advertise `KeyStoreCapability(KeyType.MlKem1024, KeyStoreOperation.Decapsulate,
-    KeyStoreAlgorithms.MlKem1024, 1568)`. Refuse a ciphertext of another length with `ArgumentException` naming `request`, and
-    report any later failure as `Unavailable`. Never report that a ciphertext did not match the key.
+    KeyStoreAlgorithms.MlKem1024, 1568)`. Refuse a ciphertext of another length with `ArgumentException` naming `request`.
+    Never report that a ciphertext did not match the key. Other failures keep the meaning they have for your other
+    operations: `KeyNotFoundException` for a missing or replaced key, `Unsupported` for a key of another type,
+    `AccessDenied`, and `Throttled` with its `RetryAfter`. `Unavailable` is for a backend that failed.
 - **Breaking change.** ML-KEM-1024 and ML-DSA-87 keys are now accepted where they used to be refused. (#72, #70)
   - `KeyTypeExtensions.FromMulticodec` returns `KeyType.MlKem1024` for `0x120d` and `KeyType.MlDsa87` for `0x1212`, and
     `JwkConverter.ExtractPublicKey` reads an `AKP` JWK. If your code relied on the exception to keep unknown key

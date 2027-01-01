@@ -19,6 +19,8 @@ public provider:
 | 2 valid | 7 and 255 bytes | return `false`, because the public API always uses an empty context. The test also gives the internal operation the context, and there the signature is valid. |
 | 5 invalid | 256 bytes | return `false` |
 
+No case reaches a key store: a store only signs, and the file has no private keys.
+
 Wycheproof's signing files are not copied. `mldsa_87_sign_seed_test.json` lists deterministic signatures, and
 NetCrypto's public API makes hedged ones, which differ each time. NIST's signing vectors
 (`nist-acvp-ml-dsa-87-siggen-fips204.json`) cover both kinds one step below the public API.

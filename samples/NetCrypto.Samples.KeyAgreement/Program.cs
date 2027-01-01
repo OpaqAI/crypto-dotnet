@@ -12,6 +12,10 @@ using NetCrypto;
 // computations land on the same value. The last section gets to a shared
 // key another way: with a KEM, Alice makes the key and a message that only
 // Bob's private key turns back into it.
+//
+// Sections 1 to 5 print the secrets and the keys, so that you can compare the
+// two sides, and do not clear them. Do neither in your own code: never print a
+// secret, and clear it when you are done, as section 6 does.
 
 var keyGen = new DefaultKeyGenerator();
 var crypto = new DefaultCryptoProvider();
@@ -181,45 +185,54 @@ Console.WriteLine("=== Key encapsulation — ML-KEM-1024 ===");
 // to break. It works in one direction: only Bob has a key pair. A private key
 // is a 64-byte seed here, and a public key is 1568 bytes.
 IKemProvider kem = new DefaultKemProvider();
-var bobKem = keyGen.Generate(KeyType.MlKem1024);
+using var bobKem = keyGen.Generate(KeyType.MlKem1024); // `using` clears the seed
 
-// Alice needs only Bob's public key. Encapsulate makes a new shared secret and
-// a ciphertext: she sends the ciphertext and keeps the secret. The secret is
-// behind a method so that logging or serializing the object does not write it.
-KemEncapsulation encapsulation = kem.Encapsulate(KeyType.MlKem1024, bobKem.PublicKey);
-var aliceSecret = encapsulation.GetSharedSecret();
-var bobSecret = bobKem.WithPrivateKey(seed => kem.Decapsulate(KeyType.MlKem1024, seed, encapsulation.Ciphertext));
+// The shared secrets, and the keys made from them, are yours to clear. They are
+// declared here so that the finally block below can clear each one, also when a
+// step in between throws.
+byte[] aliceSecret = [], bobSecret = [], wrongSecret = [];
+byte[] aliceSessionKey = [], bobSessionKey = [], bobWrongKey = [];
+try
+{
+    // Alice needs only Bob's public key. Encapsulate makes a new shared secret and
+    // a ciphertext: she sends the ciphertext and keeps the secret. The secret is
+    // behind a method so that logging or serializing the object does not write it.
+    KemEncapsulation encapsulation = kem.Encapsulate(KeyType.MlKem1024, bobKem.PublicKey);
+    aliceSecret = encapsulation.GetSharedSecret();
+    bobSecret = bobKem.WithPrivateKey(seed => kem.Decapsulate(KeyType.MlKem1024, seed, encapsulation.Ciphertext));
 
-Console.WriteLine($"  Ciphertext: {encapsulation.Ciphertext.Length} bytes; shared secret: {bobSecret.Length} bytes");
-Check(aliceSecret.AsSpan().SequenceEqual(bobSecret), "both sides hold the same secret");
+    Console.WriteLine($"  Ciphertext: {encapsulation.Ciphertext.Length} bytes; shared secret: {bobSecret.Length} bytes");
+    Check(aliceSecret.AsSpan().SequenceEqual(bobSecret), "both sides hold the same secret");
 
-// A changed ciphertext is NOT an error. Bob gets another secret, and nothing
-// says so. He finds out in the next step, if that step is authenticated.
-var changed = (byte[])encapsulation.Ciphertext.Clone();
-changed[0] ^= 0x01;
-var wrongSecret = bobKem.WithPrivateKey(seed => kem.Decapsulate(KeyType.MlKem1024, seed, changed));
-Check(!wrongSecret.AsSpan().SequenceEqual(aliceSecret), "a changed ciphertext gives a different secret, and no exception");
+    // A changed ciphertext is NOT an error. Bob gets another secret, and nothing
+    // says so. He finds out in the next step, if that step is authenticated.
+    var changed = (byte[])encapsulation.Ciphertext.Clone();
+    changed[0] ^= 0x01;
+    wrongSecret = bobKem.WithPrivateKey(seed => kem.Decapsulate(KeyType.MlKem1024, seed, changed));
+    Check(!wrongSecret.AsSpan().SequenceEqual(aliceSecret), "a changed ciphertext gives a different secret, and no exception");
 
-// So derive a key and use it with an AEAD. The ciphertext goes into the
-// derivation here, which ties the key to this one exchange.
-var kemInfo = Encoding.UTF8.GetBytes("alice->bob ML-KEM session key");
-var kemSalt = Hash.Sha256(encapsulation.Ciphertext);
-var aliceSessionKey = Hkdf.DeriveKey(HashAlgorithmName.SHA256, aliceSecret, outputLength: 32, kemSalt, kemInfo);
-var bobSessionKey = Hkdf.DeriveKey(HashAlgorithmName.SHA256, bobSecret, outputLength: 32, kemSalt, kemInfo);
-var bobWrongKey = Hkdf.DeriveKey(HashAlgorithmName.SHA256, wrongSecret, outputLength: 32, kemSalt, kemInfo);
+    // So derive a key and use it with an AEAD. The ciphertext goes into the
+    // derivation here, which ties the key to this one exchange.
+    var kemInfo = Encoding.UTF8.GetBytes("alice->bob ML-KEM session key");
+    var kemSalt = Hash.Sha256(encapsulation.Ciphertext);
+    aliceSessionKey = Hkdf.DeriveKey(HashAlgorithmName.SHA256, aliceSecret, outputLength: 32, kemSalt, kemInfo);
+    bobSessionKey = Hkdf.DeriveKey(HashAlgorithmName.SHA256, bobSecret, outputLength: 32, kemSalt, kemInfo);
+    bobWrongKey = Hkdf.DeriveKey(HashAlgorithmName.SHA256, wrongSecret, outputLength: 32, kemSalt, kemInfo);
 
-// One message under a key used once, so a fixed nonce is safe here.
-var nonce = new byte[12];
-var (sealedText, tag) = AesGcmCipher.Encrypt(aliceSessionKey, nonce, Encoding.UTF8.GetBytes("hello Bob"), []);
-var opened = AesGcmCipher.Decrypt(bobSessionKey, nonce, sealedText, tag, []);
-Check(Encoding.UTF8.GetString(opened) == "hello Bob", "Bob opens Alice's message with the key from his secret");
-try { AesGcmCipher.Decrypt(bobWrongKey, nonce, sealedText, tag, []); Check(false, "the wrong secret must not open the message"); }
-catch (CryptographicException) { Check(true, "with the wrong secret, the AEAD fails: this is where a changed ciphertext shows"); }
+    // One message under a key used once, so a fixed nonce is safe here.
+    var nonce = new byte[12];
+    var (sealedText, tag) = AesGcmCipher.Encrypt(aliceSessionKey, nonce, Encoding.UTF8.GetBytes("hello Bob"), []);
+    var opened = AesGcmCipher.Decrypt(bobSessionKey, nonce, sealedText, tag, []);
+    Check(Encoding.UTF8.GetString(opened) == "hello Bob", "Bob opens Alice's message with the key from his secret");
+    try { AesGcmCipher.Decrypt(bobWrongKey, nonce, sealedText, tag, []); Check(false, "the wrong secret must not open the message"); }
+    catch (CryptographicException) { Check(true, "with the wrong secret, the AEAD fails: this is where a changed ciphertext shows"); }
+}
+finally
+{
+    foreach (var secret in new[] { aliceSecret, bobSecret, wrongSecret, aliceSessionKey, bobSessionKey, bobWrongKey })
+        CryptographicOperations.ZeroMemory(secret);
+}
 
-// The secrets are yours to clear. So is the key pair, when you are done with it.
-CryptographicOperations.ZeroMemory(aliceSecret);
-CryptographicOperations.ZeroMemory(bobSecret);
-bobKem.Dispose();
 // A KEM does not say who sent the ciphertext: anyone with Bob's public key can
 // make one. Alice must check that the key is Bob's, and Bob needs a signature
 // or another step to know that it was Alice. To decapsulate with a key that
@@ -235,7 +248,8 @@ Console.WriteLine();
 Console.WriteLine("Done! All key agreement examples completed successfully.");
 return;
 
-// Prints each expectation; any failure exits non-zero so CI catches it.
+// Prints each expectation; any failure exits non-zero so CI catches it. That ends the
+// process at once: no finally block runs, and the secrets go with the process.
 static void Check(bool condition, string what)
 {
     Console.WriteLine($"  {(condition ? "OK" : "FAILED")}: {what}");

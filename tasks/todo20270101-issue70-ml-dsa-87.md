@@ -119,3 +119,18 @@ No pass has attacked the merged revision as a whole. The pull request has the te
 *The tests of both branches against each other.* After the merge, 15 guards were undone where they meet: the fixed backends and
 shared instances of both algorithms, both checks of the draw, the cleared and the pinned copies, and a refusal of the zero key.
 Each made a test fail.
+
+**After the first external review of #163, 1 January 2027.** #163 at `8c0c424` is merged in. Conflicts: `CHANGELOG.md` and
+`tasks/lessons.md`, both sides kept. In `src/` the merge brings XML docs only, and this branch changes nothing there. The review
+found three kinds of fault in #163, so this branch was searched for the same three:
+
+- [x] *Advice for store authors.* No fault found. FR-26 rule 7, FR-7b rule 11, the README's implementor rules and the docs of
+  `KeyStoreAlgorithms.MlDsa87` tell a store to check the length and the signature, and promise nothing about which error a remote
+  backend gives. One sentence in the README and one in the `Signing` sample still said that every ML-DSA-87 signature has fresh
+  random bytes. That is true for `DefaultCryptoProvider`, and now they say so.
+- [x] *Which vector cases reach what.* The counts were right: all 241 Wycheproof cases run through the public provider. Added: none
+  reaches a key store, because a store only signs and the file has no private keys. The NIST record now says which groups run
+  through the public API (both key-generation groups and the encapsulation-key check) and which run only below it.
+- [x] *Samples that did not clear secrets.* `Jwk` left a decoded seed and two key pairs, and did not say that the private member of a
+  JWK is a string nobody can clear. `Signing` signed with `PrivateKey`, which returns a copy, and left its key pairs. The loop in
+  `Keys` did both. All fixed. The older sections of these samples, for the classical key types, are as they were.

@@ -100,9 +100,11 @@ signatures often has no KEM. Also rejected: reusing `DeriveSharedSecret`, which 
 - **Order of checks** is `DeriveSharedSecretAsync`'s: null, alias, instance id, store disposed, algorithm,
   capability, length, cancellation, copy, lock, key lookup, key type matches the algorithm, work.
 - **Faults.** The only fault in the ciphertext is its length, and the store checks that before the key is read. So
-  when the decapsulation itself fails, the error is `KeyStoreError.Unavailable`, never an argument fault. This is
-  #110's split, and simpler, because no ciphertext of the right length can be refused. A missing or stale key, a key of
-  another type, cancellation and disposal keep the answers they have in `DeriveSharedSecretAsync`.
+  when the reference store's own call into the ML-KEM code fails, the error is `KeyStoreError.Unavailable`, never an
+  argument fault. This is #110's split, and simpler, because no ciphertext of the right length can be refused. A missing
+  or stale key, a key of another type, cancellation and disposal keep the answers they have in `DeriveSharedSecretAsync`.
+  So do `AccessDenied` and `Throttled` in a store with a remote backend (FR-7b rule 10; corrected after the first
+  external review).
 - **What a store can check.** Only that the secret is 32 bytes. There is no verifier: with implicit rejection, a
   wrong secret from a broken backend looks like a right one. NFR-6.2 cannot be met for this operation, as for key
   agreement, and the contract says so. A store must not report that a ciphertext "did not match".
@@ -296,7 +298,7 @@ public interface ICapableKeyStore
     /// clears it.</summary>
     /// <remarks>A wrong ciphertext is not an error, as for <see cref="IKemProvider.Decapsulate"/>. A store cannot
     /// tell, and must not report that a ciphertext did not match. It checks the ciphertext's length before it uses the
-    /// key, so a failure of the decapsulation itself is Unavailable and never a fault in the request.</remarks>
+    /// key. Every other failure keeps the meaning it has for the other operations.</remarks>
     /// <exception cref="ArgumentNullException">request is null.</exception>
     /// <exception cref="ArgumentException">The alias, instance id or algorithm id is invalid, or the ciphertext does not
     /// have the length the algorithm fixes.</exception>
@@ -588,3 +590,21 @@ No pass has attacked the merged revision as a whole. The pull request has the te
 *The tests of both branches against each other.* After the merge, 11 guards were undone where they meet: the fixed backend
 and the shared instances, a front of the generator's own, both checks of the draw, the cleared secrets, the copies, and a refusal
 of the zero key. Each made a test fail. So the loosened `RandomSourceWiringTests` and the seam tests still hold.
+
+**Answer to the first external review, 1 January 2027.** The [review](https://github.com/OpaqAI/crypto-dotnet/pull/163#pullrequestreview-6586698489)
+of `c5d59e0` found three things, all valid. No statement in `src/` changed, only XML docs in `ICapableKeyStore` and
+`CapableInMemoryKeyStore`.
+
+- [x] *Advice for store authors.* The changelog, the README and FR-25 rule 7 told every store to report any failure after the
+  length check as `Unavailable`. That is right only for the reference store's own call into the ML-KEM code. FR-7b rule 10
+  now has the whole rule for decapsulation, and the README, the changelog, the interface docs, FR-25 and section 3.3 agree with it.
+- [x] *What the Wycheproof cases reach.* All 202 reach the provider and 182 the store. The other 20 have a seed of the wrong
+  length, so there is no key to store. FR-25, the fixture's record and the test's docs say so, and `TheVectorFile_…` checks
+  the 20 and 20. New: a public key passed as the ciphertext, through the store. That case and the changed ciphertext now run twice,
+  through the provider and through the store, each time against the expected secret.
+  Three changed behaviors show that the tests work: a store that refuses the public key, a store that answers a repeated
+  ciphertext differently, and a provider that does. Each made the new assertions fail.
+- [x] *Samples that did not clear secrets.* `KeyAgreement` clears its three ML-KEM secrets and three derived keys in a `finally`
+  block, and its key pair with `using`. `CapableKeyStore` clears both copies of the decapsulated secret the same way, and now
+  also the ECDH secret of its section 4. The README example clears both secrets. The older ECDH sections of `KeyAgreement` keep
+  theirs, because they print them and use them again in later sections. The sample now says so and tells readers not to do either.

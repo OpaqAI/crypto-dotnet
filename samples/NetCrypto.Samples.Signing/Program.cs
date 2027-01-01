@@ -37,8 +37,10 @@ foreach (var keyType in signingKeyTypes)
 {
     // One Sign/Verify API covers every algorithm: the KeyType selects the
     // algorithm, so callers never bind to a specific crypto library.
-    var keyPair = keyGen.Generate(keyType);
-    var signature = crypto.Sign(keyType, keyPair.PrivateKey, message);
+    // WithPrivateKey lends the private key for one call, without a copy that
+    // nobody clears, and `using` clears the key pair.
+    using var keyPair = keyGen.Generate(keyType);
+    var signature = keyPair.WithPrivateKey(privateKey => crypto.Sign(keyType, privateKey, message));
 
     // A genuine signature must verify against the matching public key...
     var valid = crypto.Verify(keyType, keyPair.PublicKey, message, signature);
@@ -162,15 +164,17 @@ Console.WriteLine("=== ML-DSA-87 ===");
 // A quantum computer large enough to break Ed25519 and ECDSA does not exist today. For a signature
 // that must still convince someone in many years, ML-DSA-87 is the choice here. The price is size: 64
 // bytes become 4627, and a 32-byte public key becomes 2592. The private key is only the 32-byte seed.
-var mlDsa = keyGen.Generate(KeyType.MlDsa87);
-var first = crypto.Sign(KeyType.MlDsa87, mlDsa.PrivateKey, message);
-var second = crypto.Sign(KeyType.MlDsa87, mlDsa.PrivateKey, message);
+using var mlDsa = keyGen.Generate(KeyType.MlDsa87);
+var first = mlDsa.WithPrivateKey(seed => crypto.Sign(KeyType.MlDsa87, seed, message));
+var second = mlDsa.WithPrivateKey(seed => crypto.Sign(KeyType.MlDsa87, seed, message));
+var seedLength = mlDsa.WithPrivateKey(seed => seed.Length);
 
-Console.WriteLine($"  Public key: {mlDsa.PublicKey.Length} bytes, private key: {mlDsa.PrivateKey.Length} bytes, signature: {first.Length} bytes");
-Check(mlDsa.PublicKey.Length == 2592 && mlDsa.PrivateKey.Length == 32 && first.Length == 4627, "ML-DSA-87 sizes");
+Console.WriteLine($"  Public key: {mlDsa.PublicKey.Length} bytes, private key: {seedLength} bytes, signature: {first.Length} bytes");
+Check(mlDsa.PublicKey.Length == 2592 && seedLength == 32 && first.Length == 4627, "ML-DSA-87 sizes");
 
-// Fresh random bytes go into each signature, so the same message signed twice gives two different
-// signatures. Both verify. Never compare signatures; verify them.
+// DefaultCryptoProvider puts fresh random bytes into each signature, so the same message signed twice
+// gives two different signatures. Both verify. Another provider or a key store may sign without random
+// bytes, and its signatures are as valid. So never compare signatures; verify them.
 Console.WriteLine($"  Same message signed twice gives the same bytes: {first.AsSpan().SequenceEqual(second)} (expected False)");
 Check(!first.AsSpan().SequenceEqual(second), "two ML-DSA-87 signatures of one message differ");
 Check(crypto.Verify(KeyType.MlDsa87, mlDsa.PublicKey, message, second), "the second signature verifies too");

@@ -542,9 +542,12 @@ precisely so that it can — but must never reuse one of these for different obs
     consider a bounded retry of `Unavailable` for a transient failure. The code does not say whether
     the failure is transient, and it can be permanent, as an unusable stored key is, so the bound
     matters. When `RetryAfter` is set, they wait at least that long. On agreement, a backend failure is
-    not a verdict on the peer key, so the caller does not reject the peer because of it. On
-    decapsulation the only fault a ciphertext can have is its length, which the store checks before it
-    uses the key, so any later failure is the backend's (FR-25).
+    not a verdict on the peer key, so the caller does not reject the peer because of it.
+    On decapsulation the only fault a ciphertext can have is its length, which the store checks before
+    it uses the key. A store never reports that a ciphertext did not match the key. That does not turn
+    every later failure into `Unavailable`. A missing or replaced key is `KeyNotFoundException`, a key
+    of another type is `Unsupported`, a denial is `AccessDenied`, and a rate limit is `Throttled` with
+    its `RetryAfter`, as for every other operation. `Unavailable` is for a backend that failed.
 
 **Integrity obligations the FR-7b gates added** (each is NFR-6 applied to this surface; all four
 were found by the adversarial pass or the NFR-3 sweep against a first implementation that looked
@@ -2063,9 +2066,13 @@ The timing and FIPS 140-3 review is in the appendix
 6. **Backend failures.** `CryptographicException` from the provider, as FR-24 rule 5 says.
 7. **Key stores.** `DecapsulateAsync` checks, in this order: the request, its alias and instance id, store
    disposal, the algorithm, the capability, the ciphertext's length, and cancellation. Then, under the lock, it
-   checks disposal and cancellation again, the key, and that the key's type matches the algorithm. Nothing else
-   about a ciphertext can be refused, so a failure after that is `Unavailable` with the original inside, whatever
-   its type, and never an argument fault. A store cannot verify the secret beyond its length (FR-7b rule 11).
+   checks disposal and cancellation again, the key, and that the key's type matches the algorithm. All that is left
+   is its own call into the library's ML-KEM code. If that call fails, the error is `Unavailable` with the original
+   inside, whatever its type, because nothing in it can be denied, throttled or cancelled, and the request has passed
+   every check. This is a rule for the reference store only. Another store reports each failure as FR-7b rule 10
+   says: one with a remote backend keeps `AccessDenied`, and `Throttled` with its `RetryAfter`, and a key that it
+   finds missing or replaced only when it calls the backend is still `KeyNotFoundException`. No store can verify
+   the secret beyond its length (FR-7b rule 11).
 8. **The reference store runs the library's own ML-KEM code**, as it does for `SignDigest`, and reads the stored
    seed in place. It gives that code its own copy of the ciphertext and returns the secret without copying it (NFR-6
    rule 3). An `IKemProvider` that an application registers does not reach it, and its docs say so. An
@@ -2086,17 +2093,20 @@ The timing and FIPS 140-3 review is in the appendix
 - [ ] A coefficient of 3329 or 4095, in the first, second or last place, is `ArgumentException(publicKey)` from
   `Encapsulate` and `FromPublicKey`, and `false` from `IsValidEcPoint`. 3328 is accepted.
 - [ ] A public key of 1568 zero bytes is accepted, and a test computes the secret from its ciphertext alone.
-- [ ] A changed ciphertext, and a public key passed as the ciphertext, give `SHAKE256(z ‖ c)`, each time the same,
-  with no exception, from the provider and from the store.
-- [ ] All 202 cases of Wycheproof's ML-KEM-1024 file (commit, hash and license in the fixture's record) run through the
-  provider and the store: 162 valid, 31 of them implicit rejections, 20 with a seed and 20 with a ciphertext of
-  the wrong length. The NIST key-generation cases also run through the public generator.
+- [ ] A changed ciphertext, and a public key passed as the ciphertext, give `SHAKE256(z ‖ c)` with no exception, from
+  the provider and from the store. Each is decapsulated twice, and both results are that secret.
+- [ ] Wycheproof's ML-KEM-1024 file (commit, hash and license in the fixture's record) has 202 cases, and all of them
+  run through the provider: 162 valid, 31 of them implicit rejections, 20 with a ciphertext of the wrong length
+  and 20 with a seed of the wrong length. The first 182 also run through the store. The last 20 cannot: the key
+  generator refuses the seed, so there is no key to store. The NIST key-generation cases also run through the
+  public generator.
 - [ ] `DecapsulateAsync`: the store advertises the operation for ML-KEM-1024 only, with the bound 1568. A ciphertext of
   another length is `ArgumentException(request)` for a key that does not exist. An id that is not advertised and a
   key of another type are `Unsupported`, and nothing is decapsulated. An unknown alias and a stale instance are
   `KeyNotFoundException`. The ciphertext is read once and the seed in place.
-- [ ] With a failing test double, every exception type is `Unavailable` with a null `RetryAfter`, a cancellation and a
-  disposal it invents included. So is a secret of 0, 31 or 33 bytes, which is then zeros.
+- [ ] With a failing test double in place of the ML-KEM code that the reference store calls, every exception type is
+  `Unavailable` with a null `RetryAfter`, a cancellation and a disposal it invents included. So is a secret of 0, 31
+  or 33 bytes, which is then zeros. This holds for that internal call only, not for other stores (rule 7).
 - [ ] Cancellation and disposal before the call, and while it waits for the lock, behave as in FR-7b.
 - [ ] A `Decapsulate` capability without an algorithm id is refused, by constructor and by `with`.
 - [ ] `JsonSerializer.Serialize` of a `KemEncapsulation`, also with fields included, has the ciphertext and not the
@@ -2170,6 +2180,7 @@ signing API, with no interface of its own. Other parameter sets, HashML-DSA and 
 - [ ] All 241 cases of Wycheproof's ML-DSA-87 verification file (commit, hash and license in the fixture's record) run
   through the provider. The 234 without a context get the published answer, where a refusal is an exception for the
   four with a key of the wrong length (rule 4). The seven with a context are refused, the two valid ones included.
+  No case reaches a key store: a store only signs, and the file has no private keys.
 - [ ] The reference store signs messages of 0 bytes, 1 byte and 1 MiB, its bound.
 - [ ] A provider's or store's result that is `null`, of 0, 4626 or 4628 bytes, or that does not verify, is `Unavailable`
   from the reference store and `CryptographicException` from `KeyInstanceSigner`.

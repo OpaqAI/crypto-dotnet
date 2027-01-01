@@ -55,9 +55,10 @@ public class KemProviderTests
     public void APublicKeyPassedAsTheCiphertext_GivesASecret_AsTheDocsWarn()
     {
         var publicKey = Recipient.PublicKey;
+        var expected = NistAcvpPostQuantumTests.ImplicitRejectionSecret(Recipient.PrivateKey.AsSpan(32), publicKey);
 
-        Decapsulate(publicKey).Should().Equal(
-            NistAcvpPostQuantumTests.ImplicitRejectionSecret(Recipient.PrivateKey.AsSpan(32), publicKey));
+        Decapsulate(publicKey).Should().Equal(expected);
+        Decapsulate(publicKey).Should().Equal(expected, "the same input always gives the same secret");
     }
 
     [Fact]
