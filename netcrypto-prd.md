@@ -1923,7 +1923,7 @@ The check catches mistakes. It does not stop someone who also edits the check or
 
 `git ls-remote https://github.com/<owner>/<repo> 'refs/tags/<version>*'`
 
-Dependabot proposes updates to the pinned actions as weekly pull requests (`.github/dependabot.yml`). It covers GitHub Actions only.
+Dependabot proposes updates to the pinned actions, and to PyYAML in `.github/requirements.txt`, as weekly pull requests (`.github/dependabot.yml`). It does not cover NuGet packages.
 
 **Acceptance criteria:**
 - [ ] All three legs green.
