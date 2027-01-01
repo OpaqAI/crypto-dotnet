@@ -1,0 +1,224 @@
+using System.Reflection;
+using System.Runtime.Loader;
+using System.Security.Cryptography;
+using FluentAssertions;
+using Org.BouncyCastle.Crypto;
+
+namespace NetCrypto.Tests.Crypto;
+
+/// <summary>
+/// FR-24 — a backend that fails gives a <see cref="CryptographicException"/>: never its own exception
+/// type, never a wrong-sized result, and never "invalid signature".
+/// </summary>
+public class PostQuantumBackendFaultTests
+{
+    private static readonly Dictionary<string, Action<IPostQuantumBackend>> Operations = new()
+    {
+        ["ML-KEM-1024 key derivation"] = backend => new MlKem1024(backend).DeriveEncapsulationKey(new byte[64]),
+        ["ML-KEM-1024 encapsulation"] = backend => new MlKem1024(backend).Encapsulate(new byte[1568]),
+        ["ML-KEM-1024 decapsulation"] = backend => new MlKem1024(backend).Decapsulate(new byte[64], new byte[1568]),
+        ["ML-DSA-87 key derivation"] = backend => new MlDsa87(backend).DerivePublicKey(new byte[32]),
+        ["ML-DSA-87 signing"] = backend => new MlDsa87(backend).Sign(new byte[32], [], []),
+        ["ML-DSA-87 verification"] = backend => new MlDsa87(backend).Verify(new byte[2592], [], [], new byte[4627]),
+    };
+
+    public static TheoryData<string> OperationNames => new(Operations.Keys);
+
+    public static TheoryData<string> OperationsWithAByteResult =>
+        new(Operations.Keys.Where(name => name != "ML-DSA-87 verification"));
+
+    [Theory]
+    [MemberData(nameof(OperationNames))]
+    public void AnyExceptionFromTheBackend_BecomesACryptographicException(string operation)
+    {
+        Exception[] failures =
+        [
+            new InvalidCipherTextException("a BouncyCastle type"),
+            new ArgumentException("the inputs were already checked, so this is not the caller's", "k"),
+            new InvalidOperationException("the signing loop's limit"),
+            new IndexOutOfRangeException(),
+            new FileNotFoundException("the BouncyCastle assembly"),
+            new CryptographicException("its own"),
+        ];
+
+        foreach (var failure in failures)
+        {
+            var thrown = FluentActions.Invoking(() => Operations[operation](new StubPostQuantumBackend { Failure = failure }))
+                .Should().ThrowExactly<CryptographicException>()
+                .WithMessage($"The post-quantum backend failed during {operation}.").Which;
+            thrown.InnerException.Should().BeSameAs(failure);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(OperationsWithAByteResult))]
+    public void AResultOfAnotherLength_IsRefused(string operation)
+    {
+        foreach (var output in new[] { null, [], new byte[31], new byte[33], new byte[4628] })
+        {
+            FluentActions.Invoking(() => Operations[operation](
+                    new StubPostQuantumBackend { ReplacesOutput = true, Output = output }))
+                .Should().ThrowExactly<CryptographicException>().WithMessage($"*{operation}*");
+        }
+    }
+
+    [Theory]
+    [InlineData(1567, 32, false)]
+    [InlineData(1568, 31, false)]
+    [InlineData(1568, 32, true)]
+    public void Encapsulation_ChecksTheLengthOfBothResults(int ciphertextLength, int secretLength, bool accepted)
+    {
+        var backend = new StubPostQuantumBackend { Encapsulated = (new byte[ciphertextLength], new byte[secretLength]) };
+        var encapsulate = () => new MlKem1024(backend).Encapsulate(new byte[1568]);
+
+        if (accepted)
+            encapsulate.Should().NotThrow();
+        else
+            encapsulate.Should().ThrowExactly<CryptographicException>();
+    }
+
+    [Theory]
+    [InlineData(1567, 32)]
+    [InlineData(1568, 31)]
+    [InlineData(1568, 33)]
+    public void ASecretThatIsNotReturned_IsCleared_AfterEncapsulation(int ciphertextLength, int secretLength)
+    {
+        var secret = Enumerable.Repeat((byte)0xA5, secretLength).ToArray();
+        var backend = new StubPostQuantumBackend { Encapsulated = (new byte[ciphertextLength], secret) };
+
+        FluentActions.Invoking(() => new MlKem1024(backend).Encapsulate(new byte[1568]))
+            .Should().ThrowExactly<CryptographicException>();
+
+        secret.Should().OnlyContain(value => value == 0);
+    }
+
+    [Fact]
+    public void ASecretThatIsNotReturned_IsCleared_WhenTheCiphertextIsMissing()
+    {
+        var secret = Enumerable.Repeat((byte)0xA5, 32).ToArray();
+        var backend = new StubPostQuantumBackend { Encapsulated = (null!, secret) };
+
+        FluentActions.Invoking(() => new MlKem1024(backend).Encapsulate(new byte[1568]))
+            .Should().ThrowExactly<CryptographicException>();
+
+        secret.Should().OnlyContain(value => value == 0);
+    }
+
+    [Theory]
+    [InlineData(31)]
+    [InlineData(33)]
+    public void ASecretThatIsNotReturned_IsCleared_AfterDecapsulation(int secretLength)
+    {
+        var secret = Enumerable.Repeat((byte)0xA5, secretLength).ToArray();
+        var backend = new StubPostQuantumBackend { ReplacesOutput = true, Output = secret };
+
+        FluentActions.Invoking(() => new MlKem1024(backend).Decapsulate(new byte[64], new byte[1568]))
+            .Should().ThrowExactly<CryptographicException>();
+
+        secret.Should().OnlyContain(value => value == 0);
+    }
+
+    [Fact]
+    public void AMissingBouncyCastleAssembly_IsACryptographicException_ForEveryOperation()
+    {
+        // The runtime reports a missing assembly when it compiles the first method that needs it, which
+        // is not where a reader would look for an exception.
+        var context = new WithoutBouncyCastle(typeof(MlKem1024).Assembly.Location);
+        try
+        {
+            var assembly = context.LoadFromAssemblyPath(typeof(MlKem1024).Assembly.Location);
+            assembly.Should().NotBeSameAs(typeof(MlKem1024).Assembly);
+            T Kem<T>(string method) where T : Delegate => Bind<T>(assembly, typeof(MlKem1024), method);
+            T Dsa<T>(string method) where T : Delegate => Bind<T>(assembly, typeof(MlDsa87), method);
+
+            var operations = new Dictionary<string, Action>
+            {
+                [nameof(MlKem1024.DeriveEncapsulationKey)] = () =>
+                    Kem<Derive>(nameof(MlKem1024.DeriveEncapsulationKey))(new byte[64]),
+                [nameof(MlKem1024.Encapsulate)] = () => Kem<Encapsulate>(nameof(MlKem1024.Encapsulate))(new byte[1568]),
+                [nameof(MlKem1024.Decapsulate)] = () =>
+                    Kem<Decapsulate>(nameof(MlKem1024.Decapsulate))(new byte[64], new byte[1568]),
+                [nameof(MlDsa87.DerivePublicKey)] = () => Dsa<Derive>(nameof(MlDsa87.DerivePublicKey))(new byte[32]),
+                [nameof(MlDsa87.Sign)] = () => Dsa<Sign>(nameof(MlDsa87.Sign))(new byte[32], [], []),
+                [nameof(MlDsa87.Verify)] = () => Dsa<Verify>(nameof(MlDsa87.Verify))(new byte[2592], [], [], new byte[4627]),
+            };
+
+            foreach (var (name, operation) in operations)
+                operation.Should().ThrowExactly<CryptographicException>(name).WithInnerException<FileNotFoundException>();
+        }
+        finally
+        {
+            context.Unload();
+        }
+    }
+
+    [Fact]
+    public void TheBackendsRandomness_IsHandedOutOnceAndInOnePiece()
+    {
+        var randomness = RandomNumberGenerator.GetBytes(32);
+
+        using (var draw = new BouncyCastlePostQuantumBackend.SingleDraw(randomness))
+        {
+            var drawn = new byte[32];
+            draw.NextBytes(drawn);
+            drawn.Should().Equal(randomness);
+            FluentActions.Invoking(() => draw.NextBytes(new byte[32])).Should().Throw<InvalidOperationException>();
+        }
+
+        foreach (var length in new[] { 0, 1, 31, 33, 64 })
+        {
+            using var draw = new BouncyCastlePostQuantumBackend.SingleDraw(randomness);
+            FluentActions.Invoking(() => draw.NextBytes(new byte[length])).Should().Throw<InvalidOperationException>();
+        }
+
+        var disposed = new BouncyCastlePostQuantumBackend.SingleDraw(randomness);
+        disposed.Dispose();
+        FluentActions.Invoking(() => disposed.NextBytes(new byte[32])).Should().Throw<InvalidOperationException>();
+        typeof(BouncyCastlePostQuantumBackend.SingleDraw).GetFields(BindingFlags.Instance | BindingFlags.NonPublic)
+            .Select(field => field.GetValue(disposed)).OfType<byte[]>().Should().ContainSingle()
+            .Which.Should().OnlyContain(value => value == 0);
+
+        using var reseeded = new BouncyCastlePostQuantumBackend.SingleDraw(randomness);
+        FluentActions.Invoking(() => reseeded.AddSeedMaterial(1)).Should().Throw<InvalidOperationException>();
+        FluentActions.Invoking(() => reseeded.AddSeedMaterial(new byte[32])).Should().Throw<InvalidOperationException>();
+    }
+
+    [Fact]
+    public void TheSeedCopyMadeForMlDsa_IsCleared()
+    {
+        // BouncyCastle's key object keeps the array it was given, so the clearing can be seen from
+        // outside. What BouncyCastle expands from the seed is not cleared (PRD FR-24).
+        var key = BouncyCastlePostQuantumBackend.ImportMlDsaSeed(RandomNumberGenerator.GetBytes(32));
+
+        key.GetSeed().Should().OnlyContain(value => value == 0);
+    }
+
+    private delegate byte[] Derive(ReadOnlySpan<byte> privateKey);
+
+    private delegate (byte[] Ciphertext, byte[] SharedSecret) Encapsulate(ReadOnlySpan<byte> publicKey);
+
+    private delegate byte[] Decapsulate(ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> ciphertext);
+
+    private delegate byte[] Sign(ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> message, ReadOnlySpan<byte> context);
+
+    private delegate bool Verify(
+        ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> message, ReadOnlySpan<byte> context, ReadOnlySpan<byte> signature);
+
+    private static T Bind<T>(Assembly assembly, Type front, string method)
+        where T : Delegate
+    {
+        var type = assembly.GetType(front.FullName!, throwOnError: true)!;
+        var instance = type.GetField("Default", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null);
+        return type.GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.CreateDelegate<T>(instance);
+    }
+
+    private sealed class WithoutBouncyCastle(string path) : AssemblyLoadContext("without BouncyCastle", isCollectible: true)
+    {
+        private readonly AssemblyDependencyResolver _resolver = new(path);
+
+        protected override Assembly? Load(AssemblyName name) =>
+            name.Name == "BouncyCastle.Cryptography"
+                ? throw new FileNotFoundException("Not deployed.", name.Name)
+                : _resolver.ResolveAssemblyToPath(name) is { } found ? LoadFromAssemblyPath(found) : null;
+    }
+}

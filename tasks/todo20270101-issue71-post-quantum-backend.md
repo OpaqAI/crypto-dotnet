@@ -1,0 +1,156 @@
+# Issue #71: a backend for ML-KEM-1024 and ML-DSA-87 on all five RIDs
+
+Branch `feat/post-quantum-backend-issue-71`, from `main` at `191be7f`, brought forward to `2ee3267`
+before the first edit. Milestone 3.0.0.
+Governing requirements: PRD §1.3, FR-11, FR-18, FR-20, FR-23, NFR-1, NFR-3, NFR-4, NFR-6.
+
+The 3.0.0 milestone plan covers this issue as decision D1 (BouncyCastle.Cryptography 2.7.0, behind an
+internal seam), so this plan needs no separate approval. It stops and goes back to the owner only if the
+work has to leave that design, or if something puts D1 itself in doubt.
+
+## Scope
+
+In: the dependency, an internal seam, NIST vectors, CI on five RIDs, the records.
+
+Out: public API, `KeyType` members, key-store operations, Multikey, JWK and DI registration (#72, #70);
+hybrids (#152); version bumps and tags. Nothing public uses the backend yet, so a release cut before #70
+would carry a dependency that no consumer can reach. The pull request says so.
+
+## Design
+
+- **`IPostQuantumBackend`** (internal): six operations over exact-length spans, arrays out. Every random
+  input is a parameter. A second backend (.NET's own types) can implement it later.
+- **`BouncyCastlePostQuantumBackend`** (internal, one file): the only code that names a BouncyCastle type.
+- **`MlKem1024`, `MlDsa87`** (internal): what #72 and #70 build on. They check every length, run the FIPS 203
+  modulus check, draw randomness, check the length of what the backend returns, and turn any backend
+  exception into `CryptographicException`.
+- **Why the modulus check is ours and not only BouncyCastle's:** if the caller's key is checked before the
+  backend runs, then any exception from the backend is the backend's failure. Nothing has to guess from an
+  exception type who is at fault, and a second backend gets the same answer.
+- **Where the exception is translated:** in the method that calls through the interface, which names no
+  BouncyCastle type. So it also catches a missing or mismatched BouncyCastle assembly, which the runtime
+  reports when it compiles the method that uses it.
+- **Randomness:** `Encapsulate` and `Sign` draw 32 bytes from `DefaultRandomSource` and pass them to
+  `EncapsulateWithRandomness` and `SignWithRandomness`. The ML-KEM vectors call the first directly. NIST
+  publishes no seed with its signing cases, so those enter one step later, and a test ties that step to
+  `SignWithRandomness`. BouncyCastle gets the bytes through a generator that hands them out once, in
+  one piece, and throws otherwise. Its own generator is never used.
+- **Private keys** are seeds: 64 bytes (`d ‖ z`) for ML-KEM, 32 bytes for ML-DSA. The NIST vectors for
+  decapsulation and signing publish only the expanded key. The steps after key import are internal methods
+  that take BouncyCastle's key object, so the vectors run them with the published key.
+- **Compile assets:** the package reference hides BouncyCastle's compile assets from consumers, so it is a
+  run-time dependency only.
+
+## Vectors
+
+NIST ACVP-Server at `a9496ad1031556369a9d2c1f20371ff2f50783c0`, as for the ECDSA vectors. That commit has no
+ML-KEM key-check groups: NIST added them in the next release. They come from
+`c719d09ba78c58c8a2083f0967c23fafb2e088bc` (v1.1.0.44), pinned and recorded separately.
+
+## Checklist
+
+- [x] Read the issue, #70, #72, the milestone plan, the PRD, the concept document and the lessons
+- [x] Read BouncyCastle's ML-KEM and ML-DSA source at the release commit
+- [x] Dependency: licence, advisories, transitive dependencies, install size, trimming and AOT
+- [x] FR-11's Keccak reference still holds on 2.7.0
+- [x] Seam and backend
+- [x] Vectors, with source, commit, hashes and the groups left out
+- [x] Negative tests, failing-backend tests, isolation tests, FR-23 wiring tests
+- [x] CI on five RIDs, each leg checking the RID it runs on
+- [x] PRD, concept document, README, CHANGELOG
+- [x] Release build with warnings as errors, full suite, ten samples, ApiCoverageCheck, script checks
+- [x] No change to `PublicAPI.*.txt`
+- [x] Each new test fails when what it guards is undone, in a copy of the tree
+- [x] Timings per operation
+- [x] `input-validation-sweep` on the seam
+- [x] `adversarial-pass` by an independent agent, finished before the pull request opens
+- [x] Pull request #161: `Refs #71`, no closing reference, all five RIDs green on `59b02ba`
+
+## Review
+
+### Gates, on macOS arm64 at the final code
+
+| Command | Result |
+|---|---|
+| `dotnet build NetCrypto.sln -c Release -warnaserror --no-incremental` | 0 warnings, 0 errors |
+| `dotnet test NetCrypto.sln -c Release --no-build` | 2988 + 50 passed, 0 failed, 0 skipped |
+| `dotnet test … --filter FullyQualifiedName~NistAcvpPostQuantum` | 158 passed: 150 NIST cases, 8 checks of the fixtures |
+| `dotnet test … --filter FullyQualifiedName~Keccak` (FR-11 against BouncyCastle 2.7.0) | 8 passed |
+| the ten samples | all exit 0 |
+| `dotnet run --project tools/ApiCoverageCheck -- samples` | OK |
+| `git diff origin/main -- 'src/NetCrypto/PublicAPI*'` | empty |
+| `check-pinned-actions.py`, `unittest discover -s .github` | 12 references pinned; 26 tests passed |
+
+The other four RIDs are checked by the pull request's CI. `build.yml` runs only on pull requests and on
+`main`, so there was no run before the pull request opened.
+
+### Each test fails when what it guards is undone
+
+In a copy of the tree: 54 changes to the source and the vector files, one to the package reference, and 13
+to `build.yml`. All 68 make a test or the build fail. Two needed a better test first: an unchecked signature
+length was hidden by BouncyCastle's own check, and the workflow test did not notice a missing or filtered
+test step.
+
+### Measurements (Apple M3 Max, .NET 10, JIT, other work running on the machine)
+
+| Operation | Median | 95th percentile | Allocated |
+|---|---|---|---|
+| ML-KEM-1024 derive the public key | 39 µs | 41 µs | 25 KiB |
+| ML-KEM-1024 encapsulate | 47 µs | 51 µs | 31 KiB |
+| ML-KEM-1024 decapsulate, from the seed | 102 µs | 110 µs | 56 KiB |
+| ML-DSA-87 derive the public key | 133 µs | 142 µs | 174 KiB |
+| ML-DSA-87 sign 1 KiB, from the seed | 479 µs | 997 µs | 410 KiB |
+| ML-DSA-87 verify 1 KiB | 145 µs | 154 µs | 166 KiB |
+
+Taken before the last changes to the fronts, which add no work to a successful call. A minimal app that
+references the package, published for its framework, grows from 18,016 to 23,060 KiB. Trimmed and Native AOT
+builds gave no new warnings and did not grow when the seam was unused. A trimmed app that calls the seam
+keeps 244,224 bytes of BouncyCastle.
+
+### Input-validation sweep (on the seam's inputs)
+
+- Absent and wrong length: every parameter, pinned by name.
+- Right length, wrong content: coefficients at and above the modulus in all 1,024 places; hints encoded
+  another way, repeated, or with impossible counts; random and constant keys, ciphertexts and signatures.
+- Nothing but a parameter-named `ArgumentException` or a documented `false` came out.
+
+### Adversarial pass
+
+An independent agent attacked commit `1b4ee34` and ran its attacks. It could not break the cryptography or
+the input handling. The changes below, and the three that issue #72 asked for (the public-key check by
+itself, the parameter names, clearing a secret nobody receives), **came after that commit and have not had a
+second adversarial pass**. They are covered by the tests and the mutation runs above.
+
+| Finding | Answer |
+|---|---|
+| M1. A new method on a front could call the backend with its own randomness, or use BouncyCastle key objects or key generators, unnoticed | Three tests added. Its four examples now fail |
+| M2. The fronts check only the length of a backend result, and FR-24 did not say so | FR-24 rule 5 now says that the backend is trusted beyond the length, and why. A refused result's secret is cleared. No verification after signing: the backend is fixed in the code, not injected |
+| M3. Signing with 4 of the 32 random bytes, and encapsulating with 1, could pass | Tests added: every byte varies, and signing from a seed equals the signing the vectors run |
+| L1, L2. Clearing of the random bytes, and the ciphertext copy, were untested | Tests added. A disposed draw now refuses instead of handing out zeros |
+| L3. The workflow test passed with the test step removed or filtered | The build and test commands are pinned |
+| L4. The missing-assembly test covered two of six operations | Covers all six |
+| L5. Three inaccurate statements in the timing review | Corrected |
+| L6. Windows support was out of date | Confirmed on Microsoft's pages and corrected. Issue #71 has the old statement. The decision does not change, because macOS has no support |
+| L7. The hidden compile assets were untested; a silent upgrade was undocumented | Test added, and both documents say it |
+
+What it tried without success is listed in the pull request.
+
+### Departures from the plan
+
+- The ML-KEM key-check vectors come from a later NIST commit, as planned above.
+- The matrix leg for Intel macOS is `macos-15-intel`, which GitHub retires on 2027-11-29.
+
+### Merge of `main` after #159
+
+`build.yml` and FR-20 conflicted with the package checks of issue #86. Both stay: those two steps run on
+Linux, which is now two legs. One test of #86 read the operating systems from the old matrix, and now reads
+them from the legs. The package with the new dependency passes #86's contents check. Nothing under `src/` or
+`tests/` changed in the merge. The pull request has the run on the merged revision.
+
+### Not done
+
+- No independent audit, no systematic timing measurement, and no reading of the machine code for Windows or
+  Linux.
+- NIST's groups built to need many rejected signing attempts use an interface NetCrypto does not offer, so
+  they are not in the suite. The adversarial pass ran them against BouncyCastle directly and they matched.
+- `release.yml` is unchanged. Its smoke test does not reach the seam, because nothing public does.

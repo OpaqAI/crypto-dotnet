@@ -7,7 +7,7 @@ namespace NetCrypto.Tests.NonFunctional;
 /// NFR-1 — public API hygiene (backend isolation). Reflects over the exported surface of the
 /// NetCrypto assembly and asserts that no parameter type, return type, property type, field
 /// type, base type, or implemented interface originates from a forbidden backend assembly
-/// (simple name starting with NSec or NBitcoin).
+/// (simple name starting with NSec, NBitcoin or BouncyCastle).
 /// The sweep is a blocklist over <c>GetExportedTypes()</c>, so the PRD-sanctioned exceptions
 /// (Microsoft.IdentityModel.Tokens.JsonWebKey, NetCid types, System/BCL types,
 /// Microsoft.Extensions.DependencyInjection.Abstractions types) pass automatically, and any
@@ -15,7 +15,7 @@ namespace NetCrypto.Tests.NonFunctional;
 /// </summary>
 public class PublicApiHygieneTests
 {
-    private static readonly string[] ForbiddenAssemblyPrefixes = ["NSec", "NBitcoin"];
+    private static readonly string[] ForbiddenAssemblyPrefixes = ["NSec", "NBitcoin", "BouncyCastle"];
 
     private const BindingFlags DeclaredPublic =
         BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
@@ -64,7 +64,7 @@ public class PublicApiHygieneTests
         }
 
         violations.Should().BeEmpty(
-            "no public signature may expose a backend type (NSec/NBitcoin) (NFR-1)");
+            "no public signature may expose a backend type (NSec/NBitcoin/BouncyCastle) (NFR-1)");
     }
 
     [Fact]
@@ -165,15 +165,16 @@ public class PublicApiHygieneTests
         CheckType(typeof(NBitcoin.Secp256k1.ECPubKey), "control: direct", violations);
         CheckType(typeof(NSec.Cryptography.Key[]), "control: array element", violations);
         CheckType(typeof(Task<NBitcoin.Secp256k1.ECPrivKey>), "control: generic argument", violations);
+        CheckType(typeof(Org.BouncyCastle.Security.SecureRandom), "control: direct", violations);
 
-        violations.Should().HaveCount(3);
+        violations.Should().HaveCount(4);
 
         // Sanctioned types must NOT be flagged.
         CheckType(typeof(Microsoft.IdentityModel.Tokens.JsonWebKey), "control: sanctioned", violations);
         CheckType(typeof(NetCid.Cid), "control: sanctioned", violations);
         CheckType(typeof(byte[]), "control: sanctioned", violations);
 
-        violations.Should().HaveCount(3, "sanctioned JWK/NetCid/BCL types are not backend types");
+        violations.Should().HaveCount(4, "sanctioned JWK/NetCid/BCL types are not backend types");
     }
 
     /// <summary>

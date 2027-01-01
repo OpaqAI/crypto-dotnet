@@ -3,13 +3,15 @@ using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using FluentAssertions;
+using Org.BouncyCastle.Crypto.Prng;
+using Org.BouncyCastle.Security;
 
 namespace NetCrypto.Tests.NonFunctional;
 
 /// <summary>
 /// FR-23 — where NetCrypto's random bytes come from. No test can tell a good generator's output
 /// from a predictable one's, so these tests read the compiled code instead: which methods call
-/// the platform generator, and what the default source and the key generator's draws call.
+/// the platform generator, and what the default source and the methods that draw from it call.
 /// </summary>
 /// <remarks>
 /// These are tripwires for a change that reaches for another source of bytes, or for another way
@@ -26,6 +28,20 @@ public class RandomSourceWiringTests
         BindingFlags.DeclaredOnly;
 
     private static readonly Assembly NetCryptoAssembly = typeof(IRandomSource).Assembly;
+
+    /// <summary>
+    /// The methods through which NetCrypto draws random bytes, each with the one method it hands the
+    /// drawn bytes to: a secp256k1 key, an ML-KEM encapsulation and a hedged ML-DSA signature.
+    /// </summary>
+    private static readonly (MethodBase Draw, MethodBase Sink)[] Draws =
+    [
+        (typeof(DefaultKeyGenerator).GetMethod("GenerateSecp256k1", AllDeclared)!,
+            typeof(DefaultKeyGenerator).GetMethod("CreateSecp256k1FromCandidates", AllDeclared)!),
+        (typeof(MlKem1024).GetMethod(nameof(MlKem1024.Encapsulate), AllDeclared)!,
+            typeof(MlKem1024).GetMethod(nameof(MlKem1024.EncapsulateWithRandomness), AllDeclared)!),
+        (typeof(MlDsa87).GetMethod(nameof(MlDsa87.Sign), AllDeclared)!,
+            typeof(MlDsa87).GetMethod(nameof(MlDsa87.SignWithRandomness), AllDeclared)!),
+    ];
 
     // Declared before Calls: static initializers run in textual order and Calls needs this table.
     private static readonly IReadOnlyDictionary<short, OpCode> OpCodesByValue =
@@ -77,108 +93,114 @@ public class RandomSourceWiringTests
     }
 
     [Fact]
-    public void DefaultRandomSourceFill_IsCalledOnlyFromTheKeyGenerator()
+    public void DefaultRandomSourceFill_IsCalledOnlyFromTheListedDrawMethods()
     {
         var fill = typeof(DefaultRandomSource).GetMethod(nameof(DefaultRandomSource.Fill))!;
 
-        var callers = Calls
-            .Where(call => call.Callee == fill)
-            .Select(call => call.Caller.DeclaringType)
-            .Distinct();
+        var callers = Calls.Where(call => call.Callee == fill).Select(call => call.Caller).Distinct();
 
-        callers.Should().Equal(typeof(DefaultKeyGenerator));
+        callers.Should().BeEquivalentTo(Draws.Select(pair => pair.Draw));
     }
 
     [Fact]
-    public void TheDrawMethod_ReferencesOnlyMembersOnAClosedList()
+    public void ThePostQuantumMethodsThatTakeRandomness_AreCalledOnlyByTheirDrawMethods()
     {
-        // The one method through which NetCrypto draws random bytes for a key. Calling the
-        // default source is not enough: a method could call it, discard the result, and build
-        // the key from a timestamp, a GUID, a hash code or reflection. So every member this
-        // method references must be on the list below. A change to the method that reaches for
-        // anything else has to change this list, on purpose. A second draw method fails the
-        // name check first.
+        // They exist so that published vectors can be reproduced (PRD FR-24). Production code that
+        // called one could encapsulate to a predictable secret.
+        foreach (var (draw, sink) in Draws.Where(pair => pair.Draw.DeclaringType != typeof(DefaultKeyGenerator)))
+            Calls.Where(call => call.Callee == sink).Select(call => call.Caller).Should().Equal([draw],
+                $"only {Describe(draw)} may call {Describe(sink)}");
+    }
+
+    [Fact]
+    public void TheDrawMethods_ReferenceOnlyMembersOnAClosedList()
+    {
+        // The methods through which NetCrypto draws random bytes. Calling the default source is
+        // not enough: a method could call it, discard the result, and build the key from a
+        // timestamp, a GUID, a hash code or reflection. So every member these methods reference
+        // must be on the list below. A change to one that reaches for anything else has to
+        // change this list, on purpose. Another draw method fails the test above first.
         //
-        // What this does NOT show, and is not meant to: it does not constrain the helper the
-        // method calls (CreateSecp256k1FromCandidates), instructions that name no member
-        // (arithmetic; control flow and array access are the next test's), which backend members
-        // are used, or whether the listed members are used correctly. A change that weakened a
-        // key using only those would pass here. It is a tripwire for reaching for another source
-        // of bytes in this method, not a proof of what it computes.
+        // What this does NOT show, and is not meant to: it does not constrain the method the
+        // bytes are handed to, instructions that name no member (arithmetic; control flow and
+        // array access are the next test's), which backend members are used, or whether the
+        // listed members are used correctly. A change that weakened a key using only those would
+        // pass here. It is a tripwire for reaching for another source of bytes in these methods,
+        // not a proof of what they compute.
         var fill = typeof(DefaultRandomSource).GetMethod(nameof(DefaultRandomSource.Fill))!;
-        var draws = Calls.Where(call => call.Callee == fill).Select(call => call.Caller).Distinct().ToList();
-        draws.Select(method => method.Name).Should().Equal("GenerateSecp256k1");
 
         var named = new Dictionary<Type, string[]>
         {
-            [typeof(DefaultKeyGenerator)] = ["PlatformRandom", "CreateSecp256k1FromCandidates"],
             [typeof(CryptographicOperations)] = [nameof(CryptographicOperations.ZeroMemory)],
             [typeof(DefaultRandomSource)] = [nameof(DefaultRandomSource.Fill)],
             [typeof(Span<byte>)] = [".ctor", "op_Implicit", "Clear"],
             [typeof(ReadOnlySpan<byte>)] = [".ctor", "op_Implicit"],
         };
-        string[] backendNamespaces = ["NBitcoin.Secp256k1"];
 
         var unexpected = new List<string>();
-        foreach (var draw in draws)
+        foreach (var (draw, sink) in Draws)
         {
             var references = ReferencedBy(draw).ToList();
             foreach (var member in references)
             {
                 var owner = member.DeclaringType!;
                 var allowed =
-                    backendNamespaces.Any(backend => owner.Namespace == backend)
+                    member.Equals(sink)
+                    || (member is FieldInfo { Name: "PlatformRandom", IsInitOnly: true } && owner == draw.DeclaringType)
+                    || (owner.Namespace == "NBitcoin.Secp256k1" && draw.DeclaringType == typeof(DefaultKeyGenerator))
                     || (named.TryGetValue(owner, out var members) && members.Contains(member.Name));
 
                 if (!allowed)
-                    unexpected.Add($"{draw.Name} -> {owner.FullName}.{member.Name}");
+                    unexpected.Add($"{Describe(draw)} -> {owner.FullName}.{member.Name}");
             }
 
             references.Count(member => member.Equals(fill)).Should().Be(1,
-                $"{draw.Name} calls the source from one place");
+                $"{Describe(draw)} calls the source from one place");
         }
 
-        unexpected.Should().BeEmpty("the draw method may reference only the members listed in this test");
+        unexpected.Should().BeEmpty("a draw method may reference only the members listed in this test");
     }
 
     [Fact]
-    public void TheDrawMethod_IsStraightLineCode_WithNoLoopNoCatchAndNoArray()
+    public void TheDrawMethods_AreStraightLineCode_WithNoLoopNoCatchAndNoArray()
     {
         // One call site is not one draw: a loop around it draws again, and a catch around the
         // secp256k1 selection can turn "no valid scalar" into a retry without bound or into a
         // made-up key. Neither names a member, so the closed list above cannot see them. The
-        // draw method is therefore held to its shape: no backward branch (no loop), no
+        // draw methods are therefore held to their shape: no backward branch (no loop), no
         // exception clause other than finally (no catch or filter), and no array instruction
         // (the drawn bytes stay in the one stack buffer the method hands on whole).
         var fill = typeof(DefaultRandomSource).GetMethod(nameof(DefaultRandomSource.Fill))!;
-        var draws = Calls.Where(call => call.Callee == fill).Select(call => call.Caller).Distinct().ToList();
-        draws.Select(method => method.Name).Should().Equal("GenerateSecp256k1");
 
-        foreach (var draw in draws)
+        foreach (var (draw, sink) in Draws)
         {
             var instructions = Instructions(draw).ToList();
             var clauses = draw.GetMethodBody()!.ExceptionHandlingClauses;
 
             instructions.Where(instruction => instruction.BranchesBackward).Should().BeEmpty(
-                $"{draw.Name} must not loop");
+                $"{Describe(draw)} must not loop");
             clauses.Where(clause => clause.Flags != ExceptionHandlingClauseOptions.Finally).Should().BeEmpty(
-                $"{draw.Name} must not catch or filter an exception");
+                $"{Describe(draw)} must not catch or filter an exception");
             instructions.Select(instruction => instruction.OpCode.Name!)
                 .Where(name => new[] { "newarr", "ldelem", "stelem", "ldlen" }.Any(name.StartsWith))
-                .Should().BeEmpty($"{draw.Name} must not allocate or index an array");
-        }
+                .Should().BeEmpty($"{Describe(draw)} must not allocate or index an array");
 
-        // secp256k1: one draw, one selection, and both inside the try of the finally that clears
-        // the candidates — so they are cleared even if the generator fails after writing some.
-        var secp256k1 = draws.Single(method => method.Name == "GenerateSecp256k1");
-        var select = typeof(DefaultKeyGenerator).GetMethod("CreateSecp256k1FromCandidates", AllDeclared)!;
-        var body = Instructions(secp256k1).ToList();
-        var drawSite = body.Should().ContainSingle(instruction => fill.Equals(instruction.Member)).Subject;
-        var selectSite = body.Should().ContainSingle(instruction => select.Equals(instruction.Member)).Subject;
-        var cleanup = secp256k1.GetMethodBody()!.ExceptionHandlingClauses.Should().ContainSingle().Subject;
-        foreach (var site in new[] { drawSite, selectSite })
-            site.Offset.Should().BeInRange(cleanup.TryOffset, cleanup.TryOffset + cleanup.TryLength - 1,
-                "the draw and the selection are covered by the finally that clears the candidates");
+            // One draw, one use, and both inside the try of the finally that clears the drawn
+            // bytes — so they are cleared even if the generator fails after writing some.
+            var drawSite = instructions.Should().ContainSingle(instruction => fill.Equals(instruction.Member)).Subject;
+            var useSite = instructions.Should().ContainSingle(instruction => sink.Equals(instruction.Member)).Subject;
+            var cleanup = clauses.Should().ContainSingle().Subject;
+            drawSite.Offset.Should().BeLessThan(useSite.Offset);
+            foreach (var site in new[] { drawSite, useSite })
+                site.Offset.Should().BeInRange(cleanup.TryOffset, cleanup.TryOffset + cleanup.TryLength - 1,
+                    $"{Describe(draw)} draws and uses the bytes under the finally that clears them");
+
+            if (draw.DeclaringType != typeof(DefaultKeyGenerator))
+                instructions.Should().Contain(instruction =>
+                    instruction.Member != null && instruction.Member.Name == nameof(CryptographicOperations.ZeroMemory)
+                    && instruction.Offset >= cleanup.HandlerOffset
+                    && instruction.Offset < cleanup.HandlerOffset + cleanup.HandlerLength);
+        }
     }
 
     [Fact]
@@ -199,11 +221,20 @@ public class RandomSourceWiringTests
     [Fact]
     public void NoNetCryptoCode_UsesTheNonCryptographicGenerator()
     {
+        // BouncyCastle's SecureRandom derives from System.Random, and its signer and encapsulator
+        // take their random bytes only through one. The constructor that takes a generator is the
+        // one allowed use: the backend gives it the bytes the operation was given, and nothing
+        // else. Any other constructor would seed BouncyCastle's own generator.
+        var wrapper = typeof(SecureRandom).GetConstructor([typeof(IRandomGenerator)])!;
         var uses = Calls
             .Where(call => typeof(Random).IsAssignableFrom(call.Callee.DeclaringType))
-            .Select(call => $"{Describe(call.Caller)} -> {Describe(call.Callee)}");
+            .ToList();
 
-        uses.Should().BeEmpty("System.Random is predictable and has no place in this library");
+        uses.Where(call => call.Callee != wrapper).Select(call => $"{Describe(call.Caller)} -> {Describe(call.Callee)}")
+            .Should().BeEmpty("System.Random is predictable and has no place in this library");
+        uses.Select(call => Describe(call.Caller)).Should().BeEquivalentTo(
+            "NetCrypto.BouncyCastlePostQuantumBackend.EncapsulateMlKem1024",
+            "NetCrypto.BouncyCastlePostQuantumBackend.Sign");
     }
 
     [Fact]
@@ -270,7 +301,8 @@ public class RandomSourceWiringTests
         Instructions(method).Where(instruction => instruction.Member is not null).Select(instruction => instruction.Member!);
 
     internal readonly record struct Instruction(
-        int Offset, OpCode OpCode, MemberInfo? Member, bool BranchesBackward, int? LocalIndex, int? BranchTarget);
+        int Offset, OpCode OpCode, MemberInfo? Member, bool BranchesBackward, int? LocalIndex, int? BranchTarget,
+        Type? TypeOperand);
 
     internal static IEnumerable<Instruction> Instructions(MethodBase method)
     {
@@ -293,12 +325,16 @@ public class RandomSourceWiringTests
             position += opCode.Size;
 
             MemberInfo? member = null;
-            if (opCode.OperandType is OperandType.InlineMethod or OperandType.InlineField or OperandType.InlineTok)
+            Type? typeOperand = null;
+            if (opCode.OperandType is OperandType.InlineMethod or OperandType.InlineField or OperandType.InlineTok
+                or OperandType.InlineType)
             {
                 var token = BitConverter.ToInt32(il, position);
                 var resolved = method.Module.ResolveMember(token, typeArguments, methodArguments);
                 if (resolved is MethodBase or FieldInfo)
                     member = resolved;
+                else
+                    typeOperand = resolved as Type;
             }
 
             var operandSize = opCode.OperandType switch
@@ -335,7 +371,7 @@ public class RandomSourceWiringTests
                 _ => (int?)null,
             };
 
-            yield return new Instruction(offset, opCode, member, backward, localIndex, branchTarget);
+            yield return new Instruction(offset, opCode, member, backward, localIndex, branchTarget, typeOperand);
             position = next;
         }
     }

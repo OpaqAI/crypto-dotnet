@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- NetCrypto now depends on `BouncyCastle.Cryptography` 2.7.0, which will compute ML-KEM-1024 and ML-DSA-87.
+  **There is no public API for either yet.** The package adds one managed assembly of 5.2 MB to a
+  consumer's output. A project that references an older `BouncyCastle.Cryptography` directly gets NuGet's
+  downgrade error NU1605 and must move to 2.7.0 or later. If only your other packages need an older
+  version, NuGet moves them to 2.7.0 without a warning. The regular BouncyCastle build is not FIPS
+  validated. (#71)
+
 ### Removed
 
 - **Breaking change.** The pairing-based schemes are gone, with no replacement in NetCrypto, no switch and
@@ -90,6 +99,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every GitHub Action the build and release workflows use is pinned to a full commit SHA, and CI fails on
   one that is not. The job that publishes to NuGet runs two actions instead of four, and no longer checks out
   the repository. Dependabot proposes updates to the pinned actions. (#68)
+- You can now check that the package you got from nuget.org is the one this repository's release workflow
+  built, without unpacking it. `SHA256SUMS.txt` is gone from the GitHub release. `SHA512SUMS.txt` replaces
+  it, with SHA-512 digests, NuGet's content hash, and a GitHub build attestation. The
+  [README](README.md#verifying-a-release) has the steps. The attestation is not post-quantum. (#86)
+- The release stops if the package has any file it should not, if a file changes between the job that
+  packs it and the job that publishes it, or if nuget.org has a different package for that version. (#86)
 
 ## [2.0.0] - 2026-12-15
 
