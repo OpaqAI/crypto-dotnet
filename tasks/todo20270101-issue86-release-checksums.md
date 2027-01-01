@@ -81,7 +81,8 @@ Nothing authenticates the file, and the line cannot match the package nuget.org 
 - [x] The consumer's steps run against 2.0.0 as far as they go, and the verify command against another
   project's attestation
 - [ ] Independent adversarial pass, with each finding checked. Two rounds are done. The third, on the
-  final README steps, did not run
+  final README steps, did not run. On 1 January 2027 the owner decided to open the pull request
+  without it and to ask the external reviewer to test those steps
 
 Not run from this branch: the attestation itself. It would be a permanent public record that vouches
 for a test package. It first runs at a real release.
