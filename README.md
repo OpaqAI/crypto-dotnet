@@ -195,7 +195,9 @@ If you are writing a backend adapter, these rules are the contract — the shape
     `IdempotencyConflict`, `AccessDenied`, `Throttled`, `Unavailable`, `OutcomeUnknown`) plus
     `RetryAfter` where the backend gives one, and let no vendor SDK exception type escape. Keep
     argument faults as parameter-named `ArgumentException` — a caller's own mistake must not be
-    retried as a backend condition. Use the outer `Error` and `RetryAfter` for retry policy.
+    retried as a backend condition. An off-curve or low-order peer public key is an argument fault.
+    Check it yourself before you call the backend: a `CryptographicException` from the backend does
+    not say whether the peer key or the backend is at fault. Use the outer `Error` and `RetryAfter` for retry policy.
     `Unavailable` can represent a permanent condition, such as an unusable stored key.
 
 The last four are integrity obligations rather than shape rules. Each was found by an
@@ -228,9 +230,25 @@ optional (PRD FR-7b, obligations 11-14):
 For request-based signing and key agreement, `CapableInMemoryKeyStore`
 reports stored-key length failures, provider argument faults naming `privateKey`, and
 provider-thrown `KeyStoreException` instances as `Unavailable`. The outer exception
-has no retry hint. Its inner exception is for diagnosis. Its request-based digest signing uses the
-library's own `Secp256k1Recoverable.Sign` (RFC 6979, so deterministic) and still checks the result
-as rule 11 requires.
+has no retry hint. Its inner exception is for diagnosis.
+
+On key agreement, the store checks the peer public key with the library's own code before it calls
+your `ICryptoProvider`, and refuses exactly the keys `DefaultCryptoProvider` refuses. The two outcomes
+tell a caller different things:
+
+- `ArgumentException` naming `request`: the request is at fault. If the alias, ids and size are right,
+  the peer key is unusable and will be refused again. Reject it.
+- `KeyStoreException(Unavailable)`: the store or its provider failed. This is not a verdict on the peer
+  key, so do not reject the peer. Retry a bounded number of times; if it repeats, look at the provider
+  and the stored key.
+
+If your provider cannot use a peer key the store accepted, throw `ArgumentException` naming
+`publicKey`, and the store reports it against the request. It reports any other exception as
+`Unavailable`, `CryptographicException` included, apart from a cancellation the caller asked for and a
+disposal of the store or its backend.
+
+Request-based digest signing in this store uses the library's own `Secp256k1Recoverable.Sign`
+(RFC 6979, so deterministic) and still checks the result as rule 11 requires.
 
 ### Algorithm identifiers
 

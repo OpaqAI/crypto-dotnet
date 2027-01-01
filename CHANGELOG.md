@@ -66,6 +66,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parameter. In the constructor that takes a backend, `timeProvider` moves up into its place, so a call that
   passed a `bbsProvider`, or passed `timeProvider` as the sixth argument, no longer compiles; pass
   `timeProvider` by name or as the fifth argument. The store advertises fewer capabilities, so its `Revision` value changes. (#151)
+- **Breaking change.** `CapableInMemoryKeyStore.DeriveSharedSecretAsync` no longer blames the request when the
+  injected `ICryptoProvider` fails. It now checks the peer public key itself, with the library's own code,
+  before it calls the provider.
+  - A `CryptographicException` from the provider is `KeyStoreException(Unavailable)` with the original
+    inside. It was `ArgumentException` naming `request`, which told callers to discard a good peer key. If
+    you catch `ArgumentException` to detect a provider failure, catch `KeyStoreException` too. `Unavailable`
+    here is not a verdict on the peer key, and it can be permanent: retry a bounded number of times, then
+    look at the provider and the stored key.
+  - An unusable peer key (wrong length or prefix, out of range, off the curve, the point at infinity, or a
+    low-order X25519 point) is still `ArgumentException` naming `request`.
+  - The store refuses exactly the peer keys `DefaultCryptoProvider` refuses, whatever provider is injected. A
+    custom provider that accepted others, such as hybrid SEC1 points, no longer receives them. One that
+    accepts fewer should throw `ArgumentException` naming `publicKey`, which is still reported against
+    `request`. (#110)
 
 ## [2.0.0] - 2026-12-15
 

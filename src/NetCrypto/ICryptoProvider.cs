@@ -141,6 +141,13 @@ public interface ICryptoProvider
     /// <remarks>
     /// This is a low-level primitive. Apply a NIST SP 800-56A-conformant KDF (Concat KDF, HKDF, KMAC)
     /// before using the output as keying material. See RFC 7518 §4.6 for the JOSE ECDH-ES binding.
+    /// <para>
+    /// For implementers: <see cref="CapableInMemoryKeyStore"/> checks the peer key itself before it
+    /// calls this method, so it reports a <see cref="CryptographicException"/> from here as
+    /// <see cref="KeyStoreError.Unavailable"/>, a failure of the provider. A provider that cannot use
+    /// the peer key throws <see cref="ArgumentException"/> naming <paramref name="publicKey"/>, which
+    /// the store reports as a fault in the request.
+    /// </para>
     /// </remarks>
     byte[] DeriveSharedSecret(KeyType keyType, ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> publicKey);
 }

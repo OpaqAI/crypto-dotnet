@@ -177,6 +177,18 @@ byte[] z = await store.DeriveSharedSecretAsync(agreement);
 Console.WriteLine($"  PeerPublicKey: {agreement.PeerPublicKey.Length} bytes in the curve's canonical encoding");
 Console.WriteLine($"  Z: {z.Length} bytes — apply Concat KDF / HKDF before use as keying material");
 
+// An unusable peer key, here a low-order X25519 point, is the request's fault: reject the peer.
+// KeyStoreException with Unavailable would mean that the store or its provider failed. That says
+// nothing about the peer key, so keep the peer and retry a bounded number of times.
+try
+{
+    await store.DeriveSharedSecretAsync(agreement with { PeerPublicKey = new byte[32] });
+}
+catch (ArgumentException ex)
+{
+    Console.WriteLine($"  Low-order peer key → refused, naming '{ex.ParamName}'");
+}
+
 // -------------------------------------------------------
 // 5. One-way import: the caller stops being able to read the secret
 // -------------------------------------------------------

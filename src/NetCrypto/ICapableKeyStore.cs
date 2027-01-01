@@ -90,7 +90,8 @@ namespace NetCrypto;
 /// <item><description>
 /// <b>Errors are portable.</b> Routed operations surface <see cref="KeyStoreException"/>; no
 /// vendor SDK exception type leaks. Argument faults remain parameter-named
-/// <see cref="ArgumentException"/>s.
+/// <see cref="ArgumentException"/>s. A peer public key that cannot be used on the curve is one of
+/// them. The store decides that from the key, not from the type of exception its backend threw.
 /// </description></item>
 /// </list>
 /// </remarks>
@@ -413,14 +414,20 @@ public interface ICapableKeyStore : IKeyStoreCapabilityProvider
     /// <exception cref="ArgumentException">
     /// The request's alias, instance id, or algorithm id is invalid, the peer public key
     /// exceeds the advertised <see cref="KeyStoreCapability.MaxInputBytes"/>, or the peer public
-    /// key is malformed for the curve.
+    /// key is not usable on the curve: it has the wrong length or prefix, is out of range or off
+    /// the curve, or is the point at infinity or a low-order X25519 point. The same peer key will
+    /// be refused again, so do not retry it.
     /// </exception>
     /// <exception cref="KeyNotFoundException">
     /// The alias holds no key in this namespace, or holds a different key instance.
     /// </exception>
     /// <exception cref="KeyStoreException">
     /// The algorithm is not advertised or does not match the key
-    /// (<see cref="KeyStoreError.Unsupported"/>), or the backend failed.
+    /// (<see cref="KeyStoreError.Unsupported"/>), or the backend failed
+    /// (<see cref="KeyStoreError.Unavailable"/>). A backend failure is not a verdict on the peer
+    /// public key, so do not reject the peer because of it. Agreement changes nothing in the store,
+    /// so a bounded retry is safe, but the cause can be permanent, such as an unusable stored key:
+    /// if it repeats, look at the store and its provider.
     /// </exception>
     Task<byte[]> DeriveSharedSecretAsync(KeyAgreementRequest request, CancellationToken ct = default);
 }

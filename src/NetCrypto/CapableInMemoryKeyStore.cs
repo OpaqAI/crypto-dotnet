@@ -45,8 +45,17 @@ namespace NetCrypto;
 /// Request-based signing and agreement report provider argument faults naming
 /// <c>privateKey</c> and provider-thrown <see cref="KeyStoreException"/> instances as
 /// <see cref="KeyStoreError.Unavailable"/> with no outer retry hint. The original exception is
-/// retained for diagnosis. For agreement, a provider argument fault naming <c>publicKey</c>
-/// is reported as an argument fault on the request.
+/// retained for diagnosis.
+/// </para>
+/// <para>
+/// For agreement, this store decides whether the peer public key is usable, with the library's own
+/// code, before it calls the injected provider. It refuses the keys
+/// <see cref="DefaultCryptoProvider.DeriveSharedSecret"/> refuses, and no others, with
+/// <see cref="ArgumentException"/> naming the request, and the provider never sees them. A
+/// <see cref="CryptographicException"/> from the provider is therefore the provider's own failure,
+/// reported as <see cref="KeyStoreError.Unavailable"/>. A provider that cannot use a peer key this
+/// store accepted says so with an <see cref="ArgumentException"/> naming its <c>publicKey</c>
+/// parameter, which is reported as an argument fault on the request.
 /// </para>
 /// <para>
 /// <b>Threading.</b> Every operation takes the backend's single lock, so operations against one
@@ -67,10 +76,10 @@ namespace NetCrypto;
 /// lock checks again once it holds the lock: store disposal, then backend disposal, then the
 /// token. So a store or backend disposed while the call waited is reported, and a token
 /// cancelled while it waited is honored. A token found cancelled at either check throws
-/// <see cref="OperationCanceledException"/> and the call has no effect. The store's own
-/// checks take precedence, so an invalid request still reports its own fault with a cancelled
-/// token. A fault that only the stored key or the provider can reveal — an alias that holds no
-/// key, a stored key that cannot perform the operation, a peer key that is not a valid point for
+/// <see cref="OperationCanceledException"/> and the call has no effect. The checks on the call
+/// itself take precedence, so a request that fails one of them still reports its own fault with a
+/// cancelled token. A fault found only once the key has been read — an alias that holds no
+/// key, a stored key that cannot perform the operation, a peer public key that is not usable on
 /// the curve — is not reached. Providers, and the recoverable digest signer, take no token, so
 /// once one has been invoked the store does not stop the call for cancellation. The request-based mutations instead check the
 /// token only inside the backend lock, after the replay lookup and before anything changes, so a
@@ -725,7 +734,7 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
     }
 
     /// <inheritdoc />
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled before the store read the key, including while the call waited for the store's lock; or the provider threw it after <paramref name="ct"/> was cancelled. An invalid request, a store or backend disposed before the store read the key, including while the call waited for the lock, reports its own fault first.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled before the store read the key, including while the call waited for the store's lock; or the provider threw it after <paramref name="ct"/> was cancelled. An invalid request, a store or backend disposed before the store read the key, including while the call waited for the lock, reports its own fault first. An unusable peer public key does not: it is checked only once the key has been read.</exception>
     public Task<byte[]> DeriveSharedSecretAsync(KeyAgreementRequest request, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
