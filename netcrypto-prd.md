@@ -117,7 +117,7 @@ Migrate `KeyType` (enum: Ed25519, X25519, P256, P384, Secp256k1, P521, with the 
   point: a P-256 or secp256k1 `x` with no curve point decodes, and
   `IKeyGenerator.FromPublicKey` refuses it, naming `publicKey`. The XML docs of every
   `MultibasePublicKey` say to decode with `Multikey.TryDecode` or `Decode`, to follow it with
-  `FromPublicKey`, and not to read keys with `Multibase.Decode`. These tests pin NetCid 1.6.0's
+  `FromPublicKey`, and not to read keys with `Multibase.Decode`. These tests pin NetCid 1.8.0's
   behavior.
 
 **Key-type dispatch (issue #78, 2.0.0).** A switch over `KeyType` in `src/` gives each member it can

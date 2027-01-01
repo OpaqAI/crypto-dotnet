@@ -7,7 +7,7 @@ namespace NetCrypto.Tests.Codecs;
 /// <summary>
 /// Issue #83(e), FR-1: <c>NetCid.Multikey.TryDecode</c> is the strict inverse of NetCrypto's
 /// <c>MultibasePublicKey</c> (base58btc <c>z</c> + multicodec varint + raw key), so one key has one
-/// string. NetCrypto adds no decoder (owner decision D4); these tests pin the NetCid 1.6.0 behavior
+/// string. NetCrypto adds no decoder (owner decision D4); these tests pin the NetCid 1.8.0 behavior
 /// the XML docs rely on. Each refused input is a single change to a valid string, so a decoder
 /// that let that change through would accept it as the same key. The other-base and mixed-case
 /// rows are spellings <c>NetCid.Multibase.Decode</c> reads; most of the other second spellings
@@ -76,7 +76,7 @@ public class MultikeyRoundTripTests
         InfoOf(keyType, publicKey).MultibasePublicKey.Should().Be(multibase, "StoredKeyInfo's");
     }
 
-    // The issue's finding, still true on NetCid 1.6.0: Multibase.Decode reads the same bytes from
+    // The issue's finding, still true on NetCid 1.8.0: Multibase.Decode reads the same bytes from
     // five more bases. Multikey.TryDecode reads only base58btc.
     [Theory]
     [InlineData(MultibaseEncoding.Base32Lower, 'b')]
