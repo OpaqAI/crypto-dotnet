@@ -1915,12 +1915,21 @@ Validating *input* certifies input handling, not boundary integrity. A delegatin
 
 ### FR-20 — `build.yml` (every PR and push to main)
 
-Matrix: `ubuntu-latest`, `macos-latest`, `windows-latest`. Steps per leg: `dotnet build -warnaserror`; `dotnet test`; run every sample; the FR-17 API coverage check. A separate Linux job runs the unit tests of the release admission and metadata scripts (FR-21).
+Matrix: `ubuntu-latest`, `macos-latest`, `windows-latest`. Steps per leg: `dotnet build -warnaserror`; `dotnet test`; run every sample; the FR-17 API coverage check. A separate Linux job runs the unit tests of the release admission and metadata scripts (FR-21) and the action-pinning check below.
+
+**Pinned actions.** A tag or branch can be moved to different code without a commit here. Every `uses:` in the workflows, and in any action under `.github/`, therefore names fixed code: a full 40-character commit SHA, an image digest for `docker://`, or `$/.github/…` for an action or workflow in this repository. The exact version follows a SHA in a comment. `.github/check-pinned-actions.py` fails on any other reference, including a tag on a reusable workflow. It also refuses `./` paths. In a step, GitHub resolves those in the workspace, where an earlier step may have put other code; `$/` is always this repository at the running commit. The check reads the files with a YAML parser and fails on a file it cannot parse. The parser is PyYAML, pinned by version and hash in `.github/requirements.txt`. CI installs it into a virtual environment that does not see the runner image's packages, and the job fails if the install does. README gives contributors the same commands. PyYAML is a tool for CI and is not a dependency of the package (§1.3).
+
+The check catches mistakes. It does not stop someone who also edits the check or the job that runs it. It reads only `uses:`, so it does not look inside pinned actions, or at Dockerfiles and the images that `container:`, `services:` or a Docker action's `image:` name. It cannot tell whether a SHA belongs to the repository it is written against, or whether the version comment is true. GitHub also runs a SHA that exists only in a fork. Whoever reviews a pin compares it with the action's own repository. The command prints the tag's commit, and for an annotated tag the line ending in `^{}` is the one to use:
+
+`git ls-remote https://github.com/<owner>/<repo> 'refs/tags/<version>*'`
+
+Dependabot proposes updates to the pinned actions as weekly pull requests (`.github/dependabot.yml`). It covers GitHub Actions only.
 
 **Acceptance criteria:**
 - [ ] All three legs green.
 - [ ] All ten `samples/` projects are built and executed in each leg; each exits 0 (FR-17).
 - [ ] The release-script unit tests run on every PR and push to `main`.
+- [ ] The action-pinning check runs on every PR and push to `main`, passes, and fails on a reference to a tag, a branch or a short SHA.
 
 ### FR-21 — `release.yml` (on tag `v*`)
 
@@ -1957,6 +1966,11 @@ for `moisesja/crypto-dotnet`, and legacy long-lived keys for `NetCrypto` must be
 policy to govern all publishing. The policy goes inactive if its creator, the `user` named in
 `release.yml`, leaves the OpaqAI nuget.org organization.
 
+The publish job's token can publish, so the job runs two actions only. `actions/download-artifact`
+fetches the package that the earlier jobs built and ran, and `NuGet/login` exchanges the OIDC token.
+It has no checkout: `gh` finds the repository from `GH_REPO`, and `dotnet` and `gh` come from the
+runner image.
+
 The publish job authenticates and pushes to NuGet before creating the GitHub release and
 attaching assets. A failed NuGet step leaves GitHub release creation pending. The NuGet push
 skips duplicate package versions on retry. GitHub release creation requires the tag to already
@@ -1972,6 +1986,7 @@ Run `dotnet pack`; publish the SHA-256 checksum of the `.nupkg` as a release ass
   reviewer rules. NuGet shows the matching Trusted Publishing policy scoped to `NetCrypto`.
   Verify deployment approval and NuGet's environment requirement without publishing a package.
   Record the disposition of legacy API keys for `NetCrypto`.
+- [ ] The publish job uses `actions/download-artifact` and `NuGet/login`, and no other action.
 - [ ] The package contains `lib/net10.0/NetCrypto.dll` and no `runtimes/` folder: NetCrypto ships no native library of its own. The package step fails otherwise.
 - [ ] Checksum file lists one entry, the `.nupkg`.
 - [ ] Repo after release contains no new binaries (`git status` clean).

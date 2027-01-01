@@ -67,6 +67,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   passed a `bbsProvider`, or passed `timeProvider` as the sixth argument, no longer compiles; pass
   `timeProvider` by name or as the fifth argument. The store advertises fewer capabilities, so its `Revision` value changes. (#151)
 
+### Security
+
+- Every GitHub Action the build and release workflows use is pinned to a full commit SHA, and CI fails on
+  one that is not. The job that publishes to NuGet runs two actions instead of four, and no longer checks out
+  the repository. Dependabot proposes updates to the pinned actions. (#68)
+
 ## [2.0.0] - 2026-12-15
 
 ### Added
