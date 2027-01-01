@@ -73,7 +73,7 @@ public class RemovedPairingSchemesTests
     {
         var data = new TheoryData<string, string, bool>();
         foreach (var kty in new[] { "OKP", "EC" })
-            foreach (var crv in new[] { "BLS12381G1", "BLS12381G2", "Bls12381G1", "Bls12381G2", "bls12381g1", "BLS12-381", "BLS12381_G1" })
+            foreach (var crv in new[] { "BLS12381G1", "BLS12381G2", "Bls12381G1", "Bls12381G2", "bls12381g1", "BLS12-381", "BLS12381_G1", "BLS12381_G2" })
                 foreach (var withPrivateKey in new[] { false, true })
                     data.Add(kty, crv, withPrivateKey);
         return data;
@@ -128,8 +128,10 @@ public class RemovedPairingSchemesTests
         return data;
     }
 
-    // Every public path that takes a key type with key material, or asks for a key of one. The
-    // material is the genuine G2 key, which is what a 2.0.0 caller would have passed with 6.
+    // Every public path that takes a key type, with key material or to ask for a key. The material is
+    // the genuine G2 key, which is what a 2.0.0 caller would have passed with 6. A store import is not
+    // listed because it takes a TransferableKeyMaterial, and the two ways to build one are. The other
+    // method that takes a key type, KeyStoreCapabilitySet.Find, answers null and has its own test.
     private static readonly IReadOnlyDictionary<string, Func<KeyType, Task>> EntryPoints = new Dictionary<string, Func<KeyType, Task>>
     {
         ["GetMulticodec"] = t => Run(() => t.GetMulticodec()),
@@ -150,6 +152,24 @@ public class RemovedPairingSchemesTests
         ["ToPrivateJwk"] = t => Run(() => JwkConverter.ToPrivateJwk(PairOf(t))),
         ["TransferableKeyMaterial.FromRawKey"] = t => Run(() => TransferableKeyMaterial.FromRawKey(t, G2(), Scalar())),
         ["TransferableKeyMaterial.FromKeyPair"] = t => Run(() => TransferableKeyMaterial.FromKeyPair(PairOf(t))),
+        ["KeyPair.MultibasePublicKey"] = t => Run(() => PairOf(t).MultibasePublicKey),
+        ["PublicKeyReference.MultibasePublicKey"] = t => Run(() => new PublicKeyReference { KeyType = t, PublicKey = G2() }.MultibasePublicKey),
+        ["StoredKeyInfo.MultibasePublicKey"] = t => Run(() => InfoOf(t, G2()).MultibasePublicKey),
+        ["EcPointValidator.EnsureOnCurve"] = t => Run(() => { EcPointValidator.EnsureOnCurve(t, G2()[..48], G2()[48..]); return null; }),
+        ["KeyPairSigner.SignAsync"] = async t =>
+        {
+            using var signer = new KeyPairSigner(PairOf(t), Crypto);
+            await signer.SignAsync(new byte[] { 1 });
+        },
+        ["KeyInstanceSigner"] = t => Run(() =>
+        {
+            using var store = CapableStoreTestSupport.NewStore();
+            return new KeyInstanceSigner(store, InfoOf(t, G2()),
+                new KeyStoreCapability(KeyType.P521, KeyStoreOperation.Sign, KeyStoreAlgorithms.Es512P1363, 1024));
+        }),
+        ["KeyStoreCapability"] = t => Run(() => new KeyStoreCapability(t, KeyStoreOperation.Generate, null, 1)),
+        ["KeyStoreCapability.KeyType"] = t => Run(() =>
+            new KeyStoreCapability(KeyType.P521, KeyStoreOperation.Generate, null, 1) with { KeyType = t }),
         ["KeyGenerateRequest"] = t => Run(() => new KeyGenerateRequest(CapableStoreTestSupport.NewOperationId(), "k", t)),
         ["ICapableKeyStore.GenerateAsync"] = async t =>
         {
@@ -159,6 +179,9 @@ public class RemovedPairingSchemesTests
     };
 
     private static byte[] G2() => Convert.FromHexString(G2PublicKeyHex);
+
+    private static StoredKeyInfo InfoOf(KeyType keyType, byte[] publicKey) =>
+        new() { Alias = "k", InstanceId = new KeyInstanceId("i"), KeyType = keyType, PublicKey = publicKey };
 
     private static KeyPair PairOf(KeyType keyType) => new() { KeyType = keyType, PublicKey = G2(), PrivateKey = Scalar() };
 
@@ -191,7 +214,7 @@ public class RemovedPairingSchemesTests
     public void ANumberThatWasTheG1KeyType_IsP521Now_AndRefusesAG1Key()
     {
         // 5 is the one number that changed meaning instead of becoming undefined. A G1 key
-        // persisted as 5 must be refused on its length, not read as a P-521 key.
+        // persisted as 5 must be refused on its length wherever the key is used or imported.
         const KeyType five = (KeyType)5;
         five.Should().Be(KeyType.P521);
         var publicKey = Convert.FromHexString(G1PublicKeyHex);
@@ -203,12 +226,73 @@ public class RemovedPairingSchemesTests
         Refused(() => Crypto.Sign(five, Scalar(), [1]), "privateKey");
         Refused(() => Crypto.Verify(five, publicKey, [1], new byte[96]), "publicKey");
         Refused(() => Crypto.DeriveSharedSecret(five, Scalar(), publicKey), "privateKey");
+        using var store = CapableStoreTestSupport.NewStore();
+        Refused(() => new KeyInstanceSigner(store, InfoOf(five, publicKey),
+            new KeyStoreCapability(five, KeyStoreOperation.Sign, KeyStoreAlgorithms.Es512P1363, 1024)), "info");
 
         static void Refused(Func<object?> call, string parameterName) =>
             FluentActions.Invoking(call).Should().ThrowExactly<ArgumentException>().WithParameterName(parameterName);
     }
 
+    [Fact]
+    public void AG1KeyReadBackAsP521_IsEncodedAsHeld_AndTheResultIsNotAMultikey()
+    {
+        // MultibasePublicKey encodes the key an object holds without checking it, as its
+        // documentation says, so this one path does not refuse. The string it gives names P-521 over
+        // 48 bytes. What a reader of that string relies on is that it decodes to no key at all.
+        const KeyType five = (KeyType)5;
+        var publicKey = Convert.FromHexString(G1PublicKeyHex);
+        using var pair = new KeyPair { KeyType = five, PublicKey = publicKey, PrivateKey = Scalar() };
+
+        string[] encoded =
+        [
+            pair.MultibasePublicKey,
+            new PublicKeyReference { KeyType = five, PublicKey = publicKey }.MultibasePublicKey,
+            InfoOf(five, publicKey).MultibasePublicKey,
+        ];
+
+        encoded.Distinct().Should().ContainSingle().Which.Should().NotBe(G1Multikey);
+        Multikey.TryDecode(encoded[0], out _, out _).Should().BeFalse();
+    }
+
     // ------------------------------------------------------------------ the key store
+
+    [Theory]
+    [InlineData(5)] // was SignDigest, which is 4 now
+    [InlineData(6)] // was the blind-signing operation
+    [InlineData(7)] // was the pseudonym-signing operation
+    public void ARetiredOperationNumber_GetsTheErrorOfAnyUndefinedOperation(int number)
+    {
+        const KeyStoreOperation never = (KeyStoreOperation)4321;
+        var valid = new KeyStoreCapability(KeyType.Secp256k1, KeyStoreOperation.Generate, null, 32);
+
+        Same(operation => new KeyStoreCapability(KeyType.Secp256k1, operation, null, 32));
+        Same(operation => valid with { Operation = operation });
+        new KeyStoreCapabilitySet("r", [valid]).Find(KeyType.Secp256k1, (KeyStoreOperation)number).Should().BeNull();
+
+        void Same(Func<KeyStoreOperation, object> call)
+        {
+            var refused = Refuse((KeyStoreOperation)number);
+            var control = Refuse(never);
+            refused.ParamName.Should().Be("Operation").And.Be(control.ParamName);
+            refused.Message.Should().Be(control.Message.Replace("4321", number.ToString()));
+
+            ArgumentException Refuse(KeyStoreOperation operation) => FluentActions.Invoking(() => call(operation))
+                .Should().ThrowExactly<ArgumentException>($"operation {(int)operation}").Which;
+        }
+    }
+
+    [Theory]
+    [InlineData(6)]
+    [InlineData(7)]
+    public async Task FindingARetiredKeyTypeNumber_FindsNothing(int number)
+    {
+        using var store = CapableStoreTestSupport.NewStore();
+        var capabilities = await store.GetCapabilitiesAsync();
+
+        foreach (var capability in capabilities.Capabilities)
+            capabilities.Find((KeyType)number, capability.Operation, capability.Algorithm).Should().BeNull();
+    }
 
     public static TheoryData<string> RemovedAlgorithmIds() => new(
         "bls12381g1-basic", "bls12381g2-basic", "bbs-bls12381-sha256",
