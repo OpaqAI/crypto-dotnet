@@ -131,6 +131,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every GitHub Action the build and release workflows use is pinned to a full commit SHA, and CI fails on
   one that is not. The job that publishes to NuGet runs two actions instead of four, and no longer checks out
   the repository. Dependabot proposes updates to the pinned actions. (#68)
+- `CapableInMemoryKeyStore.SignAsync` could return a signature over data the caller did not ask for. The store
+  checked the signature against the same array it had given the injected `ICryptoProvider`, so a provider that
+  overwrote that array and signed the result passed the check. The provider now gets its own copy, and such a
+  call throws `KeyStoreException(Unavailable)`. A provider that overwrote the array after signing correctly
+  used to have its good signature refused; that signature is now returned. (#155)
+- `KeyPairSigner.SignAsync` gave the injected provider the caller's own buffer and returned the provider's own
+  array. A provider could change the caller's data, and could change the signature after the caller had it.
+  Both are now copies. The signer still checks neither the shape of the result nor the signature, so it does
+  not detect a provider that returns a malformed result or signs other data; `KeyInstanceSigner` does. (#155)
+
+  Neither is a breaking change. With a provider that only reads its input, as `DefaultCryptoProvider` does and
+  `ReadOnlySpan<byte>` asks for, every signature and exception is the same as before. Each call makes one more
+  copy of the data, so a large input needs as much memory again while it is signed.
 - You can now check that the package you got from nuget.org is the one this repository's release workflow
   built, without unpacking it. `SHA256SUMS.txt` is gone from the GitHub release. `SHA512SUMS.txt` replaces
   it, with SHA-512 digests, NuGet's content hash, and a GitHub build attestation. The
