@@ -10,6 +10,7 @@ import yaml
 
 GUARD = Path(__file__).with_name("check-pinned-actions.py").resolve()
 BUILD = Path(__file__).with_name("workflows") / "build.yml"
+README = Path(__file__).parents[1] / "README.md"
 SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1"
 DIGEST = "sha256:" + "0123456789abcdef" * 4
 
@@ -176,12 +177,25 @@ class PinnedActionsTests(unittest.TestCase):
         build = yaml.safe_load(BUILD.read_text(encoding="utf-8"))
         # YAML 1.1 reads the key `on` as true.
         self.assertEqual(build[True], {"push": {"branches": ["main"]}, "pull_request": None})
+        # No workflow-wide `env` or `defaults`, and no `if` or `continue-on-error` on the job or a step.
+        self.assertEqual(set(build), {"name", True, "permissions", "jobs"})
         job = build["jobs"]["release-checks"]
-        # No `if`, no `continue-on-error`, and a checkout of the commit that triggered the run.
         self.assertEqual(set(job), {"name", "runs-on", "steps"})
-        self.assertEqual(set(job["steps"][0]), {"uses"})
-        self.assertIn({"name": "Require actions pinned to a full commit SHA",
-                       "run": "python3 .github/check-pinned-actions.py"}, job["steps"])
+        checkout, *steps = job["steps"]
+        self.assertEqual(set(checkout), {"uses"})
+        self.assertRegex(checkout["uses"], "^actions/checkout@")
+        for step in steps:
+            self.assertEqual(set(step), {"name", "run"})
+        # Every command runs in the environment that the first two lines build, and nothing installs
+        # into it without a hash.
+        commands = "".join(step["run"].rstrip("\n") + "\n" for step in steps)
+        self.assertEqual(commands, """\
+python3 -I -m venv --clear .venv-ci
+.venv-ci/bin/python -I -m pip install --require-hashes --only-binary :all: -r .github/requirements.txt
+.venv-ci/bin/python -I .github/check-pinned-actions.py
+.venv-ci/bin/python -I -m unittest discover -s .github -p 'test_check_*.py'
+""")
+        self.assertIn(f"```bash\n{commands}```", README.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

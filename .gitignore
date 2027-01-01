@@ -5,6 +5,10 @@ artifacts/
 *.user
 __pycache__/
 
+# Python environment and caches for the scripts in .github (README, "Building from source")
+.venv-ci/
+__pycache__/
+
 # OS noise
 .DS_Store
 

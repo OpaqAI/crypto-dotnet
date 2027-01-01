@@ -44,7 +44,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         # Without a checkout, gh finds the repository only through GH_REPO. Losing it would fail
         # the release step after the package is already on NuGet.
         release = next(step for step in steps if "gh release create" in step.get("run", ""))
-        self.assertEqual(release["env"]["GH_REPO"], "${{ github.repository }}")
+        self.assertEqual(release["env"].get("GH_REPO"), "${{ github.repository }}")
 
     def test_nuget_login_and_push_precede_github_release(self):
         publish = self.jobs["publish"]
