@@ -26,8 +26,6 @@ public class CapabilityHonestyTests
         { "es512-der", KeyType.P521, null },
         { "es512-p1363", KeyType.P521, 132 },
         { "es256k", KeyType.Secp256k1, 64 },
-        { "bls12381g1-basic", KeyType.Bls12381G1, 96 },
-        { "bls12381g2-basic", KeyType.Bls12381G2, 48 },
     };
 
     public static TheoryData<string, KeyType, int> AgreementAlgorithms() => new()
@@ -103,7 +101,6 @@ public class CapabilityHonestyTests
         { KeyType.Secp256k1, "es256k-der" },    // an encoding variant that does not exist
         { KeyType.P256, "ES256-P1363" },        // identifiers are case-sensitive
         { KeyType.P256, "ecdh-p256" },          // an id from a different operation
-        { KeyType.Bls12381G2, "bbs-bls12381-sha256" }, // BBS id on the plain signing path
         { KeyType.P256, "rs256" },              // a plausible JOSE name this store does not do
     };
 
@@ -261,30 +258,13 @@ public class CapabilityHonestyTests
                 }
 
                 default:
-                    // The BBS signing operations are omitted here because this store has no BBS provider.
                     throw new Xunit.Sdk.XunitException(
                         $"{capability.Operation} is advertised, but this test does not know how to exercise it.");
             }
         }
 
         capabilities.Capabilities.Select(c => c.Operation).Distinct().Should().BeEquivalentTo(
-            Enum.GetValues<KeyStoreOperation>().Where(operation =>
-                operation is not (KeyStoreOperation.BbsSign or KeyStoreOperation.BbsBlindSign or KeyStoreOperation.BbsPseudonymSign)),
-            "without a BBS provider, the store advertises every other operation");
-    }
-
-    [Fact]
-    public async Task BlindSigningWithoutBbsIsUnadvertisedAndUnsupported()
-    {
-        using var store = CapableStoreTestSupport.NewStore();
-        var algorithm = KeyStoreAlgorithms.BbsBlindBls12381Sha256;
-        (await store.GetCapabilitiesAsync()).Find(KeyType.Bls12381G2, KeyStoreOperation.BbsBlindSign, algorithm)
-            .Should().BeNull();
-
-        var request = new KeyBbsBlindSignRequest("issuer", new KeyInstanceId("instance"), algorithm,
-            [], ReadOnlyMemory<byte>.Empty, new byte[144]);
-        var act = () => store.SignBbsBlindAsync(request);
-        (await act.Should().ThrowAsync<KeyStoreException>()).Which.Error.Should().Be(KeyStoreError.Unsupported);
+            Enum.GetValues<KeyStoreOperation>(), "the reference store advertises every operation");
     }
 
     [Fact]
@@ -304,8 +284,7 @@ public class CapabilityHonestyTests
             .Should().OnlyContain(c => c.Algorithm == null);
 
         capabilities.Capabilities
-            .Where(c => c.Operation is KeyStoreOperation.Sign or KeyStoreOperation.KeyAgreement or
-                KeyStoreOperation.BbsSign or KeyStoreOperation.BbsBlindSign or KeyStoreOperation.BbsPseudonymSign)
+            .Where(c => c.Operation is KeyStoreOperation.Sign or KeyStoreOperation.KeyAgreement)
             .Should().OnlyContain(c => c.Algorithm != null);
     }
 }

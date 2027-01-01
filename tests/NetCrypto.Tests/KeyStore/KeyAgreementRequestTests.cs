@@ -47,8 +47,6 @@ public class KeyAgreementRequestTests
     [Theory]
     [InlineData(KeyType.Ed25519)]
     [InlineData(KeyType.Secp256k1)]
-    [InlineData(KeyType.Bls12381G1)]
-    [InlineData(KeyType.Bls12381G2)]
     public async Task AKeyThatCannotDoEcdh_IsUnsupported_UnderEveryAgreementAlgorithm_BeforeTheProvider(KeyType keyType)
     {
         // An Ed25519 seed is 32 bytes, exactly an X25519 scalar's length: only the store's own

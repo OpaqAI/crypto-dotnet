@@ -90,33 +90,34 @@ public class RandomSourceWiringTests
     }
 
     [Fact]
-    public void TheTwoDrawMethods_ReferenceOnlyMembersOnAClosedList()
+    public void TheDrawMethod_ReferencesOnlyMembersOnAClosedList()
     {
-        // The two methods through which NetCrypto draws random bytes for a key. Calling the
+        // The one method through which NetCrypto draws random bytes for a key. Calling the
         // default source is not enough: a method could call it, discard the result, and build
-        // the key from a timestamp, a GUID, a hash code or reflection. So every member these two
-        // methods reference must be on the list below. A change to either method that reaches for
-        // anything else has to change this list, on purpose.
+        // the key from a timestamp, a GUID, a hash code or reflection. So every member this
+        // method references must be on the list below. A change to the method that reaches for
+        // anything else has to change this list, on purpose. A second draw method fails the
+        // name check first.
         //
-        // What this does NOT show, and is not meant to: it does not constrain the helpers the two
-        // methods call (BuildBlsKeyPair, CreateSecp256k1FromCandidates), instructions that name
-        // no member (arithmetic; control flow and array access are the next test's), which
-        // backend members are used, or whether the listed members are used correctly. A change
-        // that weakened a key using only those would pass here. It is a tripwire for reaching for
-        // another source of bytes in these two methods, not a proof of what they compute.
+        // What this does NOT show, and is not meant to: it does not constrain the helper the
+        // method calls (CreateSecp256k1FromCandidates), instructions that name no member
+        // (arithmetic; control flow and array access are the next test's), which backend members
+        // are used, or whether the listed members are used correctly. A change that weakened a
+        // key using only those would pass here. It is a tripwire for reaching for another source
+        // of bytes in this method, not a proof of what it computes.
         var fill = typeof(DefaultRandomSource).GetMethod(nameof(DefaultRandomSource.Fill))!;
         var draws = Calls.Where(call => call.Callee == fill).Select(call => call.Caller).Distinct().ToList();
-        draws.Select(method => method.Name).Should().BeEquivalentTo("GenerateSecp256k1", "GenerateBls");
+        draws.Select(method => method.Name).Should().Equal("GenerateSecp256k1");
 
         var named = new Dictionary<Type, string[]>
         {
-            [typeof(DefaultKeyGenerator)] = ["PlatformRandom", "BuildBlsKeyPair", "CreateSecp256k1FromCandidates"],
+            [typeof(DefaultKeyGenerator)] = ["PlatformRandom", "CreateSecp256k1FromCandidates"],
             [typeof(CryptographicOperations)] = [nameof(CryptographicOperations.ZeroMemory)],
             [typeof(DefaultRandomSource)] = [nameof(DefaultRandomSource.Fill)],
             [typeof(Span<byte>)] = [".ctor", "op_Implicit", "Clear"],
             [typeof(ReadOnlySpan<byte>)] = [".ctor", "op_Implicit"],
         };
-        string[] backendNamespaces = ["NBitcoin.Secp256k1", "Nethermind.Crypto"];
+        string[] backendNamespaces = ["NBitcoin.Secp256k1"];
 
         var unexpected = new List<string>();
         foreach (var draw in draws)
@@ -137,21 +138,21 @@ public class RandomSourceWiringTests
                 $"{draw.Name} calls the source from one place");
         }
 
-        unexpected.Should().BeEmpty("the two draw methods may reference only the members listed in this test");
+        unexpected.Should().BeEmpty("the draw method may reference only the members listed in this test");
     }
 
     [Fact]
-    public void TheTwoDrawMethods_AreStraightLineCode_WithNoLoopNoCatchAndNoArray()
+    public void TheDrawMethod_IsStraightLineCode_WithNoLoopNoCatchAndNoArray()
     {
         // One call site is not one draw: a loop around it draws again, and a catch around the
         // secp256k1 selection can turn "no valid scalar" into a retry without bound or into a
-        // made-up key. Neither names a member, so the closed list above cannot see them. Both
-        // draw methods are therefore held to their shape: no backward branch (no loop), no
+        // made-up key. Neither names a member, so the closed list above cannot see them. The
+        // draw method is therefore held to its shape: no backward branch (no loop), no
         // exception clause other than finally (no catch or filter), and no array instruction
         // (the drawn bytes stay in the one stack buffer the method hands on whole).
         var fill = typeof(DefaultRandomSource).GetMethod(nameof(DefaultRandomSource.Fill))!;
         var draws = Calls.Where(call => call.Callee == fill).Select(call => call.Caller).Distinct().ToList();
-        draws.Select(method => method.Name).Should().BeEquivalentTo("GenerateSecp256k1", "GenerateBls");
+        draws.Select(method => method.Name).Should().Equal("GenerateSecp256k1");
 
         foreach (var draw in draws)
         {

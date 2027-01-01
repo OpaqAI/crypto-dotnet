@@ -52,25 +52,6 @@ public class PreCancelledTokenTests
     }
 
     [Fact]
-    [Trait("Category", "NativeFFI")]
-    public async Task SignBbsAsync_PreCancelled_ThrowsBeforeTheProvider()
-    {
-        var bbs = new HostileBbsProvider();
-        using var backend = new InMemoryKeyStoreBackend();
-        using var store = CapableStoreTestSupport.NewStore(backend, "ns", bbs: bbs);
-        var (alias, instanceId) = await store.SeedAsync("k", KeyType.Bls12381G2);
-        using var cts = new CancellationTokenSource();
-        await cts.CancelAsync();
-
-        var act = () => store.SignBbsAsync(
-            new KeyBbsSignRequest(alias, instanceId, KeyStoreAlgorithms.BbsBls12381Sha256,
-                ["message"u8.ToArray()], "header"u8.ToArray()), cts.Token);
-
-        await ShouldBeCancelledBy(act, cts.Token);
-        bbs.SignCalls.Should().Be(0, "a token cancelled before the call must stop it before the provider");
-    }
-
-    [Fact]
     public async Task GetInfoAsync_ByInstance_PreCancelled_Throws()
     {
         using var store = CapableStoreTestSupport.NewStore();
@@ -169,21 +150,6 @@ public class PreCancelledTokenTests
         await ShouldBeCancelledBy(act, cts.Token);
     }
 
-    [Fact]
-    [Trait("Category", "NativeFFI")]
-    public async Task SignBbsAsync_UnknownAlias_PreCancelled_ReportsCancellation_NotAMissingKey()
-    {
-        using var store = CapableStoreTestSupport.NewBbsStore();
-        using var cts = new CancellationTokenSource();
-        await cts.CancelAsync();
-
-        var act = () => store.SignBbsAsync(
-            new KeyBbsSignRequest("missing", NewInstanceId(), KeyStoreAlgorithms.BbsBls12381Sha256,
-                ["message"u8.ToArray()], "header"u8.ToArray()), cts.Token);
-
-        await ShouldBeCancelledBy(act, cts.Token);
-    }
-
     // ------------------------------------------------------------ capable store: the store's own faults win
 
     [Fact]
@@ -238,29 +204,6 @@ public class PreCancelledTokenTests
 
         await act.Should().ThrowAsync<ArgumentException>().WithParameterName("request");
         crypto.AgreeCalls.Should().Be(0);
-    }
-
-    [Fact]
-    [Trait("Category", "NativeFFI")]
-    public async Task SignBbsAsync_OversizeMessages_PreCancelled_ReportsTheBound()
-    {
-        var bbs = new HostileBbsProvider();
-        using var backend = new InMemoryKeyStoreBackend();
-        using var store = CapableStoreTestSupport.NewStore(backend, "ns", bbs: bbs);
-        var (alias, instanceId) = await store.SeedAsync("k", KeyType.Bls12381G2);
-        var capability = (await store.GetCapabilitiesAsync())
-            .Find(KeyType.Bls12381G2, KeyStoreOperation.BbsSign, KeyStoreAlgorithms.BbsBls12381Sha256)!;
-        using var cts = new CancellationTokenSource();
-        await cts.CancelAsync();
-
-        // One header byte plus a message of exactly the bound: the excess is only visible once
-        // the message loop has summed it, which is the check the token must not pre-empt.
-        var act = () => store.SignBbsAsync(
-            new KeyBbsSignRequest(alias, instanceId, KeyStoreAlgorithms.BbsBls12381Sha256,
-                [new byte[capability.MaxInputBytes]], new byte[1]), cts.Token);
-
-        await act.Should().ThrowAsync<ArgumentException>().WithParameterName("request");
-        bbs.SignCalls.Should().Be(0);
     }
 
     [Fact]
@@ -332,8 +275,6 @@ public class PreCancelledTokenTests
         { SignDigestRequest, "request" },
         { CreateSignerRequest, "alias" },
         { AgreeRequest, "request" },
-        // The alias is checked before the BBS capability lookup, so this needs no native library.
-        { SignBbsRequest, "request" },
     };
 
     [Theory]
@@ -399,7 +340,7 @@ public class PreCancelledTokenTests
     // ------------------------------------------------------------ disposal is reported before cancellation
 
     public static TheoryData<string> StoreDisposalCases() => new(
-        SignRequest, SignBbsRequest, AgreeRequest, GetInfoByAlias, GetInfoByInstance, GetMutationOutcome,
+        SignRequest, AgreeRequest, GetInfoByAlias, GetInfoByInstance, GetMutationOutcome,
         SignDigestRequest, CreateSignerRequest, ListKeys, GenerateRequest, ImportRequest, DeleteRequest);
 
     [Theory]
@@ -434,26 +375,6 @@ public class PreCancelledTokenTests
         await cts.CancelAsync();
 
         var act = () => Call(fixture.Store, member, seeded, cts.Token);
-
-        await act.Should().ThrowExactlyAsync<ObjectDisposedException>();
-    }
-
-    [Fact]
-    [Trait("Category", "NativeFFI")]
-    public async Task DisposedSharedBackend_PreCancelled_SignBbsAsync_ReportsDisposal()
-    {
-        // Separate from the theory: this member reaches its backend check only after the BBS
-        // capability lookup, which needs the native library.
-        using var backend = new InMemoryKeyStoreBackend();
-        using var store = CapableStoreTestSupport.NewStore(backend, "ns", bbs: CapableStoreTestSupport.BbsProvider);
-        var (alias, instanceId) = await store.SeedAsync("k", KeyType.Bls12381G2);
-        backend.Dispose();
-        using var cts = new CancellationTokenSource();
-        await cts.CancelAsync();
-
-        var act = () => store.SignBbsAsync(
-            new KeyBbsSignRequest(alias, instanceId, KeyStoreAlgorithms.BbsBls12381Sha256,
-                ["message"u8.ToArray()], "header"u8.ToArray()), cts.Token);
 
         await act.Should().ThrowExactlyAsync<ObjectDisposedException>();
     }
@@ -537,31 +458,6 @@ public class PreCancelledTokenTests
         await ShouldHaveChangedNothingAsync(fixture, seeded, generatedBefore, "ed", "k1", "x", "holder");
     }
 
-    [Fact]
-    [Trait("Category", "NativeFFI")]
-    public async Task SignBbsAsync_CancelledWhileWaitingForTheLock_ReportsCancellation_AndHasNoEffect()
-    {
-        var crypto = new HostileCryptoProvider();
-        var bbs = new HostileBbsProvider();
-        using var backend = new InMemoryKeyStoreBackend();
-        using var store = CapableStoreTestSupport.NewStore(backend, "ns", crypto, bbs);
-        var holder = await store.SeedAsync("holder", KeyType.P256);
-        var (alias, instanceId) = await store.SeedAsync("bbs", KeyType.Bls12381G2);
-        using var cts = new CancellationTokenSource();
-
-        var waiterFault = CallWhileAnotherCallHoldsTheLock(
-            store, crypto, holder,
-            ct => store.SignBbsAsync(
-                new KeyBbsSignRequest(alias, instanceId, KeyStoreAlgorithms.BbsBls12381Sha256,
-                    ["message"u8.ToArray()], "header"u8.ToArray()), ct),
-            cts);
-
-        waiterFault.Should().BeOfType<OperationCanceledException>()
-            .Which.CancellationToken.Should().Be(cts.Token, "the waiter's own token was cancelled while it waited");
-        bbs.SignCalls.Should().Be(0, "the cancelled call did not reach the BBS provider");
-        crypto.SignCalls.Should().Be(1, "only the call holding the lock reached the signing provider");
-    }
-
     // ------------------------------------------------------------ disposed while waiting for the lock
 
     private static readonly string[] Disposals = ["store", "backend"];
@@ -622,32 +518,6 @@ public class PreCancelledTokenTests
         {
             await ShouldHaveChangedNothingAsync(fixture, seeded, generatedBefore, "ed", "k1", "x", "holder");
         }
-    }
-
-    [Theory]
-    [Trait("Category", "NativeFFI")]
-    [MemberData(nameof(DisposalKinds))]
-    public async Task SignBbsAsync_DisposedWhileWaitingForTheLock_ReportsDisposalAheadOfCancellation(string disposed)
-    {
-        var crypto = new HostileCryptoProvider();
-        var bbs = new HostileBbsProvider();
-        using var backend = new InMemoryKeyStoreBackend();
-        using var store = CapableStoreTestSupport.NewStore(backend, "ns", crypto, bbs);
-        var holder = await store.SeedAsync("holder", KeyType.P256);
-        var (alias, instanceId) = await store.SeedAsync("bbs", KeyType.Bls12381G2);
-        using var cts = new CancellationTokenSource();
-
-        var waiterFault = RunAgainstAHeldLock(
-            store, crypto, holder,
-            () => store.SignBbsAsync(
-                new KeyBbsSignRequest(alias, instanceId, KeyStoreAlgorithms.BbsBls12381Sha256,
-                    ["message"u8.ToArray()], "header"u8.ToArray()), cts.Token),
-            onWaiterBlocked: _ => cts.Cancel(),
-            holderBeforeReturning: disposed == "store" ? store.Dispose : backend.Dispose);
-
-        waiterFault.Should().BeOfType<ObjectDisposedException>(
-            $"a {disposed} disposed while the call waited is reported ahead of the cancellation");
-        bbs.SignCalls.Should().Be(0, "the waiter did not reach the BBS provider");
     }
 
     public static TheoryData<string, bool> ReplayCases()
@@ -790,27 +660,6 @@ public class PreCancelledTokenTests
             .Which.CancellationToken.Should().Be(cts.Token, "the waiter's own token was cancelled while it waited");
     }
 
-    [Fact]
-    [Trait("Category", "NativeFFI")]
-    public async Task SignBbsAsync_CancelledWhileWaitingForTheLock_UnknownAlias_ReportsCancellation_NotAMissingKey()
-    {
-        var crypto = new HostileCryptoProvider();
-        using var backend = new InMemoryKeyStoreBackend();
-        using var store = CapableStoreTestSupport.NewStore(backend, "ns", crypto, new HostileBbsProvider());
-        var holder = await store.SeedAsync("holder", KeyType.P256);
-        using var cts = new CancellationTokenSource();
-
-        var waiterFault = CallWhileAnotherCallHoldsTheLock(
-            store, crypto, holder,
-            ct => store.SignBbsAsync(
-                new KeyBbsSignRequest("missing", NewInstanceId(), KeyStoreAlgorithms.BbsBls12381Sha256,
-                    ["message"u8.ToArray()], "header"u8.ToArray()), ct),
-            cts);
-
-        waiterFault.Should().BeOfType<OperationCanceledException>()
-            .Which.CancellationToken.Should().Be(cts.Token, "the waiter's own token was cancelled while it waited");
-    }
-
     // ------------------------------------------------------------ an already-cancelled call does not queue for the lock
 
     /// <summary>
@@ -846,32 +695,6 @@ public class PreCancelledTokenTests
         fixture.Crypto.SignCalls.Should().Be(1, "only the call holding the lock reached the signing provider");
         fixture.Crypto.AgreeCalls.Should().Be(0, "the cancelled call did not reach the agreement provider");
         fixture.Generator.GenerateCalls.Should().Be(generated, "the cancelled call generated nothing");
-    }
-
-    [Fact]
-    [Trait("Category", "NativeFFI")]
-    public async Task SignBbsAsync_PreCancelled_ReturnsWhileAnotherCallHoldsTheLock()
-    {
-        var crypto = new HostileCryptoProvider();
-        var bbs = new HostileBbsProvider();
-        using var backend = new InMemoryKeyStoreBackend();
-        using var store = CapableStoreTestSupport.NewStore(backend, "ns", crypto, bbs);
-        var holder = await store.SeedAsync("holder", KeyType.P256);
-        var (alias, instanceId) = await store.SeedAsync("bbs", KeyType.Bls12381G2);
-        using var cts = new CancellationTokenSource();
-        await cts.CancelAsync();
-
-        var (finishedWhileHeld, waiterFault) = CallWhileTheLockIsHeld(
-            store, crypto, holder,
-            () => store.SignBbsAsync(
-                new KeyBbsSignRequest(alias, instanceId, KeyStoreAlgorithms.BbsBls12381Sha256,
-                    ["message"u8.ToArray()], "header"u8.ToArray()), cts.Token));
-
-        finishedWhileHeld.Should().BeTrue(
-            "an already-cancelled call is refused before it takes the lock, so it does not queue behind the holder");
-        waiterFault.Should().BeOfType<OperationCanceledException>()
-            .Which.CancellationToken.Should().Be(cts.Token, "the waiter's own token was already cancelled");
-        bbs.SignCalls.Should().Be(0, "the cancelled call did not reach the BBS provider");
     }
 
     // ------------------------------------------------------------ KeyPairSigner
@@ -1106,7 +929,6 @@ public class PreCancelledTokenTests
     }
 
     private const string SignRequest = "SignAsync(KeySignRequest)";
-    private const string SignBbsRequest = "SignBbsAsync(KeyBbsSignRequest)";
     private const string AgreeRequest = "DeriveSharedSecretAsync(KeyAgreementRequest)";
     private const string GetInfoByAlias = "GetInfoAsync(alias)";
     private const string GetInfoByInstance = "GetInfoAsync(alias, instanceId)";
@@ -1122,18 +944,13 @@ public class PreCancelledTokenTests
 
     /// <summary>
     /// Calls <paramref name="member"/> with arguments that are otherwise valid, against the keys in
-    /// <paramref name="seeded"/>. The BBS request names an alias nothing seeded, because generating
-    /// a BLS key needs the native library and every caller of this case fails before the key
-    /// lookup. The mutations use <paramref name="seeded"/>'s operation ids, so a test can check
-    /// that a refused one left no receipt.
+    /// <paramref name="seeded"/>. The mutations use <paramref name="seeded"/>'s operation ids, so a
+    /// test can check that a refused one left no receipt.
     /// </summary>
     private static Task Call(CapableInMemoryKeyStore store, string member, Seeded seeded, CancellationToken ct) => member switch
     {
         SignRequest => store.SignAsync(
             new KeySignRequest(seeded.Ed25519.Alias, seeded.Ed25519.InstanceId, KeyStoreAlgorithms.Ed25519, Payload), ct),
-        SignBbsRequest => store.SignBbsAsync(
-            new KeyBbsSignRequest("bbs", NewInstanceId(), KeyStoreAlgorithms.BbsBls12381Sha256,
-                [Payload], "header"u8.ToArray()), ct),
         AgreeRequest => store.DeriveSharedSecretAsync(
             new KeyAgreementRequest(seeded.X25519.Alias, seeded.X25519.InstanceId, KeyStoreAlgorithms.EcdhX25519,
                 seeded.PeerPublicKey), ct),
@@ -1177,9 +994,6 @@ public class PreCancelledTokenTests
         CreateSignerRequest => store.CreateSignerAsync(alias, NewInstanceId(), KeyStoreAlgorithms.Ed25519, ct),
         AgreeRequest => store.DeriveSharedSecretAsync(
             new KeyAgreementRequest(alias, NewInstanceId(), KeyStoreAlgorithms.EcdhX25519, new byte[32]), ct),
-        SignBbsRequest => store.SignBbsAsync(
-            new KeyBbsSignRequest(alias, NewInstanceId(), KeyStoreAlgorithms.BbsBls12381Sha256,
-                [Payload], "header"u8.ToArray()), ct),
         _ => throw new ArgumentOutOfRangeException(nameof(member), member, "Not an alias-taking member this suite calls."),
     };
 

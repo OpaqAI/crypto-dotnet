@@ -16,7 +16,6 @@ namespace NetCrypto.Tests.NonFunctional;
 /// over every member and over three values outside the enum, and reports every one that disagrees
 /// in one run. A member appended to the enum without an expectation row here fails it, listing
 /// what each of them did with the new member.
-/// None of it needs the zkryptium native library: nothing here signs or verifies BBS.
 /// </summary>
 public class KeyTypeDispatchTests
 {
@@ -84,8 +83,6 @@ public class KeyTypeDispatchTests
         KeyType.P384 => new(49, 48, 48, Multicodec.P384Pub, CanSign: true, SharedSecretLength: 48),
         KeyType.P521 => new(67, 66, 66, Multicodec.P521Pub, CanSign: true, SharedSecretLength: 66),
         KeyType.Secp256k1 => new(33, 32, 32, Multicodec.Secp256k1Pub, CanSign: true, SharedSecretLength: null),
-        KeyType.Bls12381G1 => new(48, 32, null, Multicodec.Bls12381G1Pub, CanSign: true, SharedSecretLength: null),
-        KeyType.Bls12381G2 => new(96, 32, null, Multicodec.Bls12381G2Pub, CanSign: true, SharedSecretLength: null),
         _ => null,
     };
 
@@ -878,9 +875,6 @@ public class KeyTypeDispatchTests
     {
         CapableInMemoryKeyStore.CapabilityBoundOf(KeyStoreOperation.Sign).Should().Be(CapableInMemoryKeyStore.MaxSignInputBytes);
         CapableInMemoryKeyStore.CapabilityBoundOf(KeyStoreOperation.KeyAgreement).Should().Be(CapableInMemoryKeyStore.MaxAgreementInputBytes);
-        CapableInMemoryKeyStore.CapabilityBoundOf(KeyStoreOperation.BbsSign).Should().Be(CapableInMemoryKeyStore.MaxBbsInputBytes);
-        CapableInMemoryKeyStore.CapabilityBoundOf(KeyStoreOperation.BbsBlindSign).Should().Be(CapableInMemoryKeyStore.MaxBbsInputBytes);
-        CapableInMemoryKeyStore.CapabilityBoundOf(KeyStoreOperation.BbsPseudonymSign).Should().Be(CapableInMemoryKeyStore.MaxBbsInputBytes);
 
         using var store = CapableStoreTestSupport.NewStore();
         var capabilities = (await store.GetCapabilitiesAsync()).Capabilities;
@@ -938,134 +932,16 @@ public class KeyTypeDispatchTests
             .And.EndWith($", Alias = a, KeyType = {keyType} }}");
     }
 
-    public static TheoryData<BbsPseudonymProfile> ProfilesOutsideTheEnum()
-    {
-        var largest = Enum.GetValues<BbsPseudonymProfile>().Max(profile => (byte)profile);
-        BbsPseudonymProfile[] values = [(BbsPseudonymProfile)(largest + 1), (BbsPseudonymProfile)99, (BbsPseudonymProfile)byte.MaxValue];
-        values.Should().OnlyContain(value => !Enum.IsDefined(value));
-        return new(values);
-    }
-
-    // Shared arrays: a ReadOnlyMemory<byte> field compares by array identity, so two requests are
-    // equal only when they hold the same arrays.
-    private static readonly byte[] PseudonymHeader = "header"u8.ToArray();
-    private static readonly byte[] PseudonymCommitment = new byte[144];
-    private static readonly byte[] PseudonymEntropy = new byte[32];
-    private static readonly IReadOnlyList<ReadOnlyMemory<byte>> PseudonymMessages = [];
-
-    private static KeyBbsPseudonymSignRequest PseudonymRequest(BbsPseudonymProfile profile) =>
-        new("issuer", new KeyInstanceId("instance"), KeyStoreAlgorithms.BbsPseudonymBls12381Sha256, PseudonymMessages,
-            PseudonymHeader, profile, PseudonymCommitment, PseudonymEntropy);
-
-    [Theory]
-    [MemberData(nameof(ProfilesOutsideTheEnum))]
-    public void KeyBbsPseudonymSignRequest_RefusesAProfileOutsideTheEnum_OnEveryPath(BbsPseudonymProfile profile)
-    {
-        var source = PseudonymRequest(BbsPseudonymProfile.Pseudonym);
-
-        Refused(() => PseudonymRequest(profile));
-        Refused(() => PseudonymRequest(BbsPseudonymProfile.Pseudonym) with { Profile = profile });
-        Refused(() => new KeyBbsPseudonymSignRequest("issuer", new KeyInstanceId("instance"),
-            KeyStoreAlgorithms.BbsPseudonymBls12381Sha256, PseudonymMessages, PseudonymHeader,
-            BbsPseudonymProfile.Pseudonym, PseudonymCommitment, PseudonymEntropy) { Profile = profile });
-        Refused(() => source with { Profile = profile });
-        Refused(() => source with { Alias = "other", Profile = profile });
-        Refused(() => (source with { Alias = "other" }) with { Profile = profile });
-
-        // A refused with leaves the source as it was.
-        source.Profile.Should().Be(BbsPseudonymProfile.Pseudonym);
-        source.Should().Be(PseudonymRequest(BbsPseudonymProfile.Pseudonym));
-
-        void Refused(Func<KeyBbsPseudonymSignRequest> build) =>
-            FluentActions.Invoking(build).Should().ThrowExactly<ArgumentException>().WithParameterName("Profile")
-                .Which.Message.Should().Be($"Profile {(int)profile} is not a defined BbsPseudonymProfile. (Parameter 'Profile')");
-    }
-
-    [Theory]
-    [InlineData(BbsPseudonymProfile.Pseudonym)]
-    [InlineData(BbsPseudonymProfile.HolderBindingPseudonym)]
-    public void KeyBbsPseudonymSignRequest_AMember_RoundTripsThroughDeconstructionAndEquality(BbsPseudonymProfile profile)
-    {
-        var request = PseudonymRequest(profile);
-
-        var (alias, instanceId, algorithm, deconstructedMessages, header, deconstructedProfile, commitment, entropy) = request;
-        deconstructedProfile.Should().Be(profile);
-
-        var rebuilt = new KeyBbsPseudonymSignRequest(
-            alias, instanceId, algorithm, deconstructedMessages, header, deconstructedProfile, commitment, entropy);
-        rebuilt.Should().Be(request);
-        rebuilt.GetHashCode().Should().Be(request.GetHashCode());
-        (request with { Profile = profile }).Should().Be(request);
-
-        var other = profile == BbsPseudonymProfile.Pseudonym ? BbsPseudonymProfile.HolderBindingPseudonym : BbsPseudonymProfile.Pseudonym;
-        var changed = request with { Profile = other };
-        changed.Profile.Should().Be(other);
-        changed.Should().NotBe(request, "the profile takes part in equality");
-
-        // In its positional place, between Header and CommitmentWithProof. The whole text is pinned
-        // by KeyBbsPseudonymSignRequest_ToStringAndJson_KeepThePositionalMemberOrder.
-        request.ToString().Should().Contain(
-            $", Header = System.ReadOnlyMemory<Byte>[6], Profile = {profile}, CommitmentWithProof = System.ReadOnlyMemory<Byte>[144], ");
-    }
-
     // ------------------------------------------------------------------ request records keep their member order
 
-    // Declaring a positional member in a record's body (Profile, KeyType, so that its init accessor
+    // Declaring a positional member in a record's body (KeyType, so that its init accessor
     // validates) places it after the compiler's synthesized members unless every member after it is
     // declared there too. ToString, equality, reflection and serializers all follow that order. The
-    // expected strings are what 12a6535, before #78 declared either member in a body, produces for
+    // expected strings are what 12a6535, before #78 declared the member in a body, produces for
     // these inputs.
-
-    // Fixed inputs, so the text is deterministic, and shared arrays, so a request rebuilt over them
-    // equals the original.
-    private static readonly ReadOnlyMemory<byte>[] PinnedMessages = ["m1"u8.ToArray(), "m2"u8.ToArray()];
-    private static readonly byte[] PinnedHeader = "hdr"u8.ToArray();
-    private static readonly byte[] PinnedCommitment = [0x01, 0x02, 0x03];
-    private static readonly byte[] PinnedEntropy = [0xFE, 0xFF];
-
-    private static KeyBbsPseudonymSignRequest PinnedPseudonymRequest(BbsPseudonymProfile profile) =>
-        new("issuer", new KeyInstanceId("instance"), KeyStoreAlgorithms.BbsPseudonymBls12381Sha256, PinnedMessages,
-            PinnedHeader, profile, PinnedCommitment, PinnedEntropy);
 
     private static IEnumerable<string> PositionalParameterNames<T>() =>
         typeof(T).GetConstructors().Single().GetParameters().Select(parameter => parameter.Name!);
-
-    [Theory]
-    [InlineData(BbsPseudonymProfile.Pseudonym,
-        "KeyBbsPseudonymSignRequest { Alias = issuer, InstanceId = instance, Algorithm = bbs-nym-bls12381-sha256-draft05, Messages = System.ReadOnlyMemory`1[System.Byte][], Header = System.ReadOnlyMemory<Byte>[3], Profile = Pseudonym, CommitmentWithProof = System.ReadOnlyMemory<Byte>[3], IssuerEntropy = System.ReadOnlyMemory<Byte>[2] }",
-        """{"Alias":"issuer","InstanceId":{"Value":"instance"},"Algorithm":{"Value":"bbs-nym-bls12381-sha256-draft05"},"Messages":["bTE=","bTI="],"Header":"aGRy","Profile":0,"CommitmentWithProof":"AQID","IssuerEntropy":"/v8="}""")]
-    [InlineData(BbsPseudonymProfile.HolderBindingPseudonym,
-        "KeyBbsPseudonymSignRequest { Alias = issuer, InstanceId = instance, Algorithm = bbs-nym-bls12381-sha256-draft05, Messages = System.ReadOnlyMemory`1[System.Byte][], Header = System.ReadOnlyMemory<Byte>[3], Profile = HolderBindingPseudonym, CommitmentWithProof = System.ReadOnlyMemory<Byte>[3], IssuerEntropy = System.ReadOnlyMemory<Byte>[2] }",
-        """{"Alias":"issuer","InstanceId":{"Value":"instance"},"Algorithm":{"Value":"bbs-nym-bls12381-sha256-draft05"},"Messages":["bTE=","bTI="],"Header":"aGRy","Profile":1,"CommitmentWithProof":"AQID","IssuerEntropy":"/v8="}""")]
-    public void KeyBbsPseudonymSignRequest_ToStringAndJson_KeepThePositionalMemberOrder(
-        BbsPseudonymProfile profile, string expectedText, string expectedJson)
-    {
-        var request = PinnedPseudonymRequest(profile);
-
-        request.ToString().Should().Be(expectedText);
-        JsonSerializer.Serialize(request).Should().Be(expectedJson);
-        typeof(KeyBbsPseudonymSignRequest).GetProperties().Select(property => property.Name)
-            .Should().Equal(PositionalParameterNames<KeyBbsPseudonymSignRequest>());
-
-        // Deserialized through the constructor, so the profile passes its accessor.
-        var restored = JsonSerializer.Deserialize<KeyBbsPseudonymSignRequest>(expectedJson)!;
-        restored.Alias.Should().Be("issuer");
-        restored.InstanceId.Should().Be(new KeyInstanceId("instance"));
-        restored.Algorithm.Should().Be(KeyStoreAlgorithms.BbsPseudonymBls12381Sha256);
-        restored.Messages.Select(message => message.ToArray()).Should().BeEquivalentTo(
-            PinnedMessages.Select(message => message.ToArray()), options => options.WithStrictOrdering());
-        restored.Header.ToArray().Should().Equal(PinnedHeader);
-        restored.Profile.Should().Be(profile);
-        restored.CommitmentWithProof.ToArray().Should().Equal(PinnedCommitment);
-        restored.IssuerEntropy.ToArray().Should().Equal(PinnedEntropy);
-        JsonSerializer.Serialize(restored).Should().Be(expectedJson);
-
-        // Rebuilt over the original arrays, it equals the original: equality sees every field.
-        (restored with
-        {
-            Messages = PinnedMessages, Header = PinnedHeader, CommitmentWithProof = PinnedCommitment, IssuerEntropy = PinnedEntropy,
-        }).Should().Be(request);
-    }
 
     [Fact]
     public void KeyGenerateRequest_ToStringAndJson_KeepThePositionalMemberOrder()
@@ -1083,7 +959,7 @@ public class KeyTypeDispatchTests
 
     // ------------------------------------------------------------------ deserializing a value outside the enum
 
-    // System.Text.Json builds both records through their constructor, so a value outside the enum in
+    // System.Text.Json builds the record through its constructor, so a value outside the enum in
     // the JSON throws the record's ArgumentException from Deserialize, not a JsonException. Each JSON
     // is a valid request's, serialized with the default options, with only the enum value replaced,
     // so every other member is valid (L52).
@@ -1109,37 +985,6 @@ public class KeyTypeDispatchTests
         // with U+2212 MINUS SIGN, which is not JSON, and Deserialize would throw before the record runs.
         string WithKeyType(int value) => Replaced(
             json, $"\"KeyType\":{JsonSerializer.Serialize((int)KeyType.P256)}}}", $"\"KeyType\":{JsonSerializer.Serialize(value)}}}");
-    }
-
-    [Theory]
-    [MemberData(nameof(ProfilesOutsideTheEnum))]
-    public void KeyBbsPseudonymSignRequest_DeserializingAProfileOutsideTheEnum_ThrowsTheRecordsArgumentException(BbsPseudonymProfile profile)
-    {
-        var json = JsonSerializer.Serialize(PinnedPseudonymRequest(BbsPseudonymProfile.Pseudonym));
-
-        // Controls: the JSON as serialized, and with the profile replaced by the other member. Rebuilt
-        // over the original arrays, each equals the request it was serialized from or replaced into.
-        foreach (var (member, controlJson) in new[]
-                 {
-                     (BbsPseudonymProfile.Pseudonym, json),
-                     (BbsPseudonymProfile.HolderBindingPseudonym, WithProfile((int)BbsPseudonymProfile.HolderBindingPseudonym)),
-                 })
-        {
-            var restored = JsonSerializer.Deserialize<KeyBbsPseudonymSignRequest>(controlJson)!;
-            (restored with
-            {
-                Messages = PinnedMessages, Header = PinnedHeader, CommitmentWithProof = PinnedCommitment, IssuerEntropy = PinnedEntropy,
-            }).Should().Be(PinnedPseudonymRequest(member));
-        }
-
-        var thrown = FluentActions.Invoking(() => JsonSerializer.Deserialize<KeyBbsPseudonymSignRequest>(WithProfile((int)profile)))
-            .Should().ThrowExactly<ArgumentException>().WithParameterName("Profile").Which;
-        thrown.Message.Should().Be($"Profile {(int)profile} is not a defined BbsPseudonymProfile. (Parameter 'Profile')");
-        thrown.InnerException.Should().BeNull("the record's exception reaches the caller unwrapped");
-
-        // Each number is written as its JSON token, not in the current culture (see WithKeyType).
-        string WithProfile(int value) => Replaced(
-            json, $"\"Profile\":{JsonSerializer.Serialize((int)BbsPseudonymProfile.Pseudonym)},", $"\"Profile\":{JsonSerializer.Serialize(value)},");
     }
 
     // The JSON with its one occurrence of a member replaced.

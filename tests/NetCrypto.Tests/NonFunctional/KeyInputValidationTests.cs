@@ -4,10 +4,10 @@ namespace NetCrypto.Tests.NonFunctional;
 
 /// <summary>
 /// Locks in the malformed-key-input hardening (security review, preview.3): every byte-oriented
-/// key/scalar entry point that hands raw bytes to a cryptographic backend (NSec, Nethermind BLS,
+/// key/scalar entry point that hands raw bytes to a cryptographic backend (NSec, NBitcoin,
 /// or the platform EC import) MUST reject a wrong-length input with a <em>parameter-named</em>
-/// <see cref="ArgumentException"/> — not a leaked <c>System.FormatException</c>,
-/// <c>Nethermind.Crypto.Bls+BlsException</c>, or platform <c>CryptographicException</c>. The
+/// <see cref="ArgumentException"/> — not a leaked <c>System.FormatException</c> or platform
+/// <c>CryptographicException</c>. The
 /// <see cref="InputValidationFuzzTests"/> fuzz-lite suite proves the broad contract (only contract
 /// exceptions, ever); this suite pins the stronger, specific guarantee the review demanded.
 /// </summary>
@@ -82,43 +82,6 @@ public class KeyInputValidationTests
         act.Should().Throw<ArgumentException>().WithParameterName("privateKey");
     }
 
-    // ── BLS12-381 ──
-
-    [Theory]
-    [InlineData(KeyType.Bls12381G1)]
-    [InlineData(KeyType.Bls12381G2)]
-    public void Sign_Bls_WrongLengthPrivateKey_ThrowsArgumentExceptionWithParameterName(KeyType keyType)
-    {
-        foreach (var length in new[] { 0, 1, 31, 33, 10_000 })
-        {
-            var act = () => Provider.Sign(keyType, new byte[length], [1, 2, 3]);
-            act.Should().Throw<ArgumentException>().WithParameterName("privateKey");
-        }
-    }
-
-    [Theory]
-    [InlineData(KeyType.Bls12381G1)]
-    [InlineData(KeyType.Bls12381G2)]
-    public void FromPrivateKey_Bls_WrongLength_ThrowsArgumentExceptionWithParameterName(KeyType keyType)
-    {
-        foreach (var length in new[] { 0, 1, 31, 33, 10_000 })
-        {
-            var act = () => Generator.FromPrivateKey(keyType, new byte[length]);
-            act.Should().Throw<ArgumentException>().WithParameterName("privateKey");
-        }
-    }
-
-    [Theory]
-    [InlineData(KeyType.Bls12381G1)]
-    [InlineData(KeyType.Bls12381G2)]
-    public void Sign_Bls_ZeroScalar_ThrowsArgumentExceptionNotBlsException(KeyType keyType)
-    {
-        // A correctly-sized but invalid (all-zero) scalar must still be an ArgumentException,
-        // not a leaked Nethermind BlsException.
-        var act = () => Provider.Sign(keyType, new byte[32], [1, 2, 3]);
-        act.Should().Throw<ArgumentException>().WithParameterName("privateKey");
-    }
-
     // ── NIST EC private keys (P-256 / P-384 / P-521) ──
 
     [Theory]
@@ -187,7 +150,7 @@ public class KeyInputValidationTests
     // A correctly-sized but out-of-range NIST scalar (D = 0, or D >= the curve order n — here the
     // all-0xFF maximum) is not a valid private key. It must surface as a parameter-named
     // ArgumentException, not the opaque platform CryptographicException ImportParameters would
-    // otherwise raise — matching the BLS/secp256k1 invalid-scalar behaviour.
+    // otherwise raise — matching the secp256k1 invalid-scalar behaviour.
     [Theory]
     [InlineData(KeyType.P256, 32)]
     [InlineData(KeyType.P384, 48)]
@@ -298,8 +261,6 @@ public class KeyInputValidationTests
     [InlineData(KeyType.P384)]
     [InlineData(KeyType.P521)]
     [InlineData(KeyType.Secp256k1)]
-    [InlineData(KeyType.Bls12381G1)]
-    [InlineData(KeyType.Bls12381G2)]
     public void FromPrivateKey_ValidGeneratedKey_StillRoundTrips(KeyType keyType)
     {
         var generated = Generator.Generate(keyType);

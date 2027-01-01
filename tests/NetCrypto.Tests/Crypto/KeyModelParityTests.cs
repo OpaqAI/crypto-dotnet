@@ -48,12 +48,6 @@ public class KeyModelParityTests
     [InlineData(KeyType.Secp256k1, 32,
         "0284BF7562262BBD6940085748F3BE6AFA52AE317155181ECE31B66351CCFFA4B0",
         "zQ3shWLyu8mc4GLnyzrxvWj9kJPijwGbjdrr3pZ8hacUYxawh")]
-    [InlineData(KeyType.Bls12381G1, 32,
-        "96A20BB9485FF6D8950955A629E8043A43775968AC133EB7B19C5F0389A2253676ABDD6C86C7B68D38A1B7F6AF8650E7",
-        "z3tEFRqdN18CK1YLvPtiJhLMx27hC2hAsby95eo5Lo2TP9DdiTAsmRxTXH9PKRTo1du57U")]
-    [InlineData(KeyType.Bls12381G2, 32,
-        "8107AAD1D722B74D1955F000F764B907AEBC9FD0003CDC0DB16CE57028E0417257ABC93CDBD29BBEAE81D85C29DF2C4200C75B6ACD7E2AD2ED48092947C7659D3FD7C5DAE9340F1ED804B73417AAAF06F6BF985C8FF49C103482B606BF57042F",
-        "zUC71HWXKCaok2SPibjvT65oPv5wq1VRbLfnBUHEURqMPDcYWEs1xPKCAjRsJr5YdJ1S2vbRZKmmBJpE8v2sijqpoENLPUKgATAXtkohkpTxmcF4SW6vhiuQj7Ke9xP8yYKDbVp")]
     public void FromPrivateKey_DeterministicKey_MatchesNetDidGoldenValues(
         KeyType keyType, int privateKeyLength, string expectedPublicKeyHex, string expectedMultibase)
     {
@@ -130,10 +124,10 @@ public class KeyModelParityTests
     // --- (b) Multicodec round-trip (FR-1 AC) ---
 
     [Fact]
-    public void GetMulticodec_FromMulticodec_IsIdentityForAllEightKeyTypes()
+    public void GetMulticodec_FromMulticodec_IsIdentityForEveryKeyType()
     {
         var allKeyTypes = Enum.GetValues<KeyType>();
-        allKeyTypes.Should().HaveCount(8);
+        allKeyTypes.Should().HaveCount(6);
 
         foreach (var keyType in allKeyTypes)
         {
@@ -150,7 +144,6 @@ public class KeyModelParityTests
     }
 
     // --- (c) Generate → sign/verify round-trip per key type (FR-6 AC) ---
-    // BLS12-381 G1/G2 use the BLS path of ICryptoProvider.Sign/Verify;
     // X25519 is not a signing type and is covered by the key-agreement test below
     // (mirrors net-did's KeyAgreement_X25519_ProducesSharedSecret).
 
@@ -160,8 +153,6 @@ public class KeyModelParityTests
     [InlineData(KeyType.P384)]
     [InlineData(KeyType.P521)]
     [InlineData(KeyType.Secp256k1)]
-    [InlineData(KeyType.Bls12381G1)]
-    [InlineData(KeyType.Bls12381G2)]
     public void Generate_SigningKeyType_SignVerifyRoundTripSucceeds(KeyType keyType)
     {
         var keyPair = _generator.Generate(keyType);

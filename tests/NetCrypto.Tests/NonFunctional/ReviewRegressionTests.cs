@@ -8,10 +8,8 @@ namespace NetCrypto.Tests.NonFunctional;
 
 /// <summary>
 /// Regression tests for the confirmed findings of the adversarial reviews (2026-06-10 and the
-/// follow-up security review 2026-06-11). Each guards a specific NFR-3 / FR-5 / contract defect
-/// that a review reproduced. The null-guard and length-guard tests need no native library (they
-/// fail fast before any crypto work), so they run on every CI leg; tests that exercise the BBS
-/// FFI carry the NativeFFI trait.
+/// follow-up security review 2026-06-11). Each guards a specific NFR-3 or contract defect
+/// that a review reproduced. The finding numbers are the reviews' own.
 /// </summary>
 public class ReviewRegressionTests
 {
@@ -42,79 +40,6 @@ public class ReviewRegressionTests
     {
         var act = () => KeyGen.FromPrivateKey(KeyType.Secp256k1, new byte[length]);
         act.Should().Throw<ArgumentException>().WithParameterName("privateKey");
-    }
-
-    // ── Finding #2 — BBS ops formerly threw NullReferenceException on null message/index lists ──
-
-    [Fact]
-    public void BbsSign_NullMessages_ThrowsArgumentNullException()
-    {
-        var bbs = new DefaultBbsCryptoProvider();
-        var act = () => bbs.Sign(new byte[32], null!);
-        act.Should().Throw<ArgumentNullException>().WithParameterName("messages");
-    }
-
-    [Fact]
-    public void BbsVerify_NullMessages_ThrowsArgumentNullException()
-    {
-        var bbs = new DefaultBbsCryptoProvider();
-        var act = () => bbs.Verify(new byte[96], new byte[80], null!);
-        act.Should().Throw<ArgumentNullException>().WithParameterName("messages");
-    }
-
-    [Fact]
-    public void BbsDeriveProof_NullArguments_ThrowArgumentNullException()
-    {
-        var bbs = new DefaultBbsCryptoProvider();
-        ((Action)(() => bbs.DeriveProof(new byte[96], null!, [[1]], [0], default)))
-            .Should().Throw<ArgumentNullException>().WithParameterName("signature");
-        ((Action)(() => bbs.DeriveProof(new byte[96], new byte[80], null!, [0], default)))
-            .Should().Throw<ArgumentNullException>().WithParameterName("messages");
-        ((Action)(() => bbs.DeriveProof(new byte[96], new byte[80], [[1]], null!, default)))
-            .Should().Throw<ArgumentNullException>().WithParameterName("revealedIndices");
-    }
-
-    [Fact]
-    public void BbsVerifyProof_NullArguments_ThrowArgumentNullException()
-    {
-        var bbs = new DefaultBbsCryptoProvider();
-        ((Action)(() => bbs.VerifyProof(new byte[96], null!, [[1]], [0], default)))
-            .Should().Throw<ArgumentNullException>().WithParameterName("proof");
-        ((Action)(() => bbs.VerifyProof(new byte[96], new byte[100], null!, [0], default)))
-            .Should().Throw<ArgumentNullException>().WithParameterName("revealedMessages");
-        ((Action)(() => bbs.VerifyProof(new byte[96], new byte[100], [[1]], null!, default)))
-            .Should().Throw<ArgumentNullException>().WithParameterName("revealedIndices");
-    }
-
-    // ── Finding #3 — DeriveProof under-allocated the proof buffer for >= 8 undisclosed messages ──
-    // The 512-byte floor masked it for small reveals; large undisclosed counts threw
-    // CryptographicException. Requires the native library, so it carries the NativeFFI trait.
-
-    [Theory]
-    [Trait("Category", "NativeFFI")]
-    [InlineData(12)]   // undisclosed = 11 → true proof size 624 > old 528-byte allocation
-    [InlineData(20)]   // undisclosed = 19
-    [InlineData(40)]   // undisclosed = 39
-    public void BbsDeriveProof_ManyUndisclosedMessages_RoundTrips(int messageCount)
-    {
-        var bbs = new DefaultBbsCryptoProvider();
-        var keyPair = KeyGen.Generate(KeyType.Bls12381G2);
-
-        var messages = new List<byte[]>();
-        for (var i = 0; i < messageCount; i++)
-            messages.Add(System.Text.Encoding.UTF8.GetBytes($"message-{i}"));
-
-        var signature = bbs.Sign(keyPair.PrivateKey, messages);
-        var revealed = new List<int> { 0 }; // reveal one → undisclosed = messageCount - 1
-        var nonce = RandomNumberGenerator.GetBytes(16);
-
-        var proof = bbs.DeriveProof(keyPair.PublicKey, signature, messages, revealed, nonce);
-        proof.Length.Should().Be(272 + 32 * (messageCount - 1),
-            "BBS BLS12-381-SHA-256 proof size is 272 + 32*undisclosed bytes (draft-10)");
-
-        var revealedMessages = new List<byte[]> { messages[0] };
-        bbs.VerifyProof(keyPair.PublicKey, proof, revealedMessages, revealed, nonce)
-            .Should().BeTrue("a proof over many undisclosed messages must verify");
     }
 
     // ── Finding #4 — JwkConverter.ToPublicJwk silently accepted wrong-length EC points ──
@@ -262,38 +187,6 @@ public class ReviewRegressionTests
         act.Should().Throw<ArgumentException>().WithParameterName("ed25519PublicKey");
     }
 
-    // ── DeriveProof formerly passed an out-of-range index straight to the FFI (opaque error) ──
-
-    [Theory]
-    [Trait("Category", "NativeFFI")]
-    [InlineData(-1)]
-    [InlineData(3)]    // == message count
-    [InlineData(99)]
-    public void BbsDeriveProof_RevealedIndexOutOfRange_ThrowsArgumentOutOfRange(int badIndex)
-    {
-        var bbs = new DefaultBbsCryptoProvider();
-        var keyPair = KeyGen.Generate(KeyType.Bls12381G2);
-        List<byte[]> messages = [[1], [2], [3]]; // count = 3
-        var signature = bbs.Sign(keyPair.PrivateKey, messages);
-
-        var act = () => bbs.DeriveProof(keyPair.PublicKey, signature, messages, [badIndex], default);
-        act.Should().Throw<ArgumentOutOfRangeException>().WithParameterName("revealedIndices");
-    }
-
-    // ── DeriveProof checks for adjacent duplicates before calling the native library ──
-
-    [Fact]
-    [Trait("Category", "NativeFFI")]
-    public void BbsDeriveProof_DuplicateRevealedIndex_ThrowsArgumentException()
-    {
-        var bbs = new DefaultBbsCryptoProvider();
-        List<byte[]> messages = [[1], [2], [3]];
-
-        // Validation fires before any FFI call, so dummy key/signature bytes suffice.
-        var act = () => bbs.DeriveProof(new byte[96], new byte[80], messages, [0, 2, 2], default);
-        act.Should().ThrowExactly<ArgumentException>().WithParameterName("revealedIndices");
-    }
-
     // ════════════════ Security review — design changes (maintainer-approved) ════════════════
 
     // ── Key model formerly exposed its internal byte[] by reference (caller could mutate) ──
@@ -372,7 +265,6 @@ public class ReviewRegressionTests
     [InlineData(KeyType.Ed25519, 33)]
     [InlineData(KeyType.P256, 32)]     // missing SEC1 prefix byte
     [InlineData(KeyType.Secp256k1, 0)]
-    [InlineData(KeyType.Bls12381G2, 48)] // G1 length given for a G2 key
     public void FromPublicKey_WrongLength_ThrowsArgumentException(KeyType keyType, int length)
     {
         var act = () => KeyGen.FromPublicKey(keyType, new byte[length]);

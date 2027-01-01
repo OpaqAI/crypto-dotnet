@@ -133,33 +133,21 @@ public class CapableKeyStoreBoundaryTests
     // ------------------------------------------------------------ rule 10 / NFR-6: the boundary
 
     /// <summary>
-    /// A genuine <c>Nethermind.Crypto.Bls.BlsException</c>, raised the way the backend really
-    /// raises it — a hand-rolled stand-in would prove nothing about the real type.
+    /// Stands for an exception type of a vendor SDK: it derives straight from
+    /// <see cref="Exception"/>, so the store cannot know it by any base type it might name.
     /// </summary>
-    private static Exception RealBackendException()
-    {
-        try
-        {
-            new Nethermind.Crypto.Bls.SecretKey().FromBendian(new byte[3]);
-        }
-        catch (Exception ex)
-        {
-            return ex;
-        }
-
-        throw new InvalidOperationException("expected the BLS backend to reject a 3-byte scalar");
-    }
+    private sealed class VendorSdkException() : Exception("vendor SDK failure");
 
     public enum ProviderFailure
     {
-        Bls, MissingLibrary, IndexOutOfRange, NullReference, Format, Overflow, InvalidOperation,
+        VendorSdk, MissingLibrary, IndexOutOfRange, NullReference, Format, Overflow, InvalidOperation,
         UnnamedArgument, PrivateKey, AccessDenied, Throttled, IdempotencyConflict, Unavailable,
-        Unsupported, OutcomeUnknown, ObjectDisposed, Data, PublicKey, Messages, Header, Cryptographic,
+        Unsupported, OutcomeUnknown, ObjectDisposed, Data, PublicKey, Cryptographic,
     }
 
     public static TheoryData<ProviderFailure> BackendFailures() => new()
     {
-        ProviderFailure.Bls,
+        ProviderFailure.VendorSdk,
         ProviderFailure.MissingLibrary,
         ProviderFailure.IndexOutOfRange,
         ProviderFailure.NullReference,
@@ -180,7 +168,7 @@ public class CapableKeyStoreBoundaryTests
 
     private static Exception CreateProviderException(ProviderFailure failure) => failure switch
     {
-        ProviderFailure.Bls => RealBackendException(),
+        ProviderFailure.VendorSdk => new VendorSdkException(),
         ProviderFailure.MissingLibrary => new DllNotFoundException("libnative.so"),
         ProviderFailure.IndexOutOfRange => new IndexOutOfRangeException(),
         ProviderFailure.NullReference => new NullReferenceException(),
@@ -199,8 +187,6 @@ public class CapableKeyStoreBoundaryTests
         ProviderFailure.ObjectDisposed => new ObjectDisposedException("provider resource"),
         ProviderFailure.Data => new ArgumentException("provider rejected signing data", "data"),
         ProviderFailure.PublicKey => new ArgumentException("provider rejected public key", "publicKey"),
-        ProviderFailure.Messages => new ArgumentException("provider rejected messages", "messages"),
-        ProviderFailure.Header => new ArgumentException("provider rejected header", "header"),
         ProviderFailure.Cryptographic => new CryptographicException("provider crypto failure"),
         _ => throw new ArgumentOutOfRangeException(nameof(failure)),
     };
@@ -248,33 +234,6 @@ public class CapableKeyStoreBoundaryTests
         thrown.InnerException.Should().BeSameAs(original);
         thrown.RetryAfter.Should().BeNull();
         crypto.AgreeCalls.Should().Be(1);
-    }
-
-    [Theory]
-    [Trait("Category", "NativeFFI")]
-    [MemberData(nameof(BackendFailures))]
-    [InlineData(ProviderFailure.Data)]
-    [InlineData(ProviderFailure.PublicKey)]
-    [InlineData(ProviderFailure.Messages)]
-    [InlineData(ProviderFailure.Header)]
-    [InlineData(ProviderFailure.Cryptographic)]
-    public async Task ProviderFailuresAreWrappedAsUnavailableDuringBbsSigning(ProviderFailure failure)
-    {
-        var original = CreateProviderException(failure);
-        var bbs = new HostileBbsProvider { BeforeSign = _ => throw original };
-        using var backend = new InMemoryKeyStoreBackend();
-        using var store = CapableStoreTestSupport.NewStore(backend, "ns", bbs: bbs);
-        var (alias, instanceId) = await store.SeedAsync("k", KeyType.Bls12381G2);
-
-        var act = () => store.SignBbsAsync(
-            new KeyBbsSignRequest(alias, instanceId, KeyStoreAlgorithms.BbsBls12381Sha256,
-                ["message"u8.ToArray()], "header"u8.ToArray()));
-
-        var thrown = (await act.Should().ThrowAsync<KeyStoreException>()).Which;
-        thrown.Error.Should().Be(KeyStoreError.Unavailable);
-        thrown.InnerException.Should().BeSameAs(original);
-        thrown.RetryAfter.Should().BeNull();
-        bbs.SignCalls.Should().Be(1);
     }
 
     [Fact]
@@ -358,11 +317,9 @@ public class CapableKeyStoreBoundaryTests
     [InlineData(KeyType.P256, "es256-p1363", 32, byte.MaxValue)]
     [InlineData(KeyType.P384, "es384-p1363", 48, byte.MaxValue)]
     [InlineData(KeyType.Secp256k1, "es256k", 32, byte.MaxValue)]
-    [InlineData(KeyType.Bls12381G1, "bls12381g1-basic", 32, byte.MaxValue)]
     [InlineData(KeyType.P256, "es256-p1363", 32, byte.MinValue)]
     [InlineData(KeyType.P384, "es384-p1363", 48, byte.MinValue)]
     [InlineData(KeyType.Secp256k1, "es256k", 32, byte.MinValue)]
-    [InlineData(KeyType.Bls12381G1, "bls12381g1-basic", 32, byte.MinValue)]
     public async Task OutOfRangeStoredSigningKey_IsUnavailable(
         KeyType keyType, string algorithm, int privateKeyLength, byte fill)
     {
@@ -398,26 +355,6 @@ public class CapableKeyStoreBoundaryTests
         var thrown = (await act.Should().ThrowExactlyAsync<KeyStoreException>()).Which;
         thrown.Error.Should().Be(KeyStoreError.Unavailable);
         thrown.InnerException.Should().BeOfType<ArgumentException>().Which.ParamName.Should().Be("privateKey");
-    }
-
-    [Theory]
-    [Trait("Category", "NativeFFI")]
-    [InlineData(byte.MaxValue)]
-    [InlineData(byte.MinValue)]
-    public async Task OutOfRangeStoredBbsKey_IsUnavailable(byte fill)
-    {
-        using var backend = new InMemoryKeyStoreBackend();
-        using var store = CapableStoreTestSupport.NewStore(backend, Namespace, bbs: CapableStoreTestSupport.BbsProvider);
-        using var valid = CapableStoreTestSupport.KeyGenerator.Generate(KeyType.Bls12381G2);
-        var instanceId = PlantMalformed(backend, valid.KeyType, valid.PublicKey, OutOfRangeScalar(32, fill));
-
-        var act = () => store.SignBbsAsync(new KeyBbsSignRequest(
-            "k", instanceId, KeyStoreAlgorithms.BbsBls12381Sha256, ["message"u8.ToArray()], default));
-
-        var thrown = (await act.Should().ThrowExactlyAsync<KeyStoreException>()).Which;
-        thrown.Error.Should().Be(KeyStoreError.Unavailable);
-        // The provider's own rejection is kept for diagnosis. Its type is not asserted: #47 changes it.
-        thrown.InnerException.Should().NotBeNull();
     }
 
     // All-zero is below every valid scalar range; all-0xFF is above every supported group order.

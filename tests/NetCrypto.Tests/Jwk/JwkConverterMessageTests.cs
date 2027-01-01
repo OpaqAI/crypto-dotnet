@@ -192,32 +192,16 @@ public class JwkConverterMessageTests
     [InlineData(KeyType.P384, "P-384")]
     [InlineData(KeyType.P521, "P-521")]
     [InlineData(KeyType.Secp256k1, "secp256k1")]
-    [InlineData(KeyType.Bls12381G1, "BLS12381G1")]
-    [InlineData(KeyType.Bls12381G2, "BLS12381G2")]
     public void ExtractPublicKey_LaterRefusal_NamesTheSupportedCurveCrvMatched(KeyType keyType, string crv)
     {
-        JsonWebKey jwk;
-        string expected;
-        if (keyType is KeyType.Bls12381G1 or KeyType.Bls12381G2)
-        {
-            // An x one byte short of the compressed encoding (48 or 96 bytes): the length check refuses it
-            // before any point check.
-            var shortX = new byte[keyType == KeyType.Bls12381G1 ? 47 : 95];
-            jwk = new JsonWebKey { Kty = "OKP", Crv = crv, X = Base64UrlEncoder.Encode(shortX) };
-            expected = $"valid {crv} public key";
-        }
-        else
-        {
-            // A JWK ExtractPublicKey accepts, from a fixed scalar 1, 2, …, n of the curve's private-key length
-            // (below each group order), with x emptied: the width check refuses it.
-            var width = keyType switch { KeyType.P384 => 48, KeyType.P521 => 66, _ => 32 };
-            jwk = AcceptedJwk(keyType, Enumerable.Range(1, width).Select(i => (byte)i).ToArray());
-            jwk.Crv.Should().Be(crv, "ToPublicJwk emits this curve name for this key type");
-            jwk.X = "";
-            expected = $"a {crv} coordinate";
-        }
+        // A JWK ExtractPublicKey accepts, from a fixed scalar 1, 2, …, n of the curve's private-key length
+        // (below each group order), with x emptied: the width check refuses it.
+        var width = keyType switch { KeyType.P384 => 48, KeyType.P521 => 66, _ => 32 };
+        var jwk = AcceptedJwk(keyType, Enumerable.Range(1, width).Select(i => (byte)i).ToArray());
+        jwk.Crv.Should().Be(crv, "ToPublicJwk emits this curve name for this key type");
+        jwk.X = "";
 
-        Refusal(jwk).Message.Should().Contain(expected,
+        Refusal(jwk).Message.Should().Contain($"a {crv} coordinate",
             "a later message that names the curve names the supported curve crv matched");
     }
 

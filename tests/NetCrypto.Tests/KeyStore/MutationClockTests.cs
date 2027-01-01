@@ -916,7 +916,7 @@ public class MutationClockTests
 
         private CapableInMemoryKeyStore NewStore() =>
             new(Backend, new KeyStoreNamespaceId(Namespace), Generator, CapableStoreTestSupport.CryptoProvider,
-                bbsProvider: null, timeProvider: Clock)
+                timeProvider: Clock)
             {
                 OwnedCopyCreated = Copies.Record,
             };

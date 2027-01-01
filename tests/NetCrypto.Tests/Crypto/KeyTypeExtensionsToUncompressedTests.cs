@@ -137,8 +137,6 @@ public class KeyTypeExtensionsToUncompressedTests
     [Theory]
     [InlineData(KeyType.Ed25519)]
     [InlineData(KeyType.X25519)]
-    [InlineData(KeyType.Bls12381G1)]
-    [InlineData(KeyType.Bls12381G2)]
     public void ToUncompressed_NonSec1KeyType_ThrowsArgumentException(KeyType keyType)
     {
         var act = () => keyType.ToUncompressed(new byte[33]);

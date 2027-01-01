@@ -162,8 +162,6 @@ public class MultikeyRoundTripTests
         { "P-256, 02 || x = 1 (no point has this x)", Multicodec.P256Pub, [0x02, .. new byte[31], 0x01] },
         { "P-256, 02 || x = 2^256 - 1 (x >= p)", Multicodec.P256Pub, [0x02, .. Enumerable.Repeat((byte)0xFF, 32)] },
         { "secp256k1, 02 || x = 0 (no point has this x)", Multicodec.Secp256k1Pub, [0x02, .. new byte[32]] },
-        { "BLS12-381 G1 identity", Multicodec.Bls12381G1Pub, [0xC0, .. new byte[47]] },
-        { "BLS12-381 G2 identity", Multicodec.Bls12381G2Pub, [0xC0, .. new byte[95]] },
     };
 
     // Multikey checks the codec, the length and the SEC1 prefix, not the point. The docs send a

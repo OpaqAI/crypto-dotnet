@@ -21,9 +21,7 @@ public class JwkAcceptanceTests
         KeyType.P256,
         KeyType.P384,
         KeyType.P521,
-        KeyType.Secp256k1,
-        KeyType.Bls12381G1,
-        KeyType.Bls12381G2
+        KeyType.Secp256k1
     };
 
     // FR-8 AC: round-trip per supported key type — raw public key → ToPublicJwk →
@@ -60,8 +58,6 @@ public class JwkAcceptanceTests
     [InlineData(KeyType.P384, 48)]
     [InlineData(KeyType.P521, 66)]
     [InlineData(KeyType.Secp256k1, 32)]
-    [InlineData(KeyType.Bls12381G1, 32)]
-    [InlineData(KeyType.Bls12381G2, 32)]
     public void ToPrivateJwk_WrongLengthPrivateKey_NamesPrivateKey(KeyType keyType, int width)
     {
         using var golden = GoldenKeyPair(keyType);
@@ -122,9 +118,7 @@ public class JwkAcceptanceTests
     /// <summary>
     /// Golden key pairs captured from net-did @ main (2026-06-10) with deterministic private
     /// keys 0x01..len. Source: tasks/todo20260610T0815.md, "Golden parity values" section.
-    /// Constructed directly (no key generator). Since issue #54, ExtractPublicKey validates the
-    /// BLS12-381 rows' keys with blst (Nethermind.Crypto.Bls's bundled library); the golden keys
-    /// are valid points, so the round-trip is unchanged.
+    /// Constructed directly (no key generator).
     /// </summary>
     private static KeyPair GoldenKeyPair(KeyType keyType) => keyType switch
     {
@@ -146,12 +140,6 @@ public class JwkAcceptanceTests
         KeyType.Secp256k1 => Make(keyType,
             "0102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F20",
             "0284BF7562262BBD6940085748F3BE6AFA52AE317155181ECE31B66351CCFFA4B0"),
-        KeyType.Bls12381G1 => Make(keyType,
-            "0102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F20",
-            "96A20BB9485FF6D8950955A629E8043A43775968AC133EB7B19C5F0389A2253676ABDD6C86C7B68D38A1B7F6AF8650E7"),
-        KeyType.Bls12381G2 => Make(keyType,
-            "0102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F20",
-            "8107AAD1D722B74D1955F000F764B907AEBC9FD0003CDC0DB16CE57028E0417257ABC93CDBD29BBEAE81D85C29DF2C4200C75B6ACD7E2AD2ED48092947C7659D3FD7C5DAE9340F1ED804B73417AAAF06F6BF985C8FF49C103482B606BF57042F"),
         _ => throw new ArgumentOutOfRangeException(nameof(keyType), keyType, "No golden key pair captured for this key type.")
     };
 

@@ -19,8 +19,7 @@ namespace NetCrypto.Tests.NonFunctional;
 /// Every byte-oriented entry point now validates its raw key/scalar inputs up front (see
 /// <see cref="RawKeyGuard"/>), so malformed input always surfaces as a contract exception. There
 /// is intentionally NO "known deviations" allow-list: any non-contract exception (a leaked NSec
-/// <c>FormatException</c>, Nethermind <c>BlsException</c>, platform crypto exception, etc.) is a
-/// real NFR-3 defect that must be fixed in src — never pinned to keep this suite green.
+/// <c>FormatException</c>, a platform crypto exception, etc.) is a real NFR-3 defect that must be fixed in src — never pinned to keep this suite green.
 /// </remarks>
 public class InputValidationFuzzTests
 {

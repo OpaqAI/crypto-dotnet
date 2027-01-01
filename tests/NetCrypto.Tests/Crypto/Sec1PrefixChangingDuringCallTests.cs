@@ -16,8 +16,7 @@ namespace NetCrypto.Tests.Crypto;
 /// compressed grammar, and the secp256k1 paths check and parse one private copy.
 /// </summary>
 /// <remarks>
-/// Each test follows <c>BlsPublicKeyValidationTests.Validator_CallerBufferChangingDuringDecode_…</c>:
-/// a background thread toggles only byte 0 of the caller's array between two values while the call
+/// In each test a background thread toggles only byte 0 of the caller's array between two values while the call
 /// runs in a loop, for at most two seconds, stopping at the first forbidden result. X (and Y) never
 /// change, and the other value is outside the grammar for that length, so each forbidden result
 /// needs a check that saw the valid prefix followed by a decode of the other value. The fixed code

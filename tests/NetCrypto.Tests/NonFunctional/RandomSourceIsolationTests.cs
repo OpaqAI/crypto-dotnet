@@ -81,8 +81,7 @@ public class RandomSourceIsolationTests
         }
 
         // The reference key store, built from the container's services: it generates keys too.
-        using var store = new CapableInMemoryKeyStore(
-            generator, crypto, provider.GetRequiredService<IBbsCryptoProvider>());
+        using var store = new CapableInMemoryKeyStore(generator, crypto);
         foreach (var keyType in Enum.GetValues<KeyType>())
         {
             var first = await store.GenerateAsync(
@@ -98,35 +97,6 @@ public class RandomSourceIsolationTests
 
         hostile.Calls.Should().Be(0,
             "no NetCrypto operation may draw from an injected IRandomSource");
-    }
-
-    [Trait("Category", "NativeFFI")]
-    [Fact]
-    public void BbsSigningAndProofDerivation_WithAHostileSourceRegistered_NeverDrawFromIt()
-    {
-        var hostile = new ConstantSource();
-        var services = new ServiceCollection();
-        services.AddSingleton<IRandomSource>(hostile);
-        services.AddNetCrypto();
-        using var provider = services.BuildServiceProvider();
-        provider.GetRequiredService<IRandomSource>().Should().BeSameAs(hostile);
-
-        var bbs = provider.GetRequiredService<IBbsCryptoProvider>();
-        using var key = provider.GetRequiredService<IKeyGenerator>().Generate(KeyType.Bls12381G2);
-        byte[][] messages = [[1], [2, 2], [3, 3, 3]];
-        byte[] presentationHeader = [9, 9];
-
-        var signature = bbs.Sign(key.PrivateKey, messages);
-        var firstProof = bbs.DeriveProof(key.PublicKey, signature, messages, [0, 2], presentationHeader);
-        var secondProof = bbs.DeriveProof(key.PublicKey, signature, messages, [0, 2], presentationHeader);
-
-        // Proof derivation is randomized inside the native library. Two proofs over the same
-        // inputs being equal would mean that randomness had been replaced by something constant;
-        // honest proofs collide with probability far below 2^-200.
-        firstProof.Should().NotEqual(secondProof);
-        bbs.VerifyProof(key.PublicKey, firstProof, [messages[0], messages[2]], [0, 2], presentationHeader)
-            .Should().BeTrue();
-        hostile.Calls.Should().Be(0, "BBS must not draw from an injected IRandomSource");
     }
 
     // ── Structural ──

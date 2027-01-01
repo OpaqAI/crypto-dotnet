@@ -31,9 +31,7 @@ public class KeyTypeExtensionsPointPredicateTests
     [InlineData(KeyType.P384)]
     [InlineData(KeyType.P521)]
     [InlineData(KeyType.Secp256k1)]
-    [InlineData(KeyType.Bls12381G1)]
-    [InlineData(KeyType.Bls12381G2)]
-    public void IsValidEcPoint_EcAndBlsNull_ReturnsFalse(KeyType keyType)
+    public void IsValidEcPoint_EcNull_ReturnsFalse(KeyType keyType)
         => keyType.IsValidEcPoint(null!).Should().BeFalse();
 
     // -------- SEC1 grammar: compressed or uncompressed, never hybrid (issue #138) --------
