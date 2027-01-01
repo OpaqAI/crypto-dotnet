@@ -337,6 +337,55 @@ decoding them to one canonical form: for an EC key, `NormalizeToCompressed` and 
 `IKeyGenerator.FromPublicKey`, which accepts only a valid compressed point.
 [NFR-3](netcrypto-prd.md#nfr-3--input-validation) has the full list.
 
+## Verifying a release
+
+From 3.0.0 on, each GitHub release has a `SHA512SUMS.txt` with a GitHub build attestation. With it you can
+check that the package nuget.org serves is the one this repository's release workflow built. You need the .NET 10
+SDK and the [GitHub CLI](https://cli.github.com), signed in to any account.
+
+nuget.org adds its signature to the package, so the file's own hash differs from the released one. NuGet's content
+hash leaves that signature out. In an empty folder, save this as `content-hash.cs`:
+
+```csharp
+#:package NuGet.Packaging@8.0.1
+#:package System.Security.Cryptography.Pkcs@10.0.16
+using var package = new NuGet.Packaging.PackageArchiveReader(args[0]);
+Console.Write(package.GetContentHash(CancellationToken.None));
+```
+
+Then run this there in Bash (on Windows, Git Bash), with your version:
+
+```bash
+VERSION=3.0.0
+curl -fsSO "https://api.nuget.org/v3-flatcontainer/netcrypto/$VERSION/netcrypto.$VERSION.nupkg"
+gh release download "v$VERSION" --repo OpaqAI/crypto-dotnet --pattern SHA512SUMS.txt --clobber
+HASH=$(dotnet run content-hash.cs "netcrypto.$VERSION.nupkg" | tail -n 1)
+gh attestation verify SHA512SUMS.txt --repo OpaqAI/crypto-dotnet --digest-alg sha512 \
+  --cert-identity "https://github.com/OpaqAI/crypto-dotnet/.github/workflows/release.yml@refs/tags/v$VERSION" &&
+  grep -Fx "# NuGet contentHash of NetCrypto $VERSION: $HASH" SHA512SUMS.txt
+```
+
+The package matches only if the last command prints that line. Keep `--cert-identity`: without it, `gh` accepts an
+attestation from any workflow on any branch or tag of this repository. To check a `.nupkg` or `.snupkg` from the
+GitHub release, give that file to `gh attestation verify` with the same options.
+
+Check a file you downloaded, as above, and not your NuGet packages folder. By then the package has put its own
+files there. To build with exactly the file you checked, make its folder the package source for NetCrypto, and
+first delete any copy of that version from your packages folder.
+
+What a match means, and what it does not:
+
+- The attestation says that `release.yml`, running at that tag in this repository, built files with these
+  SHA-512 digests. It trusts GitHub, which runs the build and vouches for the workflow's identity, and
+  Sigstore, which issues the certificate and logs the signature.
+- It does not say that the code is free of faults, or that the release was approved: it is made just before
+  the publishing job.
+- It is **not post-quantum**. SHA-512 covers the files, but the attestation itself is an ECDSA P-256 signature
+  over a SHA-256 digest, with ECDSA certificates.
+
+2.0.0 and earlier have no attestation. Their `SHA256SUMS.txt` is unsigned, and its package line is the hash
+before nuget.org signs the file, so it does not match a download from nuget.org.
+
 ## Native code
 
 The NetCrypto package is managed code and ships no native library of its own. Two kinds of native code
@@ -373,9 +422,15 @@ remains.
 [NuGet Trusted Publishing](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing)
 
 Before approving the deployment, verify that the run's head SHA is the intended release commit
-on `main` and that `release-metadata` succeeded. The workflow pushes to NuGet before creating the
-GitHub release and attaching its checksums. If a retry finds an existing GitHub release or draft,
-verify its tag and assets before completing it manually.
+on `main` and that `release-metadata` succeeded. By then the `attest` job has published the
+attestation, and rejecting the deployment does not remove it. The workflow pushes to NuGet before
+creating the GitHub release and attaching its checksums. If the `publish` job fails, retry with
+**Re-run failed jobs**. If nuget.org already has the version, the retry goes on only when NuGet's
+content hash of it is the one in `SHA512SUMS.txt`. Right after a push nuget.org may not serve the
+package yet, and the job stops: wait, then choose **Re-run failed jobs** again. Do not choose
+**Re-run all jobs** once the package is on nuget.org. It packs a different file, so `publish` stops
+before the GitHub release, and you then need a new version. If a retry finds an existing GitHub
+release or draft, verify its tag and assets before completing it manually.
 [GitHub deployment environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
 
 ## Architecture notes

@@ -1268,3 +1268,20 @@ search every document for the same claim before calling it fixed.
 → Rule: extends [[L62]] (enumerate what reaches a sentence) from inputs to implementations. Related:
 [[L59]]. See
 [the review](https://github.com/OpaqAI/crypto-dotnet/pull/157#pullrequestreview-6584674264).
+
+## L66 — A documented warning can be a missing guard
+
+An adversarial round on #86 found that "Re-run all jobs" packs a different file after nuget.org already has
+the first. I wrote a warning in the README and called it documented. PR #159's external review asked for the
+workflow to refuse it, which took a few lines: `--skip-duplicate` was hiding the conflict that shows the
+problem. Writing that guard with the real `dotnet` and a local feed showed two more faults that reading had
+not. After a duplicate, `dotnet` does not send the symbols, so a retry had never been able to upload them. And
+`dotnet package download` does not find an exact prerelease version without `--prerelease`, which a test double
+that accepted any arguments had let through.
+
+When a finding ends in "documented", first ask whether the step can detect the case itself. Look for a flag
+that turns the failure into a success. Run a retry against the real tool, with each answer the service can
+give and with a prerelease version.
+
+→ Rule: none new. Related: [[L64]]. See
+[the review](https://github.com/OpaqAI/crypto-dotnet/pull/159#pullrequestreview-6584745758).
