@@ -149,6 +149,19 @@ public class MlKem1024Tests
     }
 
     [Fact]
+    public void TheBackend_GetsTheCheckedCopyOfTheKey()
+    {
+        // Another thread could change the caller's array between the modulus check and its use.
+        var key = EncapsulationKey.ToArray();
+        var backend = new StubPostQuantumBackend { CallersKey = key };
+
+        new MlKem1024(backend).Encapsulate(key);
+
+        backend.SeenKey.Key.Should().Equal(key);
+        backend.SeenKey.IsCallersMemory.Should().BeFalse();
+    }
+
+    [Fact]
     public void TheCallersArrays_AreLeftAsTheyWere()
     {
         var seed = Seed.ToArray();

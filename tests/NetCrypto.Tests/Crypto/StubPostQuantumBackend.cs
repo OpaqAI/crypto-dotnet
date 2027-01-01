@@ -16,9 +16,17 @@ internal sealed class StubPostQuantumBackend : IPostQuantumBackend
 
     public byte[] DeriveMlKem1024EncapsulationKey(ReadOnlySpan<byte> seed) => Result(MlKem1024.EncapsulationKeySize);
 
+    /// <summary>The encapsulation key the last encapsulation was given, and whether it was this caller's own memory.</summary>
+    public (byte[] Key, bool IsCallersMemory) SeenKey { get; private set; }
+
+    public byte[] CallersKey { get; init; } = [];
+
     public (byte[] Ciphertext, byte[] SharedSecret) EncapsulateMlKem1024(
-        ReadOnlySpan<byte> encapsulationKey, ReadOnlySpan<byte> randomness) =>
-        Encapsulated ?? (Result(MlKem1024.CiphertextSize), Result(MlKem1024.SharedSecretSize));
+        ReadOnlySpan<byte> encapsulationKey, ReadOnlySpan<byte> randomness)
+    {
+        SeenKey = (encapsulationKey.ToArray(), encapsulationKey.Overlaps(CallersKey));
+        return Encapsulated ?? (Result(MlKem1024.CiphertextSize), Result(MlKem1024.SharedSecretSize));
+    }
 
     public byte[] DecapsulateMlKem1024(ReadOnlySpan<byte> seed, ReadOnlySpan<byte> ciphertext) =>
         Result(MlKem1024.SharedSecretSize);
