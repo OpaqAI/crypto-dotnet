@@ -482,14 +482,15 @@ precisely so that it can — but must never reuse one of these for different obs
     needs. The store decides **from the key itself, before it calls its provider**. A
     `CryptographicException` does not say which side is at fault, so once the peer key has passed,
     that exception is a backend failure, `Unavailable`, as it is on a path whose only caller input is
-    opaque bytes (issue #110). A backend that says unambiguously that it refuses a usable key, for
-    example in an encoding it does not support, still gives a parameter fault. A cancellation claim is
-    honored only when the caller's token was actually cancelled.
+    opaque bytes (issue #110). A backend that says unambiguously that it cannot process a usable key,
+    for example in an encoding it does not support, still gives a parameter fault. A policy denial is
+    `AccessDenied`. A cancellation claim is honored only when the caller's token was actually
+    cancelled.
     Callers apply retry policy to the outer error code and retry hint, and treat the inner exception
     as diagnostic only. They stop on `AccessDenied`, wait before they retry on `Throttled`, and
     consider a bounded retry of `Unavailable` for a transient failure. The code does not say whether
-    the failure is transient, and it can be permanent, as an unusable stored key is, so they stop if it
-    repeats. When `RetryAfter` is set, they wait at least that long. On agreement, a backend failure is
+    the failure is transient, and it can be permanent, as an unusable stored key is, so the bound
+    matters. When `RetryAfter` is set, they wait at least that long. On agreement, a backend failure is
     not a verdict on the peer key, so the caller does not reject the peer because of it.
 
 **Integrity obligations the FR-7b gates added** (each is NFR-6 applied to this surface; all four

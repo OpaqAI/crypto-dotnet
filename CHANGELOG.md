@@ -73,7 +73,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `ArgumentException` naming `request`, which told callers to discard a peer key that could be good. If
     you catch `ArgumentException` to detect a provider failure, catch `KeyStoreException` too. From this
     store, `Unavailable` is not a verdict on the peer key, and it can be permanent: consider a bounded retry
-    for a transient failure, and if it repeats, look at the provider and the stored key. Other stores can
+    for a transient failure, and after that look at the provider and the stored key. Other stores can
     also raise `AccessDenied` or `Throttled`, so code that works with any `ICapableKeyStore` branches on
     `Error`.
   - An unusable peer key is `ArgumentException` naming `request`: one with the wrong length or prefix,
