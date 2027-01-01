@@ -37,9 +37,9 @@ cover the other platforms. #163's branch did not move while this was built, so t
 package contents check, the README's hash program, the action pins and the release-script tests pass. The README's new
 example runs as written.
 
-*A problem from #163, fixed here.* The release smoke test makes a key of every type, writes its JWK and signs with it. An
+*A problem from #163, found here.* The release smoke test makes a key of every type, writes its JWK and signs with it. An
 ML-KEM key can do neither, so the 3.0.0 release would have stopped there. No pull request check runs that program. It now
-encapsulates with such a key, and passes against a package built from this branch.
+encapsulates with such a key, and passes against a package built from this branch. The repair was later moved to #163.
 
 *Public vectors.* NIST key generation through the public generator (25 cases), Wycheproof's 241 verification cases, and
 RFC 9964's example: key, JWK and JWS.
@@ -94,3 +94,28 @@ After `fb88911` only documentation, comments and tests changed. The pass did not
 
 Not tested by it: Linux, Windows, x64, and a failing platform random generator. It cited FIPS 204 from memory; I have since
 checked every FIPS 204 section and algorithm number this branch cites against the published standard.
+
+**Update for the first external review, 1 January 2027.** #163 at `c5d59e0`, which has the final #161 (`2ae3c0a`), is merged in.
+
+*Conflicts.* `CHANGELOG.md`, `README.md`, `netcrypto-prd.md` and the XML docs in `IKeyGenerator.cs`. #161's corrected text about
+restoring BouncyCastle replaces the old one, and the README and `FromPublicKey` now warn about the weak keys of both
+algorithms. No statement in `src/` conflicted.
+
+*One test of this branch had to change.* #161 taught the seam test to count `CopyTo` as a copy, and the pinned copy of the ML-DSA
+seed is made with it. The test now expects that one copy. It still requires that the copy is pinned and cleared.
+
+*Which revision the adversarial pass covers.* It attacked `8eee9ef`, then `fb88911`. Both already held #155 and #161's
+`201e40e`. This is everything in `src/` that changed after `fb88911`:
+
+| Commit | What changed in `src/` | Who attacked it |
+|---|---|---|
+| `3616136` | XML docs only | No attack needed |
+| `c5e4f36` (#161) | The backend refuses a result made without asking for the random bytes, signatures included | Attacked on #161 at that commit |
+| `8693bdb` (#161) | A disposed generator does not count as a draw; a secret is cleared when its operation fails | Attacked on #161 at that commit |
+| `c5d59e0` (#163) and the merge | XML docs only | No attack needed |
+
+No pass has attacked the merged revision as a whole. The pull request has the test runs on it.
+
+*The tests of both branches against each other.* After the merge, 15 guards were undone where they meet: the fixed backends and
+shared instances of both algorithms, both checks of the draw, the cleared and the pinned copies, and a refusal of the zero key.
+Each made a test fail.

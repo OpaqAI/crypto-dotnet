@@ -1341,9 +1341,10 @@ a copy where the contract says there is none, and limit a shared check to the ol
 `.github/smoke/Program.cs` makes a key of every `KeyType`, writes its JWK and signs with it. Only `release.yml` runs it.
 `MlKem1024` (#72) has no JWK here and cannot sign, so the program threw, and the first run to show it would have been the
 one for the 3.0.0 tag. Every check on #163 was green. It was found while writing the requirement that describes the smoke
-test for #70, and confirmed by running the program against a packed build.
+test for #70, and confirmed by running the program against a packed build. The repair went into #163, so that each pull
+request leaves the release working by itself.
 
 When you add a member to an enum, search the whole repository for loops over it, `.github/` and `tools/` included:
 `grep -rn "GetValues<KeyType>" --include='*.cs' .`. Then run each program that `release.yml` runs and `build.yml` does not.
 
-→ Rule: none new. (L69 is left free: #161 and #163 both use the number L67.) Related: "The next free number" above.
+→ Rule: none new. Related: [[L68]].
