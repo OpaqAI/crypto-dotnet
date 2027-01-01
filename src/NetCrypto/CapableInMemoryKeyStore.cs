@@ -1293,8 +1293,9 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
     /// <param name="what">What was being attempted, for the message.</param>
     /// <param name="ct">The caller's token, so a cancellation claim can be checked against it.</param>
     /// <param name="callerInputParameterName">
-    /// The provider parameter for a caller input whose rejection can be attributed to the request.
-    /// Use <see langword="null"/> when the store handles all caller argument checks.
+    /// The provider parameter that carries a caller input the provider may still refuse: an
+    /// <see cref="ArgumentException"/> naming it is reported against the request. Use
+    /// <see langword="null"/> when there is none.
     /// </param>
     private byte[] RouteToProvider(
         KeyPair keyPair, KeyStoreOperation operation, Func<ReadOnlySpan<byte>, byte[]> use,
