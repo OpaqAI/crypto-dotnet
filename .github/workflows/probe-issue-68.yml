@@ -1,0 +1,102 @@
+# TEMPORARY, removed in the next commit. Shows on a real runner that the publish job's commands work
+# with no checkout and no setup-dotnet, and that the new artifact actions work together. The token is
+# read-only, there is no OIDC permission, and both commands talk to a mock server on the runner.
+name: probe issue 68
+on:
+  push:
+    branches: [chore/pin-actions-issue-68]
+permissions:
+  contents: read
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - name: Pack
+        run: |
+          set -euo pipefail
+          dotnet pack src/NetCrypto/NetCrypto.csproj --configuration Release -warnaserror -p:NetCryptoVersion=0.0.68 --output artifacts
+          (cd artifacts && sha256sum NetCrypto.0.0.68.nupkg) > artifacts/SHA256SUMS.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: |
+            artifacts/*.nupkg
+            artifacts/*.snupkg
+            artifacts/SHA256SUMS.txt
+          if-no-files-found: error
+  publish-commands:
+    needs: pack
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: artifacts
+      - name: Runner facts
+        run: |
+          set -euxo pipefail
+          ls -A . artifacts
+          if git rev-parse --is-inside-work-tree; then exit 1; fi
+          (cd artifacts && sha256sum --check SHA256SUMS.txt)
+          command -v dotnet; dotnet --version; dotnet --list-sdks
+          gh --version
+          python3 -c 'import sys, yaml; print(sys.version, yaml.__version__, yaml.__file__)'
+      - name: Run the publish commands against mock servers
+        env:
+          GH_TOKEN: not-a-token
+          GH_REPO: example/repo
+          MOCK_TAG: v0.0.68
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/mock.py" <<'PY'
+          import json, socketserver, sys, threading
+          from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+          sock, log = sys.argv[1:3]
+          feed = "http://127.0.0.1:8068"
+          release = {"id": 1, "url": "https://api.github.com/repos/example/repo/releases/1",
+                     "upload_url": "https://uploads.github.com/repos/example/repo/releases/1/assets{?name,label}",
+                     "html_url": "https://github.com/example/repo/releases/tag/v0.0.68", "tag_name": "v0.0.68", "draft": True}
+          class Handler(BaseHTTPRequestHandler):
+              def address_string(self): return "local"
+              def log_message(self, *args): pass
+              def handle_any(self):
+                  size = 0
+                  if "chunked" in (self.headers.get("Transfer-Encoding") or ""):
+                      while (n := int(self.rfile.readline(), 16)):
+                          size += len(self.rfile.read(n)); self.rfile.readline()
+                      self.rfile.readline()
+                  else:
+                      size = len(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+                  with open(log, "a") as out:
+                      out.write(f"{self.command} {self.headers['Host']} {self.path} [{size} bytes]\n")
+                  code, body = 200, release
+                  if self.path == "/v3/index.json":
+                      body = {"version": "3.0.0", "resources": [
+                          {"@id": feed + "/push", "@type": "PackagePublish/2.0.0"},
+                          {"@id": feed + "/symbols", "@type": "SymbolPackagePublish/4.9.0"}]}
+                  elif self.command == "PUT": code = 201
+                  elif self.path == "/graphql": body = {"data": {"repository": {"ref": {"id": "x"}}}}
+                  elif "/releases/tags/" in self.path: code, body = 404, {"message": "Not Found"}
+                  elif "/assets" in self.path: code, body = 201, {"id": 9, "url": "u", "state": "uploaded"}
+                  elif self.command == "POST": code = 201
+                  data = b"" if self.command == "HEAD" else json.dumps(body).encode()
+                  self.send_response(code); self.send_header("Content-Type", "application/json")
+                  self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+              do_GET = do_POST = do_PATCH = do_PUT = do_HEAD = handle_any
+          class UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer): daemon_threads = True
+          threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", 8068), Handler).serve_forever, daemon=True).start()
+          UnixServer(sock, Handler).serve_forever()
+          PY
+          python3 "$RUNNER_TEMP/mock.py" "$RUNNER_TEMP/gh.sock" "$RUNNER_TEMP/mock.log" &
+          for _ in $(seq 20); do curl -fs http://127.0.0.1:8068/v3/index.json > /dev/null && break; sleep 0.5; done
+          dotnet nuget push artifacts/*.nupkg --api-key not-a-key \
+            --source http://127.0.0.1:8068/v3/index.json --allow-insecure-connections --skip-duplicate
+          gh config set http_unix_socket "$RUNNER_TEMP/gh.sock"
+          gh release create "${MOCK_TAG}" --verify-tag \
+            artifacts/SHA256SUMS.txt artifacts/*.nupkg artifacts/*.snupkg \
+            --title "NetCrypto ${MOCK_TAG}" --generate-notes
+          cat "$RUNNER_TEMP/mock.log"
