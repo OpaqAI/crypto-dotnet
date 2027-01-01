@@ -17,7 +17,7 @@ Driving only nulls and zeros certifies almost nothing. Cover all three:
 |---|---|---|
 | **(a) Absent** | Nothing there | `null`, empty span |
 | **(b) Wrong-shape** | Present, obviously wrong size | wrong length, oversized, non-multiple-of-block |
-| **(c) Structurally-valid-but-semantically-wrong** | Passes the cheap checks, breaks the next layer | valid base64 that is not valid base64url; an off-curve point that still parses; a coordinate on-curve by value but left-zero-trimmed in length; a high-S signature; an index past the message count; an oversized length *parameter* |
+| **(c) Structurally-valid-but-semantically-wrong** | Passes the cheap checks, breaks the next layer | valid base64 that is not valid base64url; an off-curve point that still parses; a coordinate on-curve by value but left-zero-trimmed in length; a high-S signature; an oversized length *parameter* |
 
 **Family (c) is where the defects hide** — (a) and (b) fail fast in obvious ways. Every public
 method that parses caller bytes needs at least one family-(c) negative test.
