@@ -564,8 +564,8 @@ release or draft, verify its tag and assets before completing it manually.
   store the *self-description* that makes routing possible; it does not add the routing, and no
   router, profile, or policy machinery ships here.
 - **Post-quantum key memory.** NetCrypto clears its own copies of an ML-KEM or ML-DSA seed. BouncyCastle makes
-  others, among them an expanded private key on every decapsulation and signature, and offers no way to clear
-  them. They stay in memory until the garbage collector reuses it (PRD FR-24 rule 8).
+  others, among them an expanded private key every time a private key is generated, imported or used, and offers
+  no way to clear them. They stay in memory until the garbage collector reuses it (PRD FR-24 rule 8).
 - **Security posture.** None of the wrapped backends is independently audited or
   FIPS-validated; this is documented openly rather than implied otherwise.
 

@@ -593,6 +593,31 @@ public class ZeroizationTests
             "the reader sees calls on a KeyPair");
     }
 
+    [Fact]
+    public void ToPrivateJwk_EncodesTheKey_OnlyAfterEveryCheck()
+    {
+        // Nothing can wipe a string. A pair that ToPrivateJwk refuses must leave none with the key, and nobody
+        // can see such a string from outside, so this reads the order of the calls in the compiled code.
+        const BindingFlags AllDeclared = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance |
+            BindingFlags.Static | BindingFlags.DeclaredOnly;
+        static bool Encodes(RandomSourceWiringTests.Instruction instruction) =>
+            instruction.Member is MethodBase { Name: "Encode" };
+        var encoders = typeof(JwkConverter).GetNestedTypes(AllDeclared).Append(typeof(JwkConverter))
+            .SelectMany(type => type.GetMethods(AllDeclared))
+            .Where(method => method.Name.Contains(nameof(JwkConverter.ToPrivateJwk)))
+            .Select(method => RandomSourceWiringTests.Instructions(method).ToList())
+            .Where(instructions => instructions.Any(Encodes))
+            .ToList();
+
+        var body = encoders.Should().ContainSingle("one place turns the key into a string").Subject;
+        body.Count(Encodes).Should().Be(1);
+        body.Should().NotContain(instruction => instruction.BranchesBackward, "the calls then run in the order read here");
+        var encode = body.FindIndex(Encodes);
+        body.FindIndex(instruction => instruction.Member?.Name == "RequireLength").Should().BeInRange(0, encode - 1);
+        body.FindIndex(instruction => instruction.Member?.Name == "DerivePublicKey").Should().BeInRange(0, encode - 1);
+        body.FindLastIndex(instruction => instruction.OpCode == OpCodes.Throw).Should().BeInRange(0, encode - 1);
+    }
+
     // --- Concurrent borrow vs. dispose (F1 regression) ---
 
     [Fact]

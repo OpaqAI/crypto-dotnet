@@ -1148,7 +1148,7 @@ Migrate `JwkConverter` verbatim (`ToPublicJwk(KeyType, byte[])`, `ToPublicJwk(Ke
   66, and each other supported type requires 32. A wrong length throws
   `ArgumentException(privateKey)` after public conversion succeeds. The private key is read in
   place (FR-18), and encoded only after this check and, for ML-DSA-87, the comparison of the two halves, so a
-  refused pair leaves no string with the key. Source review verifies the order.
+  refused pair leaves no string with the key. A test reads the order from the compiled code.
 - [ ] **On-curve guarantee (invalid-curve defense, RFC 7518 §6.2.2):** `ExtractPublicKey` validates every
   EC point against the stated curve via `EcPointValidator.EnsureOnCurve` **before** returning, throwing
   `CryptographicException` for an off-curve / out-of-range / identity point whose coordinates pass the
@@ -1930,8 +1930,9 @@ FR-20, which runs the vectors on each of the five RIDs.
    in memory, and it offers no way to clear them:** the expanded private key, its copies of an ML-KEM seed
    and of the random bytes, and the secret polynomials and hashes computed on the way. They remain on the
    heap until the garbage collector reuses the memory, and some remain on the stack until it is overwritten.
-   An expanded private key is as good as the seed. Each decapsulation and signature expands the key again and leaves another
-   copy. FR-18's guarantees do not extend to these.
+   An expanded private key is as good as the seed. Generating or importing a key,
+   each decapsulation and signature, and `ToPrivateJwk` of an ML-DSA-87 pair expand the key again, and each leaves
+   at least one more copy. FR-18's guarantees do not extend to these.
 
 **What a consumer gets.** One more assembly of 5.2 MB, which takes a minimal published app from 18.0 MB to
 23.1 MB. Trimming and Native AOT work without new warnings: an app that does not use the seam keeps none of

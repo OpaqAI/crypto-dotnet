@@ -15,7 +15,8 @@ namespace NetCrypto;
 /// <b>ML-DSA-87 private keys stay in memory.</b> NetCrypto clears the copies it makes of the seed. BouncyCastle,
 /// the backend, makes an expanded private key for every signature and has no way to clear it: it stays in managed
 /// memory until the garbage collector reuses it, also after the <see cref="KeyPair"/> is disposed. Whoever reads
-/// it can sign. Generating or importing a key, and <see cref="JwkConverter.ToPrivateJwk(KeyPair)"/>, leave one too.
+/// it can sign. Generating a key, importing it into a generator or a key store, and
+/// <see cref="JwkConverter.ToPrivateJwk(KeyPair)"/> leave at least one too.
 /// </remarks>
 public sealed class DefaultCryptoProvider : ICryptoProvider
 {

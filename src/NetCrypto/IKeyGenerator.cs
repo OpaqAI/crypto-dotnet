@@ -20,7 +20,7 @@ public interface IKeyGenerator
     /// <remarks>
     /// A private key does not say its type. 32 bytes can be a key of several types, so check where the type
     /// came from: with the wrong one you get another key pair, not an error. Do not use the same bytes for keys
-    /// of two types: whoever breaks the weaker one then has the other.
+    /// of two types: whoever breaks a P-256 or secp256k1 key, for example, then has the other one too.
     /// </remarks>
     /// <exception cref="ArgumentException"><paramref name="keyType"/> is outside the enum, or
     /// <paramref name="privateKey"/> is not a valid private key for it.

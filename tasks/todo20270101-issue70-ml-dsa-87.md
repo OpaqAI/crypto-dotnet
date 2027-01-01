@@ -14,20 +14,83 @@ context, and the reference store's 512-byte alias limit.
 
 ## Steps
 
-1. [ ] Red: the enum member alone fails `KeyTypeDispatchTests`. Then the lengths, multicodec, generator, validity.
-2. [ ] Sign and verify in `DefaultCryptoProvider`; the store id `ml-dsa-87` and its 4627-byte signature length.
-3. [ ] Multikey in the `u` form.
-4. [ ] JWK: `AKP`, with the check that both halves of a private JWK match.
-5. [ ] #155 with a 4627-byte signature: `ProviderDataCopyTests`, `BeforeSignatureCheck`, the store's own check and
+1. [x] Red: the enum member alone fails `KeyTypeDispatchTests`. Then the lengths, multicodec, generator, validity.
+2. [x] Sign and verify in `DefaultCryptoProvider`; the store id `ml-dsa-87` and its 4627-byte signature length.
+3. [x] Multikey in the `u` form.
+4. [x] JWK: `AKP`, with the check that both halves of a private JWK match.
+5. [x] #155 with a 4627-byte signature: `ProviderDataCopyTests`, `BeforeSignatureCheck`, the store's own check and
    `KeyInstanceSigner`'s.
-6. [ ] Vectors through the public API: NIST key generation, RFC 9964's example, Wycheproof. Each runs on all five platforms.
-7. [ ] Samples; README with the conformance table and its approval column; PRD FR-26 and the amendments; concept;
+6. [x] Vectors through the public API: NIST key generation, RFC 9964's example, Wycheproof. Each runs on all five platforms.
+7. [x] Samples; README with the conformance table and its approval column; PRD FR-26 and the amendments; concept;
    changelog.
-8. [ ] Merge #163's branch forward for the last time. Then undo each guard once and see its test fail.
-9. [ ] Full suite, samples, `ApiCoverageCheck`, README checks, `input-validation-sweep`, and `adversarial-pass` by an
+8. [x] Merge #163's branch forward for the last time. Then undo each guard once and see its test fail.
+9. [x] Full suite, samples, `ApiCoverageCheck`, README checks, `input-validation-sweep`, and `adversarial-pass` by an
    independent agent on the final code.
-10. [ ] Pull request, based on #163's branch, with #70's plan items and "Done when" boxes answered one by one.
+10. [x] Pull request, based on #163's branch, with #70's plan items and "Done when" boxes answered one by one.
 
 ## Review
 
-(Filled in at the end.)
+**1 January 2027.** ML-DSA-87 is in, as FR-26 describes it. All runs below were on macOS arm64. The pull request's checks
+cover the other platforms. #163's branch did not move while this was built, so there was nothing to merge forward.
+
+*Gates.* The Release build has no warning. 3,874 + 51 tests pass, all ten samples exit 0, `ApiCoverageCheck` is clean, and the
+package contents check, the README's hash program, the action pins and the release-script tests pass. The README's new
+example runs as written.
+
+*A problem from #163, fixed here.* The release smoke test makes a key of every type, writes its JWK and signs with it. An
+ML-KEM key can do neither, so the 3.0.0 release would have stopped there. No pull request check runs that program. It now
+encapsulates with such a key, and passes against a package built from this branch.
+
+*Public vectors.* NIST key generation through the public generator (25 cases), Wycheproof's 241 verification cases, and
+RFC 9964's example: key, JWK and JWS.
+
+*#155 with a 4627-byte signature.* The store's and the signers' data and signature copies, `BeforeSignatureCheck`, and both
+signature checks are covered by `ProviderDataCopyTests`, `MlDsa87SigningTests` and `KeyInstanceSignerTests`.
+
+*Guards undone one at a time.* 71 cases, and each makes at least one test fail. Three of the first 65 survived: two had no
+test for this key type (the message of `ToUncompressed`, and the copy `KeyInstanceSigner` makes of the store's result) and now
+have one. The third was held by a test class that the run had left out.
+
+*Input validation sweep.* More than 960 calls with absent, wrong-shape and valid-looking input across every public member
+that takes the new type. No mismatch.
+
+*Adversarial pass.* An independent agent attacked `8eee9ef` and completed. It found no forgery against a real key, no wrong
+exception type, no key confusion and no way past a boundary. Its findings:
+
+| | Finding | Answer |
+|---|---|---|
+| 1 | Some public keys, such as 2592 zero bytes, accept signatures that anyone can make (low to medium) | Correct under FIPS 204 and Wycheproof, so the behavior stays. FR-26 rule 5, three XML docs and the README now say it, and a test shows it |
+| 2 | A refused `ToPrivateJwk` left the seed in memory as a string (low) | Fixed: every check comes before the string |
+| 3 | The garbage collector could leave a copy of the seed from two unpinned arrays (low) | Fixed: one is pinned, and `ToPrivateJwk` no longer copies the key |
+| 4 | The XML docs did not say that each signature leaves an expanded private key in memory (low) | Documented on the provider, the key pair, the signer and the store |
+| 5 | Four smaller statements: that signatures always differ, that every other type throws for a wrong-length key, when `alg` is read, and no advice against one seed for two key types | Fixed or added |
+
+What it tried that found nothing:
+- Every length from 0 to 5,299 for keys and signatures; the BouncyCastle assembly missing.
+- 37,016 single-bit changes to a signature, 20,736 to a key, every value of the 83 hint bytes, 20,000 random signatures,
+  signatures with a context, HashML-DSA signatures, and messages of up to 300 MB.
+- Other spellings of a Multikey, `pub`, `alg` and `kty`; JWKs that mix members of two key types.
+- The key under all 14 algorithm ids, relabelled pairs, and imports with another key's public half.
+- 20 hostile providers, 8 hostile generators and 15 hostile stores; buffers rewritten before, during and after a call; a key
+  deleted, replaced or disposed under a live signer.
+- Secrets in messages and `ToString()`; a registered random source; 2,900 signatures of one message, all different; 4,800
+  parallel rounds.
+
+*Second round, on `fb88911`, which holds those fixes.* The same agent confirmed them. With four threads signing and exporting
+while the garbage collector was forced, the first version left 41 copies of a seed in memory and the fixed one none. Every
+result and message of `ToPrivateJwk` is the same as before the fix. It reported four small points, all fixed:
+
+| | Finding | Answer |
+|---|---|---|
+| 1 | The advice against one seed for two key types gave a reason that is not true for Ed25519 | It now names P-256 and secp256k1 |
+| 2 | The changelog and `KeyStoreAlgorithms.MlDsa87` still promised that signatures differ, whoever signs | Reworded |
+| 3 | The README and FR-24 rule 8 left out that generating and importing a key also leave an expanded private key | Added |
+| 4 | No test held the order that fixes finding 2 of the first round | `ToPrivateJwk_EncodesTheKey_OnlyAfterEveryCheck` reads it from the compiled code |
+
+It also measured that `Dispose` can wait a few milliseconds for `ToPrivateJwk` on the same pair, because the key is now
+borrowed and not copied. `WithPrivateKey` already documents that.
+
+After `fb88911` only documentation, comments and tests changed. The pass did not see those.
+
+Not tested by it: Linux, Windows, x64, and a failing platform random generator. It cited FIPS 204 from memory; I have since
+checked every FIPS 204 section and algorithm number this branch cites against the published standard.

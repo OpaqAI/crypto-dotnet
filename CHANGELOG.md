@@ -13,8 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `KeyType.MlDsa87` is a new key type for the signing API you already use: `ICryptoProvider`, `KeyPairSigner`, and
     key stores under the id `ml-dsa-87` (`KeyStoreAlgorithms.MlDsa87`). The public key is 2592 bytes, a signature is
     4627 bytes, and the private key is the 32-byte seed, never the 4896-byte expanded key.
-  - Two signatures of the same data differ, because each one includes fresh random bytes. Verify signatures; do not
-    compare them.
+  - With `DefaultCryptoProvider`, two signatures of the same data differ, because each one includes fresh random
+    bytes. Verify signatures; do not compare them.
   - The context is always empty, as RFC 9964 requires for JOSE and COSE. A signature made elsewhere with a context does
     not verify here. HashML-DSA is not offered.
   - `Verify` returns `false` for a signature of the wrong length and throws `ArgumentException` naming `publicKey` for a
@@ -38,10 +38,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Do not store `MultibasePublicKey` of an ML-KEM key as its identity. The W3C has not chosen a text form, so the string
     may change in a later version. Compare `PublicKey`. did:key does not define ML-KEM.
 - NetCrypto now depends on `BouncyCastle.Cryptography` 2.7.0, which computes ML-KEM-1024 and ML-DSA-87.
-  The package adds one managed assembly of 5.2 MB to a consumer's output. A project that references an
-  older `BouncyCastle.Cryptography` directly gets NuGet's downgrade error NU1605 and must move to 2.7.0 or
-  later. If only your other packages need an older version, NuGet moves them to 2.7.0 without a warning.
-  The regular BouncyCastle build is not FIPS validated. (#71)
+  The package adds one managed assembly of 5.2 MB to a
+  consumer's output. A project that references an older `BouncyCastle.Cryptography` directly gets NuGet's
+  downgrade error NU1605 and must move to 2.7.0 or later. If only your other packages need an older
+  version, NuGet moves them to 2.7.0 without a warning. The regular BouncyCastle build is not FIPS
+  validated. (#71)
 
 ### Removed
 

@@ -57,8 +57,9 @@ public static class KeyStoreAlgorithms
     public static KeyStoreAlgorithmId Es256K { get; } = new("es256k");
 
     /// <summary>
-    /// ML-DSA-87 (FIPS 204), pure and with an empty context: a 4627-byte signature. Expect two signatures of
-    /// the same data to differ, as they do with <see cref="DefaultCryptoProvider"/>. Key type: <see cref="KeyType.MlDsa87"/>.
+    /// ML-DSA-87 (FIPS 204), pure and with an empty context: a 4627-byte signature. Rely neither on
+    /// two signatures of the same data being equal nor on them being different: that depends on who signs, and
+    /// <see cref="DefaultCryptoProvider"/> makes a different one each time. Key type: <see cref="KeyType.MlDsa87"/>.
     /// </summary>
     public static KeyStoreAlgorithmId MlDsa87 { get; } = new("ml-dsa-87");
 
