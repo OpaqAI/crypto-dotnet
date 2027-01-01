@@ -103,9 +103,11 @@ public sealed class KeyPairSigner : ISigner, IRecoverableDigestSigner, IDisposab
     /// it cannot change the caller's buffer by writing to what it was handed. The caller gets a copy
     /// of the signature, so the provider cannot change that afterwards either. This protects the
     /// caller's memory only. This method does not verify the signature, so it does not detect a
-    /// provider that signs other data. To have every signature checked, hold the key in a store and
-    /// sign through <see cref="KeyInstanceSigner"/>. The copy of the data is as long as the data, and
-    /// it is not cleared after use, because the data to sign is not key material.
+    /// provider that signs other data. Nor does it check the result's shape: a result that is
+    /// <c>null</c>, empty or of the wrong length for the key type reaches the caller as it is. To
+    /// have both checked on every call, hold the key in a store and sign through
+    /// <see cref="KeyInstanceSigner"/>. The copy of the data is as long as the data, and it is not
+    /// cleared after use, because the data to sign is not key material.
     /// </para>
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The signer is disposed at entry, which is
@@ -129,7 +131,8 @@ public sealed class KeyPairSigner : ISigner, IRecoverableDigestSigner, IDisposab
         var signature = _keyPair.WithProviderKey(KeyStoreOperation.Sign,
             privateKey => _crypto.Sign(_keyPair.KeyType, privateKey, data.ToArray()));
 
-        // A copy, not a check: what the provider returned, null included, is not judged here.
+        // A copy, not a check: neither the result's shape (null, length) nor the signature is checked
+        // here. NFR-6 rule 1 names this method as its exception.
         return Task.FromResult((byte[])signature?.Clone()!);
     }
 

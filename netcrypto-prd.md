@@ -269,7 +269,8 @@ key-store backend gate continues to serialize operations on its stored pairs.
 
 **The data and the signature (issue #155, 3.0.0).** `KeyPairSigner.SignAsync` copies both, as NFR-6.3
 specifies: the injected provider never receives the caller's buffer, and the caller never receives
-the provider's array. The signer still does not verify the signature.
+the provider's array. The signer checks neither the shape of the provider's result nor the signature:
+NFR-6 rule 1 names this member as its exception.
 
 **Acceptance criteria:**
 - [ ] Migrated tests (incl. `tests/NetDid.Core.Tests/KeyStore/`) pass unmodified, except those
@@ -1241,7 +1242,7 @@ that may never leave its store.
   with a different length is refused before signing and copying. A pair assembled from mismatched halves or holding the right key in
   another encoding gets
   `CryptographicException` instead of a signature that does not recover to `PublicKey`. `KeyPairSigner.SignAsync` does not check the halves: `ISigner` promises no such
-  check. To validate a result, a caller checks the shape (64 bytes, recovery id 0–3) and
+  check. (That it does not check the result's shape either is a separate point, NFR-6 rule 1.) To validate a result, a caller checks the shape (64 bytes, recovery id 0–3) and
   `S ≤ n/2`, since recovery alone also accepts the high-S twin, then recovers the public key over
   the digest it asked to have signed, in the SEC1 form of the key it expects (compressed when that
   key is 33 bytes), and compares the two byte for byte; a recovery that throws means the result is
@@ -1940,6 +1941,18 @@ Applies to every type that **delegates across a trust boundary** — a key store
 Validating *input* certifies input handling, not boundary integrity. A delegating type must additionally:
 
 1. **Validate backend output as strictly as backend input.** A backend may return a structurally invalid or wrong-but-well-formed result for a perfectly valid request. Check shape, length, and range on the return path before handing the value to the caller — a non-nullable, contractually-sized API must not become a passthrough for whatever the provider produced.
+   **One member does not meet this today: `KeyPairSigner.SignAsync`.** It returns a copy of whatever the
+   injected `ICryptoProvider` returned. Two different checks are missing:
+   - *The shape of the result.* A result that is `null`, empty or of the wrong length for the key type
+     reaches the caller. Checking this would be cheap, and no reason for leaving it out is recorded.
+   - *The signature.* A result of the right shape that does not verify under `PublicKey` reaches the caller
+     too. `ISigner` does not promise a verified signature, and the check would cost a verification per
+     signature.
+
+   Both gaps are older than issue #155, which copies buffers and changes neither. Whether to add either check is
+   an open question. Until it is settled, a test pins the present behavior, and a caller that injects a
+   provider it does not trust to return a valid signature checks the result itself or signs through
+   `KeyInstanceSigner`, which makes both checks.
 2. **Assert advertised identity matches produced output.** For any type that both advertises an identity and produces identity-bearing output (a recoverable signature literally encodes its signer), recover the identity from the output and compare it to the advertised one before returning; mismatch is a `CryptographicException`. This is what makes **state mutation under a live handle** — deleting an alias and recreating it with a different key — detectable rather than silent identity confusion.
 3. **Hold defensive copies in both directions.** A wrapper that caches identity bytes clones its constructor input and keeps that snapshot separate from any memory it exposes. A wrapper that must verify the original request after the backend returns needs *two* copies — a private verification snapshot and a separate copy handed to the backend — because a backend can recover and mutate the backing array of a `ReadOnlyMemory<byte>` it was given.
    `CapableInMemoryKeyStore` gives its injected providers a call-scoped private-key copy for
@@ -1969,17 +1982,17 @@ Validating *input* certifies input handling, not boundary integrity. A delegatin
    `Unavailable`. Before 3.0.0 the store gave the provider the array it then verified against, and that
    provider passed. `KeyPairSigner.SignAsync` gives the provider a copy of the caller's data, made once
    the signer's and the pair's own checks have passed, and returns a copy of the provider's signature.
-   It makes no check, so this protects the caller's memory and does not detect a provider that signs
-   other data. Key agreement needs only one copy of the peer key: the store checks it before the
-   provider receives it and never reads it again. Copies of data and digests are not cleared, because
-   FR-18 covers key material only. All of these copies stop a provider that writes to the memory it was
-   handed, and nothing more (FR-7b rule 11).
+   It checks neither the result's shape nor the signature (rule 1's exception), so this protects the
+   caller's memory and does not detect a provider that signs other data. Key agreement needs only one
+   copy of the peer key: the store checks it before the provider receives it and never reads it again.
+   Copies of data and digests are not cleared, because FR-18 covers key material only. All of these
+   copies stop a provider that writes to the memory it was handed, and nothing more (FR-7b rule 11).
 
 **Acceptance criteria:**
-- [ ] For each delegating type, a test-double backend proves: a malformed result for a valid input is rejected; a wrong-but-well-formed result (correct shape, different key) is rejected; a well-behaved backend's output still round-trips.
+- [ ] For each delegating type, a test-double backend proves: a malformed result for a valid input is rejected; a wrong-but-well-formed result (correct shape, different key) is rejected; a well-behaved backend's output still round-trips. Exceptions today: `KeyPairSigner.SignAsync` rejects neither a malformed result nor a wrong one (rule 1, open question), and a test pins that. `CapableInMemoryKeyStore.DeriveSharedSecretAsync` rejects a malformed `Z` but cannot recognize a wrong one of the right length, because key agreement has no verifier (FR-7b rule 11).
 - [ ] Backing-state mutation under a live handle (delete + recreate the entity under the same alias) makes the stale handle throw rather than emit output attributable to a different identity.
 - [ ] Neither a backend retaining its returned buffer nor one mutating a buffer it was handed can change what the caller observes — asserted by a double that writes to both after returning.
-- [ ] On every signing algorithm the store advertises, a provider that overwrites the data it was handed and signs the result makes `CapableInMemoryKeyStore.SignAsync` throw `KeyStoreException(Unavailable)`, and a provider that overwrites it after signing honestly, or from another thread during the store's check, does not affect the result. On every signing key type, no provider can change the caller's buffer through `KeyPairSigner.SignAsync`, or the signature once it is returned. Each of these regression cases fails with its copy removed. Separate controls, which pass with or without the copies, guard against a wrong fix: the store reads the caller's data once, an invalid argument, a disposal or a cancellation found at entry is reported before the data is read, and `KeyPairSigner` gains no signature check (issue #155).
+- [ ] On every signing algorithm the store advertises, a provider that overwrites the data it was handed and signs the result makes `CapableInMemoryKeyStore.SignAsync` throw `KeyStoreException(Unavailable)`, and a provider that overwrites it after signing honestly, or another thread that has overwritten it before the store verifies the signature, does not affect the result. On every signing key type, no provider can change the caller's buffer through `KeyPairSigner.SignAsync`, or the signature once it is returned. Each of these regression cases fails with its copy removed. Separate controls, which pass with or without the copies, guard against a wrong fix: the store reads the caller's data once, an invalid argument, a disposal or a cancellation found at entry is reported before the data is read, and `KeyPairSigner.SignAsync` still returns what its provider produced, without checking its shape or its signature (rule 1's exception; issue #155).
 
 ---
 

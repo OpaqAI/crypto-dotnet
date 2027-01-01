@@ -18,7 +18,7 @@ namespace NetCrypto.Tests.KeyStore;
 /// Two kinds of case are here. The regression cases fail when the copy they cover is removed. The
 /// controls pass with or without the copies, and guard against a wrong way to make them: the list of
 /// algorithms, the single read of the caller's data, the order of faults on both members, the store's
-/// half of the throwing provider, the absence of a signature check in <see cref="KeyPairSigner"/>, and
+/// half of the throwing provider, <see cref="KeyPairSigner"/> still checking nothing it gets back, and
 /// the test hook.
 /// </para>
 /// </remarks>
@@ -101,69 +101,72 @@ public class ProviderDataCopyTests
 
     [Theory]
     [MemberData(nameof(SigningAlgorithms))]
-    public async Task Store_AnotherThreadThatOverwritesTheProvidersArrayDuringTheCheck_ChangesNothing(string id)
+    public async Task Store_AnotherThreadThatOverwritesTheProvidersArrayBeforeTheVerification_ChangesNothing(string id)
     {
-        // The store is inside its check, which cannot end before this test runs the verification. A
-        // second thread, which does not hold the store's lock, overwrites the array the provider was
-        // handed, and only then does the verification start. Every byte now differs from the requested
-        // data and stays different until the verification has ended, so a verifier that read even one
-        // byte of that array, at any moment, would refuse the signature. Racing the verification could
-        // not show more than that, and would depend on timing. The provider itself leaves the array
-        // alone, so this write is the only thing that can make the case fail.
+        // The store calls the hook just before it verifies the signature, and cannot start before the
+        // hook returns. By then a second thread, which does not hold the store's lock, has overwritten
+        // every byte of the array the provider was handed, and the array is still overwritten after
+        // SignAsync returns. So a verification that read even one byte of that array, at any moment,
+        // would have refused the signature. Racing the verification could not show more than that, and
+        // would depend on timing. The provider itself leaves the array alone, so this write is the only
+        // thing that can make the case fail.
         var spec = Spec(id);
         var different = Requested.Select(value => (byte)~value).ToArray();
-        var verifications = 0;
+        var hookCalls = 0;
+        byte[]? providersArray = null;
         var crypto = new ScriptedSigner((inner, keyType, privateKey, data, format) =>
             inner.Sign(keyType, privateKey, data, format));
         using var store = new CapableInMemoryKeyStore(CapableStoreTestSupport.KeyGenerator, crypto)
         {
-            AroundSignatureCheck = (providerData, verify) =>
+            BeforeSignatureCheck = providerData =>
             {
+                hookCalls++;
+                providersArray = providerData;
                 providerData.Should().Equal(Requested, "nothing has written to the provider's array yet");
                 var writer = new Thread(() => different.CopyTo(providerData, 0)) { IsBackground = true };
                 writer.Start();
                 writer.Join(TimeSpan.FromSeconds(30)).Should().BeTrue("the write must finish before the verification starts");
-
-                verify();
-
-                verifications++;
-                providerData.Should().Equal(different, "the array stayed overwritten for the whole verification");
             },
         };
         var (request, publicKey, callerData) = await SeedAsync(store, spec);
 
         var signature = await store.SignAsync(request);
 
-        verifications.Should().Be(1);
+        hookCalls.Should().Be(1);
+        providersArray.Should().Equal(different, "the array stayed overwritten for the whole verification");
         Verifies(spec, publicKey, Requested, signature).Should().BeTrue();
         callerData.Should().Equal(Requested);
     }
 
     [Fact]
-    public async Task Store_TheTestHook_GetsTheArrayTheProviderWroteTo()
+    public async Task Store_TheTestHook_GetsTheProvidersArrayBeforeTheCheck_AndCannotSkipTheCheck()
     {
-        // The case above means nothing if the hook hands over some other array. The hook puts the
-        // requested data back before the verification, so this does not depend on the copies.
+        // The case above means nothing if the hook gets some other array, or runs after the check. Here
+        // the provider signs other data and writes to its input. The hook must see that write, and the
+        // store must still refuse the signature after the hook has run. The hook puts the requested data
+        // back, so the signature is refused with or without the copies.
+        var hookCalls = 0;
         byte[]? handedOver = null;
         var crypto = new ScriptedSigner((inner, keyType, privateKey, data, format) =>
         {
-            var signature = inner.Sign(keyType, privateKey, data, format);
             Swapped.CopyTo(Writable(data));
-            return signature;
+            return inner.Sign(keyType, privateKey, data, format);
         });
         using var store = new CapableInMemoryKeyStore(CapableStoreTestSupport.KeyGenerator, crypto)
         {
-            AroundSignatureCheck = (providerData, verify) =>
+            BeforeSignatureCheck = providerData =>
             {
+                hookCalls++;
                 handedOver = (byte[])providerData.Clone();
                 Requested.CopyTo(providerData, 0);
-                verify();
             },
         };
         var (request, _, _) = await SeedAsync(store, Spec("ed25519"));
 
-        await store.SignAsync(request);
+        var act = () => store.SignAsync(request);
 
+        (await act.Should().ThrowExactlyAsync<KeyStoreException>()).Which.Error.Should().Be(KeyStoreError.Unavailable);
+        hookCalls.Should().Be(1);
         handedOver.Should().Equal(Swapped);
     }
 
@@ -278,18 +281,26 @@ public class ProviderDataCopyTests
     [Fact]
     public async Task KeyPairSigner_StillDoesNotCheckWhatTheProviderReturns()
     {
-        // Issue #155 leaves that question open. Copying the result must not become a check by
-        // accident: a null used to reach the caller as null, not as a NullReferenceException.
+        // NFR-6 rule 1 names KeyPairSigner.SignAsync as the one member that does not check the shape of
+        // what its backend returns. That is older than issue #155, and whether to add a check is open.
+        // This case does not say that it should stay so. It says that copying the result did not change
+        // it by accident: a null used to reach the caller as null, not as a NullReferenceException.
+        // Whoever adds a check changes this case and the PRD with it.
         byte[]? result = null;
         var crypto = new ScriptedSigner((_, _, _, _, _) => result!);
         using var pair = CapableStoreTestSupport.KeyGenerator.Generate(KeyType.Ed25519);
         using var signer = new KeyPairSigner(pair, crypto, ownsKeyPair: false);
 
+        // The shape: null, and two lengths no Ed25519 signature has.
         (await signer.SignAsync(Requested)).Should().BeNull();
         result = [];
         (await signer.SignAsync(Requested)).Should().BeEmpty();
         result = [0xDE, 0xAD];
         (await signer.SignAsync(Requested)).Should().Equal(0xDE, 0xAD);
+
+        // The signature, a separate question: the right length, but it does not verify.
+        result = new byte[64];
+        (await signer.SignAsync(Requested)).Should().Equal(new byte[64]);
     }
 
     public enum EarlierSignerFault

@@ -156,13 +156,13 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
     internal Action<KeyType, byte[]>? PeerKeyCheckOverride { get; init; }
 
     /// <summary>
-    /// Test hook: called in place of the signature check
-    /// <see cref="SignAsync(KeySignRequest, CancellationToken)"/> makes, with the array the provider was
-    /// handed and the check itself, which the hook must run. The library never sets it. The store runs the
-    /// same check either way. Without the hook a test cannot write to the provider's array at a known
-    /// moment of the check, so it could not show that the check never reads that array.
+    /// Test hook: called with the array the provider was handed, just before
+    /// <see cref="SignAsync(KeySignRequest, CancellationToken)"/> verifies the signature. The library
+    /// never sets it. The store makes the check itself, hook or no hook, so a hook cannot skip it.
+    /// Without the hook a test cannot know that a write to the provider's array finished before the
+    /// verification started, so it could not show that the verification never reads that array.
     /// </summary>
-    internal Action<byte[], Action>? AroundSignatureCheck { get; init; }
+    internal Action<byte[]>? BeforeSignatureCheck { get; init; }
 
     /// <summary>
     /// Creates a store with its own private backend in the default namespace — the shape most
@@ -599,12 +599,8 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
                 callerInputParameterName: null);
 
             var checkedSignature = CheckedSignature(signature, spec);
-            void Check() => RequireSpeaksForTheAdvertisedKey(entry, spec, data, checkedSignature);
-            if (AroundSignatureCheck is { } around)
-                around(providerData, Check);
-            else
-                Check();
-
+            BeforeSignatureCheck?.Invoke(providerData);
+            RequireSpeaksForTheAdvertisedKey(entry, spec, data, checkedSignature);
             return Task.FromResult(checkedSignature);
         }
     }
