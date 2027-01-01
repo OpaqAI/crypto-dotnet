@@ -9,7 +9,7 @@ namespace NetCrypto;
 
 /// <summary>
 /// Default implementation of <see cref="ICryptoProvider"/> supporting Ed25519, X25519,
-/// P-256, P-384, P-521, and secp256k1.
+/// P-256, P-384, P-521, secp256k1 and ML-DSA-87.
 /// </summary>
 public sealed class DefaultCryptoProvider : ICryptoProvider
 {
@@ -28,6 +28,8 @@ public sealed class DefaultCryptoProvider : ICryptoProvider
             KeyType.P384 => SignEcDsa(privateKey, data, ECCurve.NamedCurves.nistP384, HashAlgorithmName.SHA384, ecFormat),
             KeyType.P521 => SignEcDsa(privateKey, data, ECCurve.NamedCurves.nistP521, HashAlgorithmName.SHA512, ecFormat),
             KeyType.Secp256k1 => SignSecp256k1(privateKey, data),
+            // RFC 9964 §5: the context is empty for JOSE and COSE. ICryptoProvider has no place for another.
+            KeyType.MlDsa87 => MlDsa87.Default.Sign(privateKey, data, context: []),
             // A member that cannot sign has its own arm, so the default is reached only by a value
             // outside the enum. Both raise the same exception (#113).
             KeyType.X25519 or KeyType.MlKem1024 => throw RawKeyGuard.UnsupportedOperation(keyType, KeyStoreOperation.Sign),
@@ -50,6 +52,7 @@ public sealed class DefaultCryptoProvider : ICryptoProvider
             KeyType.P384 => VerifyEcDsa(publicKey, data, signature, ECCurve.NamedCurves.nistP384, HashAlgorithmName.SHA384, ecFormat),
             KeyType.P521 => VerifyEcDsa(publicKey, data, signature, ECCurve.NamedCurves.nistP521, HashAlgorithmName.SHA512, ecFormat),
             KeyType.Secp256k1 => VerifySecp256k1(publicKey, data, signature),
+            KeyType.MlDsa87 => MlDsa87.Default.Verify(publicKey, data, context: [], signature),
             KeyType.X25519 => throw new ArgumentException(
                 "X25519 is a key agreement algorithm, not a verification algorithm.", nameof(keyType)),
             KeyType.MlKem1024 => throw new ArgumentException(
@@ -99,7 +102,7 @@ public sealed class DefaultCryptoProvider : ICryptoProvider
             KeyType.P384 => DeriveNistSharedSecret(privateKey, publicKey, ECCurve.NamedCurves.nistP384),
             KeyType.P521 => DeriveNistSharedSecret(privateKey, publicKey, ECCurve.NamedCurves.nistP521),
             // As in Sign: the members that cannot agree have their own arm.
-            KeyType.Ed25519 or KeyType.Secp256k1 or KeyType.MlKem1024 =>
+            KeyType.Ed25519 or KeyType.Secp256k1 or KeyType.MlKem1024 or KeyType.MlDsa87 =>
                 throw RawKeyGuard.UnsupportedOperation(keyType, KeyStoreOperation.KeyAgreement),
             _ => throw RawKeyGuard.UnsupportedOperation(keyType, KeyStoreOperation.KeyAgreement)
         };
@@ -157,6 +160,7 @@ public sealed class DefaultCryptoProvider : ICryptoProvider
             case KeyType.Ed25519:
             case KeyType.Secp256k1:
             case KeyType.MlKem1024:
+            case KeyType.MlDsa87:
                 throw RawKeyGuard.UnsupportedOperation(keyType, KeyStoreOperation.KeyAgreement);
             default:
                 throw RawKeyGuard.UnsupportedOperation(keyType, KeyStoreOperation.KeyAgreement);

@@ -5,8 +5,8 @@
     <RootNamespace>NetCrypto</RootNamespace>
     <AssemblyName>NetCrypto</AssemblyName>
     <Version>$(NetCryptoVersion)</Version>
-    <Description>Unified cryptographic primitives for the NetCid/NetDid library stack: EdDSA, ECDSA (NIST + secp256k1, incl. recoverable), X25519/ECDH, ML-KEM-1024, KDFs, AEADs, hashing (incl. Keccak-256), key model, signing and key-store abstractions, and JWK conversion.</Description>
-    <PackageTags>cryptography;ed25519;eddsa;ecdsa;secp256k1;x25519;ecdh;ml-kem;hkdf;aes-gcm;aes-kw;xchacha20;keccak;jwk</PackageTags>
+    <Description>Unified cryptographic primitives for the NetCid/NetDid library stack: EdDSA, ECDSA (NIST + secp256k1, incl. recoverable), ML-DSA-87, X25519/ECDH, ML-KEM-1024, KDFs, AEADs, hashing (incl. Keccak-256), key model, signing and key-store abstractions, and JWK conversion.</Description>
+    <PackageTags>cryptography;ed25519;eddsa;ecdsa;secp256k1;x25519;ecdh;ml-kem;ml-dsa;hkdf;aes-gcm;aes-kw;xchacha20;keccak;jwk</PackageTags>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <!-- NFR-5: missing XML docs on public members is an error -->
     <WarningsAsErrors>$(WarningsAsErrors);CS1591</WarningsAsErrors>

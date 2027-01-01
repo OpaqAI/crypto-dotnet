@@ -68,6 +68,8 @@ public class KeyTypeDispatchTests
     /// <param name="SharedSecretLength">The length of Z from <see cref="DefaultCryptoProvider.DeriveSharedSecret"/>, or <c>null</c> when it cannot agree.</param>
     /// <param name="HasJwk">Whether <see cref="JwkConverter"/> has a JWK form for it.</param>
     /// <param name="KemSecretLength">The length of the secret from <see cref="DefaultKemProvider"/>, or <c>null</c> when it is not a KEM type.</param>
+    /// <param name="PrivateJwkMember">The JWK member that holds the private key.</param>
+    /// <param name="MultibasePrefix">The first character of the public key in Multikey form.</param>
     private sealed record Expectation(
         int PublicKeyLength,
         int PrivateKeyLength,
@@ -76,7 +78,9 @@ public class KeyTypeDispatchTests
         bool CanSign,
         int? SharedSecretLength,
         bool HasJwk = true,
-        int? KemSecretLength = null);
+        int? KemSecretLength = null,
+        string PrivateJwkMember = "d",
+        char MultibasePrefix = 'z');
 
     // One explicit arm per member, and a default that has no answer: a member appended to the enum
     // reaches it, and the theory fails until a row is added here and an arm in every dispatcher.
@@ -90,6 +94,8 @@ public class KeyTypeDispatchTests
         KeyType.Secp256k1 => new(33, 32, 32, Multicodec.Secp256k1Pub, CanSign: true, SharedSecretLength: null),
         KeyType.MlKem1024 => new(1568, 64, null, Multicodec.MlKem1024Pub, CanSign: false, SharedSecretLength: null,
             HasJwk: false, KemSecretLength: 32),
+        KeyType.MlDsa87 => new(2592, 32, null, Multicodec.MlDsa87Pub, CanSign: true, SharedSecretLength: null,
+            PrivateJwkMember: "priv", MultibasePrefix: 'u'),
         _ => null,
     };
 
@@ -344,14 +350,21 @@ public class KeyTypeDispatchTests
 
                 foreach (var jwk in new[] { JwkConverter.ToPrivateJwk(pair), pair.ToPrivateJwk() })
                 {
-                    var d = Base64Url.Decode(jwk.D);
+                    var (written, other) = row.PrivateJwkMember switch
+                    {
+                        "d" => (jwk.D, jwk.Priv),
+                        "priv" => (jwk.Priv, jwk.D),
+                        var member => throw new InvalidOperationException($"No private JWK member '{member}'."),
+                    };
+                    other.Should().BeNull("the private key is in '{0}' only", row.PrivateJwkMember);
+                    var decoded = Base64Url.Decode(written);
                     try
                     {
-                        d.Should().HaveCount(row.PrivateKeyLength).And.Equal(privateKey);
+                        decoded.Should().HaveCount(row.PrivateKeyLength).And.Equal(privateKey);
                     }
                     finally
                     {
-                        CryptographicOperations.ZeroMemory(d);
+                        CryptographicOperations.ZeroMemory(decoded);
                     }
                     JwkConverter.ExtractPublicKey(jwk).PublicKey.Should().Equal(publicKey);
                 }
@@ -398,6 +411,7 @@ public class KeyTypeDispatchTests
             findings.Check("MultibasePublicKey", () =>
             {
                 var multibase = pair.MultibasePublicKey;
+                multibase[0].Should().Be(row.MultibasePrefix);
                 Multikey.TryDecode(multibase, out var codec, out var decoded).Should().BeTrue();
                 codec.Should().Be(row.Multicodec);
                 decoded.Should().Equal(publicKey);

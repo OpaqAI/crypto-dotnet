@@ -166,6 +166,7 @@ public class DecapsulateRequestTests
     [Theory]
     [InlineData(KeyType.X25519)]
     [InlineData(KeyType.Ed25519)]
+    [InlineData(KeyType.MlDsa87)]
     public async Task AStoredKeyOfAnotherType_IsUnsupported_AndNothingIsDecapsulated(KeyType keyType)
     {
         var backend = new StubPostQuantumBackend();

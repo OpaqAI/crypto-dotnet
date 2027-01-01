@@ -26,6 +26,7 @@ public class CapabilityHonestyTests
         { "es512-der", KeyType.P521, null },
         { "es512-p1363", KeyType.P521, 132 },
         { "es256k", KeyType.Secp256k1, 64 },
+        { "ml-dsa-87", KeyType.MlDsa87, 4627 },
     };
 
     public static TheoryData<string, KeyType, int> AgreementAlgorithms() => new()
@@ -104,6 +105,10 @@ public class CapabilityHonestyTests
         { KeyType.P256, "rs256" },              // a plausible JOSE name this store does not do
         { KeyType.MlKem1024, "ed25519" },       // a KEM key asked to sign
         { KeyType.MlKem1024, "ml-kem-1024" },   // its own id on the signing path
+        { KeyType.Ed25519, "ml-dsa-87" },       // the post-quantum id with a key that is not
+        { KeyType.MlDsa87, "ed25519" },         // and a post-quantum key asked for a classical signature
+        { KeyType.MlDsa87, "ml-dsa-65" },       // a smaller parameter set this store does not do
+        { KeyType.MlDsa87, "ML-DSA-87" },       // the JOSE name: identifiers are case-sensitive
     };
 
     [Theory]
@@ -301,7 +306,7 @@ public class CapabilityHonestyTests
             .Where(c => c.Operation is KeyStoreOperation.Sign or KeyStoreOperation.KeyAgreement or KeyStoreOperation.Decapsulate)
             .Should().OnlyContain(c => c.Algorithm != null);
 
-        // 7 Generate, 7 Import, 8 Sign, 4 KeyAgreement, 1 SignDigest and 1 Decapsulate.
-        capabilities.Capabilities.Should().HaveCount(28);
+        // 8 Generate, 8 Import, 9 Sign, 4 KeyAgreement, 1 SignDigest and 1 Decapsulate.
+        capabilities.Capabilities.Should().HaveCount(31);
     }
 }

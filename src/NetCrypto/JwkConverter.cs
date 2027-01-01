@@ -9,17 +9,23 @@ namespace NetCrypto;
 /// </summary>
 public static class JwkConverter
 {
+    // RFC 9964 §3 and §8: the key type and the algorithm name of an ML-DSA-87 JWK.
+    private const string AkpKeyType = "AKP";
+    private const string MlDsa87Algorithm = "ML-DSA-87";
+
     /// <summary>Convert a key type and raw public key bytes to a public-only JWK.</summary>
     /// <remarks>
     /// For EC key types the point is checked as the exceptions below describe, and <c>x</c> and
     /// <c>y</c> are always written at the curve's full coordinate width, leading zero bytes
     /// included (RFC 7518 §6.2.1.2–3), so <see cref="ExtractPublicKey"/> accepts the JWK. For OKP keys
-    /// (Ed25519 and X25519) the converter checks that the encoding is 32 bytes.
+    /// (Ed25519 and X25519) the converter checks that the encoding is 32 bytes. An ML-DSA-87 key must be
+    /// 2592 bytes and gives an <c>AKP</c> JWK (RFC 9964): the key is in <c>pub</c>, <c>alg</c> is
+    /// <c>ML-DSA-87</c>, and there is no <c>crv</c> or <c>x</c>.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="publicKey"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException"><paramref name="keyType"/> is outside the enum, or is
     /// <see cref="KeyType.MlKem1024"/>, which has no JWK form here, naming
-    /// <paramref name="keyType"/>. For an OKP key, a wrong-length key names <paramref name="publicKey"/>.
+    /// <paramref name="keyType"/>. For an OKP or ML-DSA-87 key, a wrong-length key names <paramref name="publicKey"/>.
     /// For an EC key type, <paramref name="publicKey"/> is not a
     /// compressed (<c>0x02</c>/<c>0x03</c>) or uncompressed (<c>0x04</c>) SEC1 encoding of that
     /// curve's length, or is a compressed secp256k1 point not on the curve, naming
@@ -39,6 +45,7 @@ public static class JwkConverter
             KeyType.P384 => CreateEcJwk("P-384", publicKey),
             KeyType.P521 => CreateEcJwk("P-521", publicKey),
             KeyType.Secp256k1 => CreateEcJwk("secp256k1", publicKey),
+            KeyType.MlDsa87 => CreateMlDsa87Jwk(publicKey),
             KeyType.MlKem1024 => throw new ArgumentException(
                 "NetCrypto has no JWK form for ML-KEM-1024 keys.", nameof(keyType)),
             _ => throw new ArgumentException($"Unsupported key type: {keyType}", nameof(keyType))
@@ -72,15 +79,22 @@ public static class JwkConverter
 
     /// <summary>Convert a KeyPair to a JWK that includes private key material.</summary>
     /// <remarks>
-    /// The private key leaves this method as the JWK's base64url <c>d</c> <em>string</em>, which
-    /// managed code cannot wipe — only take this egress when a serialized private JWK is genuinely
-    /// required. The converter checks the private key's encoding length and wipes the transient
-    /// byte copy on success and failure.
+    /// The private key leaves this method as a base64url <em>string</em> in the JWK, <c>d</c> or, for
+    /// ML-DSA-87, <c>priv</c>, which managed code cannot wipe — only take this egress when a serialized
+    /// private JWK is genuinely required. The converter checks the private key's encoding length and wipes
+    /// the transient byte copy on success and failure.
+    /// <para>
+    /// For ML-DSA-87 <c>priv</c> is the 32-byte seed, and the converter also derives the public key from it
+    /// and refuses a pair whose public half is another one: RFC 9964 §7.4 warns that using such a JWK can
+    /// expose the private key. For the other key types it writes what the pair holds.
+    /// </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="keyPair"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">As for <see cref="ToPublicJwk(KeyPair)"/>, naming
-    /// <c>keyType</c> or <c>publicKey</c>. A wrong-length private key names <c>privateKey</c>.</exception>
-    /// <exception cref="CryptographicException">As for <see cref="ToPublicJwk(KeyType, byte[])"/>.</exception>
+    /// <c>keyType</c> or <c>publicKey</c>. A wrong-length private key names <c>privateKey</c>. An ML-DSA-87
+    /// public key that does not belong to the private key names <c>publicKey</c>.</exception>
+    /// <exception cref="CryptographicException">As for <see cref="ToPublicJwk(KeyType, byte[])"/>; or, for
+    /// ML-DSA-87, the post-quantum backend failed.</exception>
     /// <exception cref="ObjectDisposedException">As for <see cref="ToPublicJwk(KeyPair)"/>.</exception>
     public static JsonWebKey ToPrivateJwk(KeyPair keyPair)
     {
@@ -91,7 +105,18 @@ public static class JwkConverter
         {
             RawKeyGuard.RequireLength(privateKey, keyPair.KeyType.PrivateKeyLength(), nameof(privateKey),
                 $"The {keyPair.KeyType} private key");
-            jwk.D = Multibase.Encode(privateKey, MultibaseEncoding.Base64Url, includePrefix: false);
+            var encoded = Multibase.Encode(privateKey, MultibaseEncoding.Base64Url, includePrefix: false);
+            if (keyPair.KeyType == KeyType.MlDsa87)
+            {
+                if (CreateMlDsa87Jwk(MlDsa87.Default.DerivePublicKey(privateKey)).Pub != jwk.Pub)
+                    throw new ArgumentException(
+                        "The ML-DSA-87 public key does not belong to the private key.", "publicKey");
+                jwk.Priv = encoded;
+            }
+            else
+            {
+                jwk.D = encoded;
+            }
         }
         finally
         {
@@ -128,8 +153,17 @@ public static class JwkConverter
     /// This is an encoding length check. Any algorithm-specific validation happens when the key is used.
     /// </para>
     /// <para>
-    /// <b>Unsupported key type or curve.</b> An unsupported <c>kty</c>, or a <c>crv</c> that its
-    /// <c>kty</c> does not support, is reported by naming the supported values; the message does not
+    /// <b>ML-DSA-87 keys</b> (AKP, RFC 9964) require an <c>alg</c> of exactly <c>ML-DSA-87</c> and a decoded
+    /// <c>pub</c> of exactly 2592 bytes. Every such value is a public key.
+    /// </para>
+    /// <para>
+    /// <b>A private member is ignored</b>: <c>d</c>, or <c>priv</c> in an AKP JWK. The result is the public
+    /// key the JWK states, and nothing checks that the private member belongs to it. To import a private key,
+    /// decode that member and call <see cref="IKeyGenerator.FromPrivateKey"/>, which derives the public key.
+    /// </para>
+    /// <para>
+    /// <b>Unsupported key type, curve or algorithm.</b> An unsupported <c>kty</c>, a <c>crv</c> that its
+    /// <c>kty</c> does not support, or another <c>alg</c> in an AKP JWK is reported by naming the supported values; the message does not
     /// repeat the JWK's text. A later message that names the curve, such as the refusal of a coordinate,
     /// names the supported curve that <c>crv</c> matched.
     /// </para>
@@ -138,14 +172,15 @@ public static class JwkConverter
     /// coordinate width but are off-curve, out of range, or the point at infinity.</exception>
     /// <exception cref="ArgumentNullException"><paramref name="jwk"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">A coordinate is missing or malformed, an EC <c>x</c> or
-    /// <c>y</c> is not exactly the curve's coordinate width (empty, shorter or longer), the key type or curve is
-    /// unsupported, or an Ed25519 or X25519 <c>x</c> has the wrong length.
+    /// <c>y</c> is not exactly the curve's coordinate width (empty, shorter or longer), the key type, curve or
+    /// AKP algorithm is missing or unsupported, an Ed25519 or X25519 <c>x</c> has the wrong length, or an ML-DSA-87
+    /// <c>pub</c> is missing, malformed or has the wrong length.
     /// Each names <paramref name="jwk"/>.</exception>
     public static (KeyType KeyType, byte[] PublicKey) ExtractPublicKey(JsonWebKey jwk)
     {
         ArgumentNullException.ThrowIfNull(jwk);
 
-        // kty and crv come from another party, so no message repeats them unless they matched a
+        // kty, crv and alg come from another party, so no message repeats them unless they matched a
         // supported name (NFR-3, issue #139). Each is read from the JWK once, so a caller that
         // rewrites the JWK during the call cannot put a curve name the switch never matched into a
         // later message (pinned by
@@ -162,7 +197,7 @@ public static class JwkConverter
                 _ => throw new ArgumentException(
                     "Unsupported OKP curve; expected one of Ed25519, X25519.", nameof(jwk))
             };
-            var publicKey = DecodeBase64UrlCoordinate(jwk.X, "x");
+            var publicKey = DecodeBase64UrlMember(jwk.X, "'x' coordinate");
             RequireOkpKeyLength(keyType, publicKey.Length, nameof(jwk));
             return (keyType, publicKey);
         }
@@ -183,9 +218,9 @@ public static class JwkConverter
             // these decoded copies, so a caller that rewrites the JWK during the call cannot make the
             // bytes checked differ from the bytes returned (pinned by
             // JwkConverterTests.ExtractPublicKey_ReadsEachCoordinateOnce).
-            var x = DecodeBase64UrlCoordinate(jwk.X, "x");
+            var x = DecodeBase64UrlMember(jwk.X, "'x' coordinate");
             RequireEcCoordinateWidth(x, "x", coordLen, crv);
-            var y = DecodeBase64UrlCoordinate(jwk.Y, "y");
+            var y = DecodeBase64UrlMember(jwk.Y, "'y' coordinate");
             RequireEcCoordinateWidth(y, "y", coordLen, crv);
 
             // Invalid-curve defense (RFC 7518 §6.2.2): reject any (x, y) that is not actually
@@ -202,7 +237,22 @@ public static class JwkConverter
             return (keyType, publicKey);
         }
 
-        throw new ArgumentException("Unsupported JWK key type; expected one of OKP, EC.", nameof(jwk));
+        if (kty == AkpKeyType)
+        {
+            // RFC 9964 §3: alg is REQUIRED, and it alone says what kind of key pub holds. alg and pub are
+            // each read from the JWK once.
+            if (jwk.Alg != MlDsa87Algorithm)
+                throw new ArgumentException("Unsupported AKP algorithm; expected ML-DSA-87.", nameof(jwk));
+
+            var publicKey = DecodeBase64UrlMember(jwk.Pub, "'pub' member");
+            if (!KeyType.MlDsa87.IsValidKeyLength(publicKey.Length))
+                throw new ArgumentException(
+                    $"JWK 'pub' member is {publicKey.Length} bytes; an ML-DSA-87 public key is {MlDsa87.PublicKeySize} bytes.",
+                    nameof(jwk));
+            return (KeyType.MlDsa87, publicKey);
+        }
+
+        throw new ArgumentException("Unsupported JWK key type; expected one of OKP, EC, AKP.", nameof(jwk));
     }
 
     private static int CoordinateLength(KeyType keyType) => keyType switch
@@ -225,21 +275,21 @@ public static class JwkConverter
                 "jwk");
     }
 
-    // Decode a JWK base64url coordinate, normalizing a malformed value to ArgumentException
+    // Decode a base64url JWK member, normalizing a malformed value to ArgumentException
     // (NetCid.Multibase throws CidFormatException : FormatException, which NFR-3 forbids from a
     // public method given untrusted JWK input).
-    private static byte[] DecodeBase64UrlCoordinate(string? value, string member)
+    private static byte[] DecodeBase64UrlMember(string? value, string member)
     {
         const string ParamName = "jwk";
         if (value is null)
-            throw new ArgumentException($"JWK is missing the required '{member}' coordinate.", ParamName);
+            throw new ArgumentException($"JWK is missing the required {member}.", ParamName);
         try
         {
             return Multibase.Decode("u" + value);
         }
         catch (FormatException ex)
         {
-            throw new ArgumentException($"JWK '{member}' coordinate is not valid base64url.", ParamName, ex);
+            throw new ArgumentException($"JWK {member} is not valid base64url.", ParamName, ex);
         }
     }
 
@@ -251,6 +301,17 @@ public static class JwkConverter
             Kty = "OKP",
             Crv = crv,
             X = Multibase.Encode(publicKey, MultibaseEncoding.Base64Url, includePrefix: false)
+        };
+    }
+
+    private static JsonWebKey CreateMlDsa87Jwk(byte[] publicKey)
+    {
+        RawKeyGuard.RequireLength(publicKey, MlDsa87.PublicKeySize, nameof(publicKey), "The ML-DSA-87 public key");
+        return new JsonWebKey
+        {
+            Kty = AkpKeyType,
+            Alg = MlDsa87Algorithm,
+            Pub = Multibase.Encode(publicKey, MultibaseEncoding.Base64Url, includePrefix: false)
         };
     }
 

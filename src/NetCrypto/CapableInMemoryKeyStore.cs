@@ -729,7 +729,7 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
     /// algorithm is reported
     /// ahead of a cancelled token; that the key's type matches the algorithm is checked once the
     /// key is read. A stored public key the signer cannot verify against (for an EC key type, not a
-    /// valid SEC1 point on the curve; for Ed25519, a length its type does not allow) is
+    /// valid SEC1 point on the curve; for Ed25519 and ML-DSA-87, a length its type does not allow) is
     /// reported as <see cref="KeyStoreError.Unavailable"/>. Generate and import store only the
     /// canonical public key they derived from the private key, so this guards the store's own state.
     /// </remarks>
@@ -1557,6 +1557,7 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
             KeyType.Secp256k1,
             KeyType.P521,
             KeyType.MlKem1024,
+            KeyType.MlDsa87,
         ];
         foreach (var keyType in generateAndImport)
         {

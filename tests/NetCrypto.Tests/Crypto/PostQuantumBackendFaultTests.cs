@@ -119,6 +119,58 @@ public class PostQuantumBackendFaultTests
     }
 
     [Fact]
+    public void AMissingBouncyCastleAssembly_IsACryptographicException_ThroughThePublicApi()
+    {
+        // What an application sees when the backend is not there: no key, no signature, no secret, and no
+        // "invalid signature" either. The enum's own number stands for the key type, because the other
+        // context has its own KeyType.
+        var context = new WithoutBouncyCastle(typeof(MlKem1024).Assembly.Location);
+        try
+        {
+            var assembly = context.LoadFromAssemblyPath(typeof(MlKem1024).Assembly.Location);
+            T Of<T>(Type type, string method) where T : Delegate
+            {
+                var loaded = assembly.GetType(type.FullName!, throwOnError: true)!;
+                var parameters = typeof(T).GetMethod("Invoke")!.GetParameters();
+                var target = loaded.GetMethods().Single(candidate => candidate.Name == method
+                    && candidate.GetParameters().Skip(1).Select(parameter => parameter.ParameterType)
+                        .SequenceEqual(parameters.Skip(1).Select(parameter => parameter.ParameterType)));
+                return target.CreateDelegate<T>(Activator.CreateInstance(loaded));
+            }
+
+            const int kem = (int)KeyType.MlKem1024, dsa = (int)KeyType.MlDsa87;
+            var operations = new Dictionary<string, Action>
+            {
+                ["generate ML-KEM-1024"] = () => Of<PublicGenerate>(typeof(DefaultKeyGenerator), nameof(DefaultKeyGenerator.Generate))(kem),
+                ["generate ML-DSA-87"] = () => Of<PublicGenerate>(typeof(DefaultKeyGenerator), nameof(DefaultKeyGenerator.Generate))(dsa),
+                ["decapsulate"] = () => Of<PublicTwo>(typeof(DefaultKemProvider), nameof(DefaultKemProvider.Decapsulate))(
+                    kem, new byte[64], new byte[1568]),
+                ["sign"] = () => Of<PublicTwo>(typeof(DefaultCryptoProvider), nameof(DefaultCryptoProvider.Sign))(dsa, new byte[32], []),
+                ["verify"] = () => Of<PublicVerify>(typeof(DefaultCryptoProvider), nameof(DefaultCryptoProvider.Verify))(
+                    dsa, new byte[2592], [], new byte[4627]),
+            };
+
+            foreach (var (name, operation) in operations)
+                operation.Should().ThrowExactly<CryptographicException>(name).WithInnerException<FileNotFoundException>();
+
+            // The rest of the library works without it.
+            Of<PublicGenerate>(typeof(DefaultKeyGenerator), nameof(DefaultKeyGenerator.Generate))((int)KeyType.Ed25519)
+                .Should().NotBeNull();
+        }
+        finally
+        {
+            context.Unload();
+        }
+    }
+
+    private delegate object PublicGenerate(int keyType);
+
+    private delegate byte[] PublicTwo(int keyType, ReadOnlySpan<byte> first, ReadOnlySpan<byte> second);
+
+    private delegate bool PublicVerify(
+        int keyType, ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature);
+
+    [Fact]
     public void AMissingBouncyCastleAssembly_IsACryptographicException_ForEveryOperation()
     {
         // The runtime reports a missing assembly when it compiles the first method that needs it, which

@@ -22,10 +22,18 @@ public interface ICryptoProvider
     /// <see cref="Sign(KeyType, ReadOnlySpan{byte}, ReadOnlySpan{byte}, EcdsaSignatureFormat)"/>
     /// overload.
     /// </summary>
+    /// <remarks>
+    /// <b>ML-DSA-87</b> (FIPS 204) signs the data itself, not a hash of it, with an empty context, as
+    /// RFC 9964 requires for JOSE and COSE. The signature is 4627 bytes. <see cref="DefaultCryptoProvider"/>
+    /// mixes fresh random bytes into each one, so two signatures of the same data differ: do not compare
+    /// signatures, verify them. The private key is the 32-byte seed.
+    /// </remarks>
     /// <exception cref="ArgumentException"><paramref name="keyType"/> cannot sign:
     /// <see cref="KeyType.X25519"/>, <see cref="KeyType.MlKem1024"/>, or a value outside the enum. <see cref="DefaultCryptoProvider"/>
     /// names <paramref name="keyType"/>, and names <paramref name="privateKey"/> for a private key
     /// that is not valid for the key type.</exception>
+    /// <exception cref="CryptographicException">For ML-DSA-87, the random generator or the post-quantum
+    /// backend failed.</exception>
     byte[] Sign(KeyType keyType, ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> data);
 
     /// <summary>
@@ -69,18 +77,27 @@ public interface ICryptoProvider
     /// It returns <c>false</c> for a hybrid encoding (prefix <c>0x06</c> or <c>0x07</c>), even of
     /// the signing key's own point (issue #83).
     /// </para>
+    /// <para>
+    /// <b>ML-DSA-87.</b> A signature that is not 4627 bytes returns <c>false</c>, like any other signature
+    /// that does not verify, and so does one made with a context, because this method always uses an empty
+    /// one. A public key that is not 2592 bytes throws, as it does for Ed25519; FIPS 204 §3.6.2 would return
+    /// <c>false</c> for that too. <b>A failure of the backend throws <see cref="CryptographicException"/> and
+    /// never returns <c>false</c></b>, because then nobody knows whether the signature is valid. Implementers
+    /// must keep these two answers apart.
+    /// </para>
     /// </remarks>
     /// <exception cref="ArgumentException"><paramref name="keyType"/> cannot verify:
-    /// <see cref="KeyType.X25519"/>, <see cref="KeyType.MlKem1024"/>, or a value outside the enum. Or, for Ed25519, P-256, P-384 or
-    /// P-521, <paramref name="publicKey"/> has a length or SEC1 prefix the key type does not allow.
+    /// <see cref="KeyType.X25519"/>, <see cref="KeyType.MlKem1024"/>, or a value outside the enum. Or, for Ed25519, P-256, P-384,
+    /// P-521 or ML-DSA-87, <paramref name="publicKey"/> has a length or SEC1 prefix the key type does not allow.
     /// <see cref="DefaultCryptoProvider"/> names the parameter at fault. It returns <c>false</c> for a
     /// secp256k1 public key it cannot decode, and for a NIST point of the right length that is not
     /// on the curve.</exception>
+    /// <exception cref="CryptographicException">For ML-DSA-87, the post-quantum backend failed.</exception>
     bool Verify(KeyType keyType, ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature);
 
     /// <summary>
     /// Sign data with an explicit NIST-curve ECDSA signature format. The other key types
-    /// (Ed25519, secp256k1) ignore <paramref name="format"/> and return their
+    /// (Ed25519, secp256k1, ML-DSA-87) ignore <paramref name="format"/> and return their
     /// algorithm-native wire format — secp256k1 already returns 64-byte compact (R‖S),
     /// which matches <see cref="EcdsaSignatureFormat.IeeeP1363"/>.
     /// </summary>
@@ -89,12 +106,13 @@ public interface ICryptoProvider
     /// a defined <see cref="EcdsaSignatureFormat"/>. <see cref="DefaultCryptoProvider"/> names the
     /// parameter at fault, <paramref name="format"/> whenever it is one of them, and names
     /// <paramref name="privateKey"/> for a private key that is not valid for the key type.</exception>
+    /// <exception cref="CryptographicException">As for the other overload.</exception>
     byte[] Sign(KeyType keyType, ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> data, EcdsaSignatureFormat format);
 
     /// <summary>
     /// Verify a NIST-curve ECDSA signature in the specified format. A DER signature passed
     /// with <see cref="EcdsaSignatureFormat.IeeeP1363"/> (or vice versa) returns
-    /// <c>false</c> — not an exception. The other key types (Ed25519, secp256k1) ignore
+    /// <c>false</c> — not an exception. The other key types (Ed25519, secp256k1, ML-DSA-87) ignore
     /// <paramref name="format"/>.
     /// </summary>
     /// <remarks>
@@ -113,6 +131,7 @@ public interface ICryptoProvider
     /// a defined <see cref="EcdsaSignatureFormat"/>. Or <paramref name="publicKey"/> is refused as by
     /// the other overload. <see cref="DefaultCryptoProvider"/> names the parameter at fault,
     /// <paramref name="format"/> whenever it is one of them.</exception>
+    /// <exception cref="CryptographicException">As for the other overload.</exception>
     bool Verify(KeyType keyType, ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature, EcdsaSignatureFormat format);
 
     /// <summary>

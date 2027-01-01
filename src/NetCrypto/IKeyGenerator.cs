@@ -15,7 +15,12 @@ public interface IKeyGenerator
     KeyPair Generate(KeyType keyType);
 
     /// <summary>Restore a key pair from an existing private key. For ML-KEM-1024 that is the 64-byte seed
-    /// <c>d ‖ z</c>, not the expanded decapsulation key.</summary>
+    /// <c>d ‖ z</c>, not the expanded decapsulation key. For ML-DSA-87 it is the 32-byte seed <c>ξ</c>, not the
+    /// expanded private key.</summary>
+    /// <remarks>
+    /// A private key does not say its type. 32 bytes can be a key of several types, so check where the type
+    /// came from: with the wrong one you get another key pair, not an error.
+    /// </remarks>
     /// <exception cref="ArgumentException"><paramref name="keyType"/> is outside the enum, or
     /// <paramref name="privateKey"/> is not a valid private key for it.
     /// <see cref="DefaultKeyGenerator"/> names the parameter at fault, <paramref name="keyType"/>

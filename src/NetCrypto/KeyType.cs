@@ -28,4 +28,10 @@ public enum KeyType
     /// </summary>
     // Explicit: 6 and 7 meant other key types before 3.0.0 (#151). Do not reuse them.
     MlKem1024 = 8,
+
+    /// <summary>
+    /// ML-DSA-87 signing key (FIPS 204). The public key is 2592 bytes. The private key is the 32-byte
+    /// seed <c>ξ</c>, never the 4896-byte expanded private key.
+    /// </summary>
+    MlDsa87 = 9,
 }

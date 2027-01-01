@@ -2,7 +2,7 @@ namespace NetCrypto;
 
 /// <summary>
 /// The algorithm identifiers NetCrypto mints and understands, one per concrete
-/// (curve, hash, <em>observable encoding</em>) combination, and one for ML-KEM-1024.
+/// (curve, hash, <em>observable encoding</em>) combination, and one each for ML-DSA-87 and ML-KEM-1024.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -16,7 +16,7 @@ namespace NetCrypto;
 /// Encoding is part of the identifier, not a separate knob, which is what makes
 /// <see cref="EcdsaSignatureFormat"/> reachable for a key that never leaves its store.
 /// secp256k1 deliberately has no DER variant: its signatures are always fixed-width 64-byte
-/// compact <c>R‖S</c>. The Ed25519 wire format is fixed by its algorithm.
+/// compact <c>R‖S</c>. The Ed25519 and ML-DSA-87 wire formats are fixed by their algorithms.
 /// </para>
 /// <para>
 /// This list is not exhaustive for third-party stores. A backend is free to advertise
@@ -55,6 +55,12 @@ public static class KeyStoreAlgorithms
     /// there is no DER counterpart. Key type: <see cref="KeyType.Secp256k1"/>.
     /// </summary>
     public static KeyStoreAlgorithmId Es256K { get; } = new("es256k");
+
+    /// <summary>
+    /// ML-DSA-87 (FIPS 204), pure and with an empty context: a 4627-byte signature. Two signatures of the
+    /// same data differ. Key type: <see cref="KeyType.MlDsa87"/>.
+    /// </summary>
+    public static KeyStoreAlgorithmId MlDsa87 { get; } = new("ml-dsa-87");
 
     /// <summary>Raw X25519 ECDH — returns the shared secret Z, no KDF. Key type: <see cref="KeyType.X25519"/>.</summary>
     public static KeyStoreAlgorithmId EcdhX25519 { get; } = new("ecdh-x25519");
@@ -103,6 +109,7 @@ internal static class KeyStoreAlgorithmTable
         // secp256k1 ignores the format flag in the provider and always emits compact R‖S,
         // which is what IeeeP1363 names; recording it here keeps the table honest.
         new(KeyStoreAlgorithms.Es256K, KeyType.Secp256k1, KeyStoreOperation.Sign, EcdsaSignatureFormat.IeeeP1363),
+        new(KeyStoreAlgorithms.MlDsa87, KeyType.MlDsa87, KeyStoreOperation.Sign, EcdsaSignatureFormat.Der),
         new(KeyStoreAlgorithms.EcdhX25519, KeyType.X25519, KeyStoreOperation.KeyAgreement, EcdsaSignatureFormat.Der),
         new(KeyStoreAlgorithms.EcdhP256, KeyType.P256, KeyStoreOperation.KeyAgreement, EcdsaSignatureFormat.Der),
         new(KeyStoreAlgorithms.EcdhP384, KeyType.P384, KeyStoreOperation.KeyAgreement, EcdsaSignatureFormat.Der),
@@ -141,6 +148,7 @@ internal static class KeyStoreAlgorithmTable
         "es384-p1363" => new(96, Exact: true),
         "es512-p1363" => new(132, Exact: true),
         "es256k" => new(64, Exact: true),
+        "ml-dsa-87" => new(MlDsa87.SignatureSize, Exact: true),
         // DER is variable-width, so only an upper bound applies: 72, 104 and 141 bytes.
         "es256-der" => new(MaxDerEcdsaSignatureLength(32), Exact: false),
         "es384-der" => new(MaxDerEcdsaSignatureLength(48), Exact: false),
@@ -155,7 +163,7 @@ internal static class KeyStoreAlgorithmTable
     /// signatures <see cref="DefaultCryptoProvider"/> can refuse for being a DER spelling of a
     /// valid <c>(r, s)</c> other than the canonical one (issue #83). Read by identifier, not by
     /// <see cref="KeyStoreAlgorithmSpec.Format"/>, which this table also sets to
-    /// <see cref="EcdsaSignatureFormat.Der"/> for Ed25519, whose provider ignores it.
+    /// <see cref="EcdsaSignatureFormat.Der"/> for Ed25519 and ML-DSA-87, whose provider ignores it.
     /// <see cref="CapableInMemoryKeyStore"/> and <see cref="KeyInstanceSigner"/> both read it, so
     /// their messages for a signature that does not verify name a DER cause for the same
     /// identifiers and for no others.

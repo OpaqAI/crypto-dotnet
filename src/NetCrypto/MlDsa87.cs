@@ -4,8 +4,9 @@ namespace NetCrypto;
 
 /// <summary>
 /// ML-DSA-87 signatures (FIPS 204, pure ML-DSA with a context) over an
-/// <see cref="IPostQuantumBackend"/>. Internal: the public operations are designed in issue #72
-/// (PRD FR-24).
+/// <see cref="IPostQuantumBackend"/>. Internal: <see cref="DefaultCryptoProvider"/> and
+/// <see cref="DefaultKeyGenerator"/> are the public way in, and they always use an empty context
+/// (PRD FR-24 and FR-26).
 /// </summary>
 /// <remarks>
 /// <para>
