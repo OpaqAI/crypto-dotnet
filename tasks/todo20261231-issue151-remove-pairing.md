@@ -114,7 +114,11 @@ All dates are 31 December 2026 and 1 January 2027, local time. macOS is arm64, S
 `AppleCommonCryptoCryptographicException`, "No keychain is available", while the machine was heavily loaded.
 The next two full runs passed. Later the machine's keychain stopped answering: every elliptic-curve key
 import on macOS then hung, in the smoke program that had passed earlier too. So the final commits were
-tested on Linux, not on macOS. They change tests and documents only. macOS and Windows are left to CI.
+tested on Linux first. They change tests and documents only.
+
+After the machine restarted on 1 January 2027, the keychain worked again. At `f0a5a1c` on macOS the build had
+0 warnings and 0 errors, 2,690 + 49 tests passed, all ten samples exited 0, `ApiCoverageCheck` passed, and the
+9 release-script tests passed. Windows is left to CI.
 
 An early commit contained compiled Python files by mistake. It was corrected before anything was pushed.
 
