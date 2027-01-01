@@ -144,7 +144,7 @@ class PinnedActionsTests(unittest.TestCase):
     def test_unusual_file_names_are_checked(self):
         unpinned = workflow("      - uses: actions/cache@v4")
         for name in ("workflows/.yml", "workflows/.yaml", "workflows/..yml", "workflows/CI.YML",
-                     "actions/setup/Action.yml"):
+                     "actions/setup/Action.yml", "actions/group/setup/action.yml"):
             with self.subTest(name=name):
                 self.assert_refused({
                     ".github/workflows/build.yml": workflow(f"      - uses: actions/checkout@{SHA}"),

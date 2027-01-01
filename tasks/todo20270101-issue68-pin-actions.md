@@ -1,8 +1,9 @@
 # Issue #68: pin GitHub Actions to full commit SHAs
 
 Issue: [#68](https://github.com/OpaqAI/crypto-dotnet/issues/68), milestone 3.0.0. Branch
-`chore/pin-actions-issue-68`, stacked on `feat/remove-pairing-schemes-issue-151`
-([PR #154](https://github.com/OpaqAI/crypto-dotnet/pull/154)) at `6159b52`.
+`chore/pin-actions-issue-68`, started on the #151 branch at `6159b52`.
+[PR #154](https://github.com/OpaqAI/crypto-dotnet/pull/154) has since merged as `f72b7c0`, so this
+pull request targets `main`.
 
 The owner approved this issue with the milestone plan, so the plan gate is met as long as the work
 stays inside the issue. Nothing here departs from it. PRD: FR-20 and FR-21.
@@ -66,12 +67,14 @@ issue's table describes 1.9.1, before #151 removed the native jobs and `rust-aud
      `dotnet nuget push` on that image with no checkout and no `setup-dotnet`.
 
 4. **The check parses YAML.** `.github/check-pinned-actions.py` walks every `uses` key that a YAML
-   parser finds in any YAML file under `.github/`. Text matching would miss quoted keys, flow style,
-   anchors and escapes. It needs PyYAML, which the other scripts do not. If the runner image ever
-   drops it, the check fails; it does not pass.
-   - Accepted: `owner/repo[/path]@<40 lower-case hex>`, `docker://image@sha256:<64 hex>`, and a
-     local `./.github/…` or `$/.github/…` reference whose file the check has also read.
-   - Refused: everything else, a file it cannot parse, and a run that finds no workflow.
+   parser finds in the workflows and in any `action.yml` under `.github/`. Text matching would miss
+   quoted keys, flow style, anchors and escapes. It needs PyYAML, which the other scripts do not. If
+   the runner image ever drops it, the check fails; it does not pass.
+   - Accepted: `owner/repo[/path]@<40 lower-case hex>`, `docker://image@sha256:<64 hex>`, and
+     `$/.github/…` naming a file the check has also read.
+   - Refused: everything else, a file it cannot parse, and a run that finds no workflow. `./` is
+     refused because in a step it means the workspace. GitHub recommends `$/` for both actions and
+     reusable workflows in the same repository. No local action exists today.
    - It cannot tell whether a SHA really belongs to the named repository or matches the version
      comment. That stays with the reviewer, and the PRD gives the command.
 
@@ -84,24 +87,95 @@ issue's table describes 1.9.1, before #151 removed the native jobs and `rust-aud
 
 ## Work
 
-- [ ] Pin every `uses:` line, with an exact version comment (fourteen today, twelve after the next item)
-- [ ] Cut `publish` to two actions, with a reason for each
-- [ ] `.github/check-pinned-actions.py` and its tests, run in `release-checks`
-- [ ] Update `test_check_release_workflow.py` for SHA pins and the shape of `publish`
-- [ ] `.github/dependabot.yml`
-- [ ] PRD FR-20 and FR-21, changelog
-- [ ] Gates below, then the pull request
+- [x] Pin every `uses:` line, with an exact version comment (fourteen today, twelve after the next item)
+- [x] Cut `publish` to two actions, with a reason for each
+- [x] `.github/check-pinned-actions.py` and its tests, run in `release-checks`
+- [x] Update `test_check_release_workflow.py` for SHA pins and the shape of `publish`
+- [x] `.github/dependabot.yml`
+- [x] PRD FR-20 and FR-21, changelog
+- [x] Gates below
+- [ ] Pull request open and its checks green
 
 ## Acceptance evidence
 
-- [ ] The check passes on the branch and fails on a deliberately unpinned line
-- [ ] All `.github` tests pass, and the changed ones fail without the change
-- [ ] actionlint on both workflows
-- [ ] `gh release create` and `dotnet nuget push` shown working without a checkout
-- [ ] Upload and download at the new versions shown working together on a runner
-- [ ] Independent adversarial pass, with each finding checked
-- [ ] Pull request checks green
+- [x] The check passes on the branch and fails on a deliberately unpinned line
+- [x] All `.github` tests pass, and the changed ones fail without the change
+- [x] actionlint on both workflows
+- [x] `gh release create` and `dotnet nuget push` shown working without a checkout
+- [x] Upload and download at the new versions shown working together on a runner
+- [x] Independent adversarial pass, with each finding checked
 
 ## Review
 
-To be filled in.
+Local runs are on macOS arm64 with Python 3.12.7 and PyYAML 6.0.3. No C# changed, so the .NET suite
+was not run locally; CI runs it on the pull request.
+
+### Gates
+
+| Gate | Command | Result |
+| --- | --- | --- |
+| The check passes on the branch | `python3 .github/check-pinned-actions.py` | `All 12 action references in 2 files are pinned.`, exit 0 |
+| It fails on one unpinned line | `NuGet/login@v1` put back in a copy | `.github/workflows/release.yml:165: not pinned to a full commit SHA: 'NuGet/login@v1'`, exit 1 |
+| It fails on the old workflows | the check over `.github` from the base branch | all 14 references reported, exit 1 |
+| Script tests | `python3 -m unittest discover -s .github -p 'test_check_*.py'` | 22 tests, OK |
+| Mutations | 35 edits to the check, `build.yml` and `release.yml`, one at a time | every one fails a test |
+| Workflow syntax | actionlint 1.7.12 with shellcheck, from its release archive, checksum verified | no findings |
+
+### The publish job on a real runner
+
+A temporary workflow, added in `b6cea6e` and removed in `03991fc`, ran the two publish commands on
+`ubuntu-latest` in [run 53151991631](https://github.com/OpaqAI/crypto-dotnet/actions/runs/53151991631).
+It had a read-only token, no OIDC permission, and talked only to a mock server on the runner.
+
+- Image `ubuntu-26.04`, version `20261220.41.1`.
+- `upload-artifact` v7.0.2 and `download-artifact` v8.0.2 worked together. The downloaded package
+  matched its checksum.
+- No git checkout was present. `dotnet nuget push` with the image's SDK 11.0.101 sent the `.nupkg`
+  and the `.snupkg`. The old job would have used the same SDK: it had no `global.json`, and
+  `setup-dotnet` found 10.0.405 already installed beside it.
+- `gh release create --verify-tag --generate-notes` 2.108.0 with `GH_REPO` checked the tag, created a
+  draft, uploaded three assets and published it. Without `GH_REPO` it fails (run locally).
+- PyYAML 6.0.3 is present for the system Python 3.14.4. The image's documentation does not list it.
+
+Not shown: the real NuGet token exchange, a real release, and `download-artifact` v8 on macOS and
+Windows. All three run for the first time at the next tag. `smoke` uses the download on all three
+systems, and it runs before `publish`.
+
+### Adversarial pass
+
+Three rounds by independent agents. The first two compared the check with GitHub's published workflow
+parser from `actions/runner`. I reproduced each bypass before fixing it.
+
+| Round | Finding | Outcome |
+| --- | --- | --- |
+| 1 | The key `${{ 'uses' }}` is read by GitHub as `uses` and was not seen | Fixed and tested |
+| 1 | `./folder@<sha>` and paths with `..` passed as pinned remote actions | Fixed and tested |
+| 1 | `./` resolves in the workspace, where an earlier step may have put other code | `./` refused, `$/` accepted |
+| 1 | False failure on a CodeQL configuration, and on an environment variable named `USES` | Fixed: only workflows and action files are read, and the key is case-sensitive |
+| 1 | The wiring test missed `if: false`, `continue-on-error` and path filters | Fixed: the test reads the parsed `build.yml` |
+| 1 | `.gitattributes` could show the check another file than GitHub reads; `.github/yaml.py` could replace the parser | Not fixed. Both need a deliberate edit that the pull request shows, like an edit to the check itself. The docstring and the PRD state that limit |
+| 1 | Nothing requires the check to pass before a merge | Owner's settings, see below |
+| 1, 2 | A local Docker action can name a mutable `image:` | Limit stated. No such action exists |
+| 2 | A workflow file named only `.yml` was never read, and GitHub runs such files | Fixed and tested |
+| 2 | The text said `./` is the workspace; that is not so for a reusable workflow | Text corrected |
+| 2 | `Action.yml` was not read, and the publish test missed flow style | Fixed and tested |
+| 2 | A `uses` key that is not an action, such as an input name, is refused | Kept: it fails safe, and the message explains the `${{` rule |
+| 3 | No bypass and no false sentence. An action two folders deep had no test | Test added |
+
+Attacks that found nothing: about 511,000 and 350,000 generated workflows compared with GitHub's
+parser, where a control with a known hole was caught both times; tags, aliases, merge keys, multiple
+documents and odd encodings; all five pins resolved again; and the publish job's retry behaviour.
+
+Left as they are: a folder or a dangling symlink with a workflow's name ends in a traceback, exit 1.
+
+### Open, for the owner or a later issue
+
+- The repository setting that requires SHA-pinned actions, after the merge (D7). It does not cover
+  reusable workflows; this check does.
+- `main` has no required checks, so a red `release-checks` does not block a merge. The release
+  admission script does require a green `build.yml` run on `main`.
+- GitHub made [workflow lockfiles](https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles)
+  generally available in October 2026 and says they supersede SHA pinning for repositories that
+  adopt them.
+- GitHub raises Dependabot alerts only for actions referenced by version, not by SHA. The weekly
+  update pull requests are the signal instead.
