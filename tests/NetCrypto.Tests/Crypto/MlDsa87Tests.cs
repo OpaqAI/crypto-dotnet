@@ -81,6 +81,50 @@ public class MlDsa87Tests
         Array.Resize(ref signature, length);
 
         MlDsa87.Default.Verify(PublicKey, Message, Context, signature).Should().BeFalse();
+
+        // The stub calls every signature valid, so here the refusal is NetCrypto's own.
+        new MlDsa87(new StubPostQuantumBackend()).Verify(PublicKey, Message, Context, signature).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Verify_RefusesAnotherEncodingOfTheSameHint()
+    {
+        // The hint is 75 index bytes, used from the front and zero after that, then one running count for
+        // each of the 8 polynomials. Another encoding of the same hint would be a second valid signature.
+        const int indices = 4544, used = 4626, capacity = 75;
+        var signature = MlDsa87.Default.Sign(Seed, Message, Context);
+        while (signature[4619] < 2 || signature[used] == capacity)
+            signature = MlDsa87.Default.Sign(Seed, Message, Context);
+
+        Refused("two indices swapped", bytes => (bytes[indices], bytes[indices + 1]) = (bytes[indices + 1], bytes[indices]));
+        Refused("an index repeated", bytes => bytes[indices + 1] = bytes[indices]);
+        Refused("an unused index set", bytes => bytes[indices + capacity - 1] = 1);
+        Refused("a count above the capacity", bytes => bytes[used] = capacity + 1);
+        Refused("counts that go down", bytes => bytes[used] = 0);
+        Refused("every count at its largest", bytes => bytes.AsSpan(4619).Fill(0xFF));
+
+        void Refused(string change, Action<byte[]> apply)
+        {
+            var changed = signature.ToArray();
+            apply(changed);
+            MlDsa87.Default.Verify(PublicKey, Message, Context, changed).Should().BeFalse(change);
+        }
+    }
+
+    [Fact]
+    public void Verify_IsFalseAndNeverThrows_ForBytesOfTheRightLength()
+    {
+        for (var i = 0; i < 200; i++)
+            MlDsa87.Default.Verify(
+                    RandomNumberGenerator.GetBytes(2592), Message, Context, RandomNumberGenerator.GetBytes(4627))
+                .Should().BeFalse();
+
+        foreach (var fill in new byte[] { 0x00, 0xFF })
+        {
+            var key = new byte[2592];
+            key.AsSpan().Fill(fill);
+            MlDsa87.Default.Verify(key, Message, Context, MlDsa87.Default.Sign(Seed, Message, Context)).Should().BeFalse();
+        }
     }
 
     [Theory]

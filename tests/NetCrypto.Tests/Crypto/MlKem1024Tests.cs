@@ -60,6 +60,17 @@ public class MlKem1024Tests
             .And.NotEqual(sharedSecret);
     }
 
+    [Fact]
+    public void Decapsulate_NeverThrows_ForBytesOfTheRightLength()
+    {
+        var zeros = new byte[1568];
+        var ones = Enumerable.Repeat((byte)0xFF, 1568).ToArray();
+
+        foreach (var ciphertext in Enumerable.Range(0, 200).Select(_ => RandomNumberGenerator.GetBytes(1568)).Append(zeros).Append(ones))
+            MlKem1024.Default.Decapsulate(Seed, ciphertext).Should()
+                .Equal(NistAcvpPostQuantumTests.ImplicitRejectionSecret(Seed.AsSpan(32), ciphertext));
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(32)]
