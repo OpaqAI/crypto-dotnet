@@ -133,21 +133,31 @@ public interface ICryptoProvider
     /// (P-521 added in issue #61.) Other key types throw <see cref="ArgumentException"/>.
     /// </param>
     /// <param name="privateKey">Raw private key bytes for <paramref name="keyType"/>.</param>
-    /// <param name="publicKey">Remote public key in the canonical encoding for <paramref name="keyType"/>:
+    /// <param name="publicKey">Remote public key, encoded for <paramref name="keyType"/>:
     /// raw 32 bytes for X25519; SEC1 compressed (0x02/0x03 || X) or uncompressed (0x04 || X || Y) for NIST curves.</param>
     /// <returns>The raw ECDH shared secret "Z": 32 bytes for X25519 and P-256; 48 bytes for P-384 (X-coordinate of the shared point).</returns>
-    /// <exception cref="ArgumentException">If <paramref name="keyType"/> is not an ECDH-capable curve.</exception>
-    /// <exception cref="CryptographicException">If key agreement fails (e.g. invalid point, mismatched curve).</exception>
+    /// <exception cref="ArgumentException">If <paramref name="keyType"/> is not an ECDH-capable curve, or a
+    /// key is not one the provider can read for it, such as one with the wrong length or prefix. The
+    /// exception names the parameter.</exception>
+    /// <exception cref="CryptographicException">If key agreement fails (e.g. a NIST point that is not on the curve, or a low-order X25519 point).</exception>
     /// <remarks>
     /// This is a low-level primitive. Apply a NIST SP 800-56A-conformant KDF (Concat KDF, HKDF, KMAC)
     /// before using the output as keying material. See RFC 7518 §4.6 for the JOSE ECDH-ES binding.
     /// <para>
     /// For implementers: <see cref="CapableInMemoryKeyStore"/> checks the peer key itself before it
-    /// calls this method, so it never passes an invalid point, and it reports a
-    /// <see cref="CryptographicException"/> from here as <see cref="KeyStoreError.Unavailable"/>, a
-    /// failure of the provider. A provider that cannot use a valid peer key, because it does not support
-    /// the encoding for example, throws <see cref="ArgumentException"/> naming
-    /// <paramref name="publicKey"/>, which the store reports as a fault in the request.
+    /// calls this method, and passes only the encodings listed above. On a NIST curve,
+    /// <paramref name="publicKey"/> is then a point on the curve, with its coordinates in range, and
+    /// not the point at infinity. On X25519 it is not a low-order point, but it can have the top bit
+    /// set, encode a coordinate at or above p, or lie on the curve's twist: X25519 as RFC 7748
+    /// specifies it gives a shared secret for all of these. Other callers promise none of this, so a
+    /// provider still validates the key itself.
+    /// </para>
+    /// <para>
+    /// That store therefore reports a <see cref="CryptographicException"/> from this method as
+    /// <see cref="KeyStoreError.Unavailable"/>, a failure of the provider. A provider that cannot use
+    /// a peer key the store passed, because it does not support the encoding for example, throws
+    /// <see cref="ArgumentException"/> naming <paramref name="publicKey"/>, which the store reports as
+    /// a fault in the request.
     /// </para>
     /// </remarks>
     byte[] DeriveSharedSecret(KeyType keyType, ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> publicKey);

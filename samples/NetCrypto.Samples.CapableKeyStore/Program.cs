@@ -177,9 +177,12 @@ byte[] z = await store.DeriveSharedSecretAsync(agreement);
 Console.WriteLine($"  PeerPublicKey: {agreement.PeerPublicKey.Length} bytes in the curve's canonical encoding");
 Console.WriteLine($"  Z: {z.Length} bytes — apply Concat KDF / HKDF before use as keying material");
 
-// An unusable peer key, here a low-order X25519 point, is the request's fault: reject the peer.
-// KeyStoreException with Unavailable would mean that the store or its provider failed. That says
-// nothing about the peer key, so keep the peer and retry a bounded number of times.
+// An unusable peer key, here a low-order X25519 point, is the request's fault: reject the key, once
+// you know that the algorithm is the peer's. From this store, KeyStoreException with Unavailable
+// would mean that the store or its provider failed. That says nothing about the peer key, so keep the
+// peer, and consider a bounded retry for a transient failure. A store with a remote backend can also
+// raise AccessDenied (stop) or Throttled (wait before you retry), so branch on Error, and honor
+// RetryAfter when it is set.
 try
 {
     await store.DeriveSharedSecretAsync(agreement with { PeerPublicKey = new byte[32] });

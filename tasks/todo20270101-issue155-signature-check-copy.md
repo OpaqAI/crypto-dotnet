@@ -68,7 +68,8 @@ The five older behaviours in #110's Review, a signature check in `KeyPairSigner`
 
 All runs are from 1 January 2027, local time, on macOS arm64.
 
-**The adversarial pass is not done, so the pull request is not open.** See below.
+**The adversarial pass is not done.** On 1 January 2027 the owner decided to open the pull request without
+it, to say so there, and to ask the external reviewer to run one before the merge. See below.
 
 ### The issue's table, for all eight signing algorithms
 
@@ -99,8 +100,8 @@ The provider writes other data over the span it receives and signs it. The resul
 
 One independent agent was started on `8aa2b35`. The model's safeguards stopped it partway (`[cyber]`, request
 `req_011Cic2hJyNvywz24viQA4F7`), and it delivered no report. It was not started again with other wording, and
-its work was not taken over here. Whatever it left in its scratch folder is not a result. Someone has to run
-the pass before the pull request opens.
+its work was not taken over here. Whatever it left in its scratch folder is not a result. Someone independent
+has to run the pass before the merge.
 
 ### Regression tests shown to be genuine
 

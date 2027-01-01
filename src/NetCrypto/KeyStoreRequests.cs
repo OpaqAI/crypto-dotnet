@@ -151,7 +151,7 @@ public sealed record KeySignDigestRequest(string Alias, KeyInstanceId InstanceId
 /// <param name="InstanceId">The key instance the caller believes the alias holds.</param>
 /// <param name="Algorithm">The advertised ECDH algorithm identifier — see <see cref="KeyStoreAlgorithms"/>.</param>
 /// <param name="PeerPublicKey">
-/// The peer's public key in the canonical encoding for the curve: raw 32 bytes for X25519;
+/// The peer's public key, encoded for the algorithm: raw 32 bytes for X25519;
 /// SEC1 compressed (<c>0x02</c>/<c>0x03</c> ‖ X) or uncompressed (<c>0x04</c> ‖ X ‖ Y) for the
 /// NIST curves.
 /// </param>

@@ -478,14 +478,24 @@ precisely so that it can — but must never reuse one of these for different obs
     platform exception type leaks**, and the original is preserved as `InnerException`. Argument
     faults remain parameter-named `ArgumentException`/`ArgumentNullException` per NFR-3 — a
     caller's own mistake must not be retried as a backend condition, so an unusable peer public key
-    (an off-curve or low-order point) is a parameter fault, not `Unavailable`. The store decides that
-    **from the key itself, before it calls its provider**. A `CryptographicException` does not say
-    which side is at fault, so once the peer key has passed, that exception is a backend failure,
-    `Unavailable`, as it is on a path whose only caller input is opaque bytes (issue #110). On
-    agreement, `Unavailable` is not a verdict on the peer key: the caller keeps the peer, retries a
-    bounded number of times, and then looks at the store and its provider. A cancellation claim is honored only when the caller's
-    token was actually cancelled. `Unavailable` may describe a permanent failure. Apply retry
-    policy to the outer error code and retry hint. Treat the inner exception as diagnostic only.
+    is a parameter fault, not `Unavailable`. For the ids in `KeyStoreAlgorithms`, unusable means the
+    wrong length or prefix; on a NIST curve, a point that is out of range, off the curve or the
+    identity; on X25519, a low-order point. X25519 ignores the top bit, reduces a coordinate at or
+    above p and also works on the curve's twist (RFC 7748), so none of these makes an X25519 key
+    unusable. A store that advertises an agreement id of its own makes the checks that id's curve
+    needs. The store decides **from the key itself, before it calls its provider**. A
+    `CryptographicException` does not say which side is at fault, so once the peer key has passed,
+    that exception is a backend failure, `Unavailable`, as it is on a path whose only caller input is
+    opaque bytes (issue #110). A backend that says unambiguously that it cannot process a usable key,
+    for example in an encoding it does not support, still gives a parameter fault. A policy denial is
+    `AccessDenied`. A cancellation claim is honored only when the caller's token was actually
+    cancelled.
+    Callers apply retry policy to the outer error code and retry hint, and treat the inner exception
+    as diagnostic only. They stop on `AccessDenied`, wait before they retry on `Throttled`, and
+    consider a bounded retry of `Unavailable` for a transient failure. The code does not say whether
+    the failure is transient, and it can be permanent, as an unusable stored key is, so the bound
+    matters. When `RetryAfter` is set, they wait at least that long. On agreement, a backend failure is
+    not a verdict on the peer key, so the caller does not reject the peer because of it.
 
 **Integrity obligations the FR-7b gates added** (each is NFR-6 applied to this surface; all four
 were found by the adversarial pass or the NFR-3 sweep against a first implementation that looked
@@ -755,8 +765,8 @@ so a token cancelled while the call waited is honored. The three request-based m
 that token check differently: after the replay lookup. A cancelled token throws
 `OperationCanceledException`, and the call has no effect. Transferred import material stays
 unread. So the store's checks on the call itself take precedence over cancellation. Faults found
-only once the key has been read are not reached: an unknown alias or stale instance, a stored key that cannot perform
-the operation (for `SignDigestAsync`, a key that is not secp256k1; for `CreateSignerAsync`, a key
+only once the key has been looked up are not reached: an unknown alias or stale instance, a stored
+key that cannot perform the operation (for `SignDigestAsync`, a key that is not secp256k1; for `CreateSignerAsync`, a key
 whose type does not match an advertised algorithm), or an unusable peer public key. An
 algorithm `CreateSignerAsync` does not advertise at all is the store's own check and is reported
 ahead of the cancellation. Providers, and the digest producer, take no token. Once one is
@@ -1046,7 +1056,9 @@ composition. A paged `ListKeysAsync` is out of scope and tracked separately.
     the entry in the backend.
   - Each test fails under an isolating mutant.
 - [ ] `MaxInputBytes + 1` on sign and agreement fails before the provider is called
-  (asserted with a counting provider); exactly `MaxInputBytes` is accepted.
+  (asserted with a counting provider). On sign, exactly `MaxInputBytes` is accepted. On agreement, a
+  peer key of exactly `MaxInputBytes` passes the size check, and is then refused for its length as
+  `ArgumentException(request)` without a provider call: the bound is larger than every valid encoding.
 - [ ] Peer public keys on `DeriveSharedSecretAsync(KeyAgreementRequest)` (issue #110):
   - Over usable, malformed and edge inputs on X25519, P-256, P-384 and P-521, the store accepts
     exactly the peer keys `DefaultCryptoProvider.DeriveSharedSecret` accepts. The comparison uses a
@@ -1054,11 +1066,12 @@ composition. A paged `ListKeysAsync` is out of scope and tracked separately.
     the size bound is `ArgumentException(request)` with the default provider's exception type inside, and
     the provider is not called. Its message is the same for every key refused under one algorithm.
     Every input except the pseudo-random ones also states the expected verdict. The inputs cover
-    compressed and uncompressed points, X = 0, coordinates at and above p, off-curve points, the
-    identity, hybrid and unknown prefixes, lengths one byte off, and points of the other curves.
+    coordinates at and above p and lengths one byte off on all four algorithms; on X25519, points on
+    the twist; and on the NIST curves, compressed and uncompressed points, X = 0, points off the curve,
+    the identity, hybrid and unknown prefixes, and points of the other curves.
   - All 14 encodings of a low-order X25519 point (five values, two of them also as u + p, each with
-    and without bit 255) are refused. The verdict on each X25519 input is the same for every private
-    key tried, unclamped edge values included.
+    and without bit 255) are refused. The verdict on each 32-byte X25519 input is the same for every
+    private key tried, unclamped edge values included.
   - With a usable peer key, a provider's `CryptographicException`, or any subclass of it, is `Unavailable`
     on every agreement algorithm, with the same exception inside and a null `RetryAfter`. A failure of the
     store's own check is `Unavailable` in the same way, for any exception other than the two it refuses a
@@ -1974,12 +1987,21 @@ Validating *input* certifies input handling, not boundary integrity. A delegatin
 
 ### FR-20 — `build.yml` (every PR and push to main)
 
-Matrix: `ubuntu-latest`, `macos-latest`, `windows-latest`. Steps per leg: `dotnet build -warnaserror`; `dotnet test`; run every sample; the FR-17 API coverage check. A separate Linux job runs the unit tests of the release admission and metadata scripts (FR-21).
+Matrix: `ubuntu-latest`, `macos-latest`, `windows-latest`. Steps per leg: `dotnet build -warnaserror`; `dotnet test`; run every sample; the FR-17 API coverage check. A separate Linux job runs the unit tests of the release admission and metadata scripts (FR-21) and the action-pinning check below.
+
+**Pinned actions.** A tag or branch can be moved to different code without a commit here. Every `uses:` in the workflows, and in any action under `.github/`, therefore names fixed code: a full 40-character commit SHA, an image digest for `docker://`, or `$/.github/…` for an action or workflow in this repository. The exact version follows a SHA in a comment. `.github/check-pinned-actions.py` fails on any other reference, including a tag on a reusable workflow. It also refuses `./` paths. In a step, GitHub resolves those in the workspace, where an earlier step may have put other code; `$/` is always this repository at the running commit. The check reads the files with a YAML parser and fails on a file it cannot parse. The parser is PyYAML, pinned by version and hash in `.github/requirements.txt`. CI installs it into a virtual environment that does not see the runner image's packages, and the job fails if the install does. README gives contributors the same commands. PyYAML is a tool for CI and is not a dependency of the package (§1.3).
+
+The check catches mistakes. It does not stop someone who also edits the check or the job that runs it. It reads only `uses:`, so it does not look inside pinned actions, or at Dockerfiles and the images that `container:`, `services:` or a Docker action's `image:` name. It cannot tell whether a SHA belongs to the repository it is written against, or whether the version comment is true. GitHub also runs a SHA that exists only in a fork. Whoever reviews a pin compares it with the action's own repository. The command prints the tag's commit, and for an annotated tag the line ending in `^{}` is the one to use:
+
+`git ls-remote https://github.com/<owner>/<repo> 'refs/tags/<version>*'`
+
+Dependabot proposes updates to the pinned actions, and to PyYAML in `.github/requirements.txt`, as weekly pull requests (`.github/dependabot.yml`). It does not cover NuGet packages.
 
 **Acceptance criteria:**
 - [ ] All three legs green.
 - [ ] All ten `samples/` projects are built and executed in each leg; each exits 0 (FR-17).
 - [ ] The release-script unit tests run on every PR and push to `main`.
+- [ ] The action-pinning check runs on every PR and push to `main`, passes, and fails on a reference to a tag, a branch or a short SHA.
 
 ### FR-21 — `release.yml` (on tag `v*`)
 
@@ -2016,6 +2038,11 @@ for `moisesja/crypto-dotnet`, and legacy long-lived keys for `NetCrypto` must be
 policy to govern all publishing. The policy goes inactive if its creator, the `user` named in
 `release.yml`, leaves the OpaqAI nuget.org organization.
 
+The publish job's token can publish, so the job runs two actions only. `actions/download-artifact`
+fetches the package that the earlier jobs built and ran, and `NuGet/login` exchanges the OIDC token.
+It has no checkout: `gh` finds the repository from `GH_REPO`, and `dotnet` and `gh` come from the
+runner image.
+
 The publish job authenticates and pushes to NuGet before creating the GitHub release and
 attaching assets. A failed NuGet step leaves GitHub release creation pending. The NuGet push
 skips duplicate package versions on retry. GitHub release creation requires the tag to already
@@ -2031,6 +2058,7 @@ Run `dotnet pack`; publish the SHA-256 checksum of the `.nupkg` as a release ass
   reviewer rules. NuGet shows the matching Trusted Publishing policy scoped to `NetCrypto`.
   Verify deployment approval and NuGet's environment requirement without publishing a package.
   Record the disposition of legacy API keys for `NetCrypto`.
+- [ ] The publish job uses `actions/download-artifact` and `NuGet/login`, and no other action.
 - [ ] The package contains `lib/net10.0/NetCrypto.dll` and no `runtimes/` folder: NetCrypto ships no native library of its own. The package step fails otherwise.
 - [ ] Checksum file lists one entry, the `.nupkg`.
 - [ ] Repo after release contains no new binaries (`git status` clean).

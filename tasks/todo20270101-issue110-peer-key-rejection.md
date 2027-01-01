@@ -50,7 +50,10 @@ injected provider. After that a `CryptographicException` from the provider is th
 - [x] Each new regression test fails with the fix undone, in a copy of the tree
 - [x] `input-validation-sweep` on the key-agreement path
 - [x] `adversarial-pass` by an independent agent, finished before the pull request opens
-- [ ] Pull request: `Refs #110`, no closing reference, checks green
+- [x] Pull request #157: `Refs #110`, no closing reference, checks green at `312dd3a`
+- [x] Merge `main` at `191be7f` (pinned actions), no conflicts
+- [x] First external review: two documentation points and a PRD nit, with an independent read of the result
+- [ ] Re-review, and approval of the final revision
 
 ## Acceptance evidence
 
@@ -160,3 +163,34 @@ public API cannot store, used to be reported ahead of an unusable peer key and i
 
 - A real libsodium failure during the store's own check. Only the test hook `PeerKeyCheckOverride` covers it.
 - Linux and Windows locally.
+
+### External review, round 1
+
+[The review](https://github.com/OpaqAI/crypto-dotnet/pull/157#pullrequestreview-6584674264) at `312dd3a` found
+no runtime blocker. All three points were correct.
+
+| Point | What was done |
+| --- | --- |
+| The retry advice on `ICapableKeyStore` fits only the in-memory store | Callers branch on `Error`: stop on `AccessDenied`, wait on `Throttled`, a bounded retry for a transient `Unavailable`, and `RetryAfter` when it is set. Same change in the README, PRD rule 10, the changelog and the sample. Text about the in-memory store says so |
+| "Off-curve" without an algorithm is wrong on X25519, and `ICryptoProvider` was vague about the guarantee | Each place names the NIST curves and X25519 separately. `ICryptoProvider` lists what the store guarantees about a peer key, per curve |
+| "Exactly `MaxInputBytes` is accepted" is not true of agreement | The criterion says the key passes the size check and is then refused for its length |
+
+An independent agent then read all the text of this pull request against the source, and again after the
+follow-up. Its first read, at `aa0c5bf`, found four false statements and nine that were too broad. The main ones:
+
+- The README told callers to reject the peer key after any refusal. A provider can refuse the encoding of a good
+  key, so the caller first checks the algorithm and the encoding.
+- The changelog said an unusable key is "still" an `ArgumentException`. With a custom provider that failed on such
+  a key in another way, the call used to give `Unavailable`.
+- The in-memory store's list of causes of `Unavailable` left out its own peer-key check.
+- Nothing said what an adapter does when its backend refuses a usable key, or which algorithm ids the list of
+  unusable keys covers.
+
+Its second read, at `b64c52d`, found one false sentence and three unclear ones in the new text. The README still
+rejected a good key in the hybrid SEC1 encoding, which the store refuses whatever the provider supports. These
+were corrected with the wording it suggested, and there was no third read.
+
+Run on macOS arm64 at `b64c52d` and again on the final text: the Release build with warnings as errors (0
+warnings), 2,735 + 49 tests, the ten samples, `ApiCoverageCheck`, the pinned-action check, and the 22 script tests.
+
+Only comments changed under `src/` and `samples/`, and nothing under `tests/`.

@@ -112,7 +112,7 @@ public sealed class DefaultCryptoProvider : ICryptoProvider
 
     /// <summary>
     /// Returns if <see cref="DeriveSharedSecret"/> accepts <paramref name="publicKey"/> as the peer
-    /// key for any valid private key, and otherwise throws what it would throw.
+    /// key for every valid private key, and otherwise throws what it would throw.
     /// <see cref="CapableInMemoryKeyStore"/> calls it before its injected provider, so a
     /// <see cref="CryptographicException"/> the provider throws afterwards is the provider's own
     /// failure (issue #110).
@@ -121,10 +121,10 @@ public sealed class DefaultCryptoProvider : ICryptoProvider
     /// Neither answer depends on the private key. The NIST curves have cofactor 1, so every point
     /// on the curve except the identity gives a shared point. X25519 clamps every scalar to 8m with
     /// 0 &lt; m &lt; 2^252, and m is below the large prime order on the curve and on its twist, so the
-    /// result is zero exactly when the peer point's order divides 8. Any other exception is a
-    /// failure of the check, not a verdict on the key: the NIST check is managed arithmetic that
-    /// raises <see cref="CryptographicException"/> only for a refused point, and on X25519 that
-    /// exception is this class's own report that the agreement gave no shared secret.
+    /// result is zero exactly when the peer point's order divides 8. An exception other than those
+    /// listed below is a failure of the check, not a verdict on the key: the NIST check is managed
+    /// arithmetic that raises <see cref="CryptographicException"/> only for a refused point, and on
+    /// X25519 that exception is this class's own report that the agreement gave no shared secret.
     /// </remarks>
     /// <exception cref="ArgumentException"><paramref name="publicKey"/> has the wrong length or
     /// prefix, naming <paramref name="publicKey"/>; or <paramref name="keyType"/> cannot agree,

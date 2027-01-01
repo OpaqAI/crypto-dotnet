@@ -78,9 +78,9 @@ namespace NetCrypto;
 /// cancelled while it waited is honored. A token found cancelled at either check throws
 /// <see cref="OperationCanceledException"/> and the call has no effect. The checks on the call
 /// itself take precedence, so a request that fails one of them still reports its own fault with a
-/// cancelled token. A fault found only once the key has been read — an alias that holds no
-/// key, a stored key that cannot perform the operation, a peer public key that is not usable on
-/// the curve — is not reached. Providers, and the recoverable digest signer, take no token, so
+/// cancelled token. A fault found only once the key has been looked up — an alias that holds no
+/// key, a stored key that cannot perform the operation, a peer public key that is not usable
+/// with the algorithm — is not reached. Providers, and the recoverable digest signer, take no token, so
 /// once one has been invoked the store does not stop the call for cancellation. The request-based mutations instead check the
 /// token only inside the backend lock, after the replay lookup and before anything changes, so a
 /// recognized replay is still answered (see the cancellation rule on
@@ -95,7 +95,8 @@ namespace NetCrypto;
 /// <b>Which errors it can raise.</b> Of the portable taxonomy, this store produces
 /// <see cref="KeyStoreError.Unsupported"/>, <see cref="KeyStoreError.IdempotencyConflict"/>,
 /// and <see cref="KeyStoreError.Unavailable"/> (for a provider, digest-signer, key-generator or
-/// time-provider failure, including a backend result that fails a return-path check). It never produces
+/// time-provider failure, including a backend result that fails a return-path check; for a stored key
+/// that is unusable; and when the store could not complete its own peer-key check). It never produces
 /// <see cref="KeyStoreError.AccessDenied"/>, <see cref="KeyStoreError.Throttled"/>, or
 /// <see cref="KeyStoreError.OutcomeUnknown"/>: there is no remote call to be denied, throttled,
 /// or lost, and its commit is a single locked write, so an accepted mutation is never
@@ -751,7 +752,7 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
     }
 
     /// <inheritdoc />
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled before the store read the key, including while the call waited for the store's lock; or the provider threw it after <paramref name="ct"/> was cancelled. An invalid request, a store or backend disposed before the store read the key, including while the call waited for the lock, reports its own fault first. An unusable peer public key within the size bound does not: it is checked only once the key has been read.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled before the store read the key, including while the call waited for the store's lock; or the provider threw it after <paramref name="ct"/> was cancelled. An invalid request, a store or backend disposed before the store read the key, including while the call waited for the lock, reports its own fault first. An unusable peer public key within the size bound does not: it is checked only once the stored key has been looked up.</exception>
     public Task<byte[]> DeriveSharedSecretAsync(KeyAgreementRequest request, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
