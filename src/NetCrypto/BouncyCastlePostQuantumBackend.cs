@@ -39,8 +39,18 @@ internal sealed class BouncyCastlePostQuantumBackend : IPostQuantumBackend
         encapsulator.Init(new ParametersWithRandom(key, new SecureRandom(draw)));
         var ciphertext = new byte[encapsulator.EncapsulationLength];
         var sharedSecret = new byte[encapsulator.SecretLength];
-        encapsulator.Encapsulate(ciphertext, sharedSecret);
-        return (ciphertext, sharedSecret);
+        try
+        {
+            encapsulator.Encapsulate(ciphertext, sharedSecret);
+            draw.RequireHandedOut();
+            return (ciphertext, sharedSecret);
+        }
+        catch
+        {
+            // Nobody will receive the secret, so nobody else can clear it.
+            CryptographicOperations.ZeroMemory(sharedSecret);
+            throw;
+        }
     }
 
     public byte[] DecapsulateMlKem1024(ReadOnlySpan<byte> seed, ReadOnlySpan<byte> ciphertext) =>
@@ -73,9 +83,17 @@ internal sealed class BouncyCastlePostQuantumBackend : IPostQuantumBackend
         decapsulator.Init(key);
         var sharedSecret = new byte[decapsulator.SecretLength];
 
-        // BouncyCastle reads the ciphertext three times; the copy makes those reads agree.
-        decapsulator.Decapsulate(ciphertext.ToArray(), sharedSecret);
-        return sharedSecret;
+        try
+        {
+            // BouncyCastle reads the ciphertext three times; the copy makes those reads agree.
+            decapsulator.Decapsulate(ciphertext.ToArray(), sharedSecret);
+            return sharedSecret;
+        }
+        catch
+        {
+            CryptographicOperations.ZeroMemory(sharedSecret);
+            throw;
+        }
     }
 
     internal static byte[] Sign(
@@ -88,7 +106,9 @@ internal sealed class BouncyCastlePostQuantumBackend : IPostQuantumBackend
         signer.Init(forSigning: true, new ParametersWithContext(
             new ParametersWithRandom(key, new SecureRandom(draw)), context.ToArray()));
         signer.BlockUpdate(message);
-        return signer.GenerateSignature();
+        var signature = signer.GenerateSignature();
+        draw.RequireHandedOut();
+        return signature;
     }
 
     internal static MLKemPrivateKeyParameters ImportMlKemSeed(ReadOnlySpan<byte> seed)
@@ -121,25 +141,37 @@ internal sealed class BouncyCastlePostQuantumBackend : IPostQuantumBackend
 
     /// <summary>
     /// Hands BouncyCastle the bytes an operation was given, once and in one piece. Anything else it might
-    /// ask for is refused, so a release that drew differently fails instead of reusing or padding them.
+    /// ask for is refused, and so is a result made without asking. So a release that asked for another
+    /// amount, or not at all, fails instead of reusing, padding or leaving out the randomness.
     /// </summary>
     internal sealed class SingleDraw(ReadOnlySpan<byte> randomness) : IRandomGenerator, IDisposable
     {
         private readonly byte[] _bytes = randomness.ToArray();
-        private bool _used;
+        private bool _handedOut;
+        private bool _disposed;
 
         public void NextBytes(Span<byte> bytes)
         {
-            if (_used || bytes.Length != _bytes.Length)
+            if (_handedOut || _disposed || bytes.Length != _bytes.Length)
                 throw new InvalidOperationException("The backend asked for randomness the operation does not define.");
 
-            _used = true;
+            _handedOut = true;
             _bytes.CopyTo(bytes);
         }
 
         public void NextBytes(byte[] bytes) => NextBytes(bytes.AsSpan());
 
         public void NextBytes(byte[] bytes, int start, int len) => NextBytes(bytes.AsSpan(start, len));
+
+        /// <summary>
+        /// Throws unless the bytes were handed out. A result made without them looks like any other, but
+        /// anyone could compute the secret, and the signature would not be hedged.
+        /// </summary>
+        public void RequireHandedOut()
+        {
+            if (!_handedOut)
+                throw new InvalidOperationException("The backend did not ask for the operation's randomness.");
+        }
 
         public void AddSeedMaterial(byte[] seed) => throw Reseeded();
 
@@ -149,7 +181,7 @@ internal sealed class BouncyCastlePostQuantumBackend : IPostQuantumBackend
 
         public void Dispose()
         {
-            _used = true; // what is left now is zeros, which must never be handed out
+            _disposed = true; // what is left now is zeros, which must never be handed out
             CryptographicOperations.ZeroMemory(_bytes);
         }
 

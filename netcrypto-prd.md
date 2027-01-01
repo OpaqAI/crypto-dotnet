@@ -1917,23 +1917,45 @@ FR-20, which runs the vectors on each of the five RIDs.
    no platform to probe for. Nothing falls back to another algorithm. A later backend that only some
    platforms have would need a probe, added here first.
 7. **Randomness** comes from the platform generator through FR-23 rule 1. BouncyCastle receives it through a
-   generator that hands out the 32 bytes once, in one piece, and throws if asked for anything else, so a
-   release that drew differently fails. BouncyCastle's own generator is never used. Signing is hedged: 32
-   fresh bytes go into every signature.
-8. **Memory.** NetCrypto clears the seed copies and random bytes it makes. **BouncyCastle's own copies stay
+   generator that hands out the 32 bytes once, in one piece, and throws if asked for anything else. A
+   result made without asking for them is refused. So a release that asked for another amount, or did not
+   ask, fails. What BouncyCastle then does with the bytes is not checked at run time; the vectors show it
+   for 2.7.0.
+   BouncyCastle's own generator is never used. Signing is hedged: 32 fresh bytes go into every signature.
+8. **Memory.** NetCrypto clears the seed copies and random bytes it makes, and a shared secret when the
+   operation that made it fails. **BouncyCastle's own copies stay
    in memory, and it offers no way to clear them:** the expanded private key, its copies of an ML-KEM seed
-   and of the random bytes, and the secret polynomials and hashes computed on the way. They remain on the
+   and of the random bytes, and the secret polynomials and hashes computed on the way, among them the shared
+   secret. They remain on the
    heap until the garbage collector reuses the memory, and some remain on the stack until it is overwritten.
    An expanded private key is as good as the seed. Each decapsulation and signature expands the key again and leaves another
    copy. FR-18's guarantees do not extend to these.
 
 **What a consumer gets.** One more assembly of 5.2 MB, which takes a minimal published app from 18.0 MB to
 23.1 MB. Trimming and Native AOT work without new warnings: an app that does not use the seam keeps none of
-it, and a trimmed app that does keeps 0.24 MB. A project that references an older `BouncyCastle.Cryptography`
-directly gets NuGet's downgrade error NU1605 and must move to 2.7.0 or later. If only its other packages
-need an older version, NuGet moves them to 2.7.0 without a warning. The dependency is a minimum, so an
-application can also run a later version than the one reviewed here. The legacy
-`Portable.BouncyCastle` package can stay, because NetCrypto does not expose the types both packages define.
+it, and a trimmed app that does keeps 0.24 MB. The dependency is a minimum, so an application can also run a
+later version than the one reviewed here. The legacy `Portable.BouncyCastle` package can stay, because
+NetCrypto does not expose the types both packages define.
+
+An application that already uses an older `BouncyCastle.Cryptography` can fail to restore, or can keep the older
+version (tried with SDK 10.0.405):
+
+| The application has | Result |
+|---|---|
+| A direct reference to an older version | Error NU1605 |
+| The same, with central package management and transitive pinning | **No error and no warning: it runs on the older version** |
+| An older central version with transitive pinning, and no direct reference | Error NU1109 |
+| Another package whose range includes 2.7.0, such as `2.6.2` (a minimum) | 2.7.0, no warning |
+| Another package whose range excludes 2.7.0, such as `[2.6.2]` or `[2.6.2,2.7.0)` | Error NU1107, or 2.7.0 with warning NU1608 |
+
+In the first three cases the consumer must move to 2.7.0 or later. In the second, NuGet does not say so, and
+NetCrypto was not reviewed or tested with an older version.
+
+In the last two, the consumer has to check the range the other package supports. If that range excludes 2.7.0,
+the reference nearest to the application decides and, at equal depth, the one listed first: the result is
+NU1107 if that is the excluding range, and NU1608 otherwise. A direct `PackageReference` to 2.7.0 turns NU1107 into NU1608; a
+central version alone does not. NU1608 is an error with `TreatWarningsAsErrors`, and it means that the other
+package runs on a version its author did not allow.
 
 The timing and FIPS 140-3 review is in the appendix
 [Post-quantum backend review](#appendix--post-quantum-backend-review).
@@ -1952,7 +1974,8 @@ The timing and FIPS 140-3 review is in the appendix
   secret returned with a refused result is zeros afterwards. Every operation does the same with the
   BouncyCastle assembly missing.
 - [ ] Two encapsulations to one key, and two signatures over one message, differ, and each of the 32 random
-  bytes varies over 128 operations. A signature is refused for another key, message or context, and when its
+  bytes varies over 128 operations. A result made without asking for those bytes is refused. A signature
+  is refused for another key, message or context, and when its
   hint is encoded another way.
 - [ ] No member, signature, local or instruction outside `BouncyCastlePostQuantumBackend` uses a BouncyCastle
   type, and the backend itself uses only a closed list of them. Nothing but `MlKem1024` and `MlDsa87`
@@ -2266,7 +2289,7 @@ The check catches mistakes. It does not stop someone who also edits the check or
 Dependabot proposes updates to the pinned actions, and to PyYAML in `.github/requirements.txt`, as weekly pull requests (`.github/dependabot.yml`). It does not cover NuGet packages.
 
 **Acceptance criteria:**
-- [ ] All five legs green, each with the expected RID in its log. A unit test fails if the matrix loses a RID or a leg stops checking.
+- [ ] All five legs green, each with the expected RID in its log. A unit test fails if the matrix loses a RID, if a step is added, removed, made conditional or allowed to fail, or if the solution's Release build leaves out a project. It does not notice a change in a project or in `Directory.Build.props` that makes fewer tests run, or one inside the script of the RID or samples step that has an effect only on GitHub Actions.
 - [ ] All ten `samples/` projects are built and executed in each leg; each exits 0 (FR-17).
 - [ ] The release-script unit tests run on every PR and push to `main`.
 - [ ] The action-pinning check runs on every PR and push to `main`, passes, and fails on a reference to a tag, a branch or a short SHA.
@@ -2403,7 +2426,9 @@ Key agreement in `CapableInMemoryKeyStore` reports a provider's `CryptographicEx
 public key itself, so a custom provider that accepted more peer keys than `DefaultCryptoProvider` no
 longer receives them (FR-7b). ([#110](https://github.com/OpaqAI/crypto-dotnet/issues/110))
 
-FR-24 adds a dependency and no public API, so it is not breaking by itself.
+FR-24 adds no public API and changes none. Its dependency can still make the restore of an application that
+already uses BouncyCastle fail, or leave it on an older version without a warning (FR-24, "What a consumer
+gets").
 ([#71](https://github.com/OpaqAI/crypto-dotnet/issues/71))
 
 FR-25 is breaking. `ICapableKeyStore` gains `DecapsulateAsync` with no default implementation, so every store

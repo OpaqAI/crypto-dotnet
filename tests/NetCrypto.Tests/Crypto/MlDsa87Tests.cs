@@ -206,8 +206,9 @@ public class MlDsa87Tests
 
         FluentActions.Invoking(() => MlDsa87.Default.Sign(Seed, Message, new byte[256]))
             .Should().ThrowExactly<ArgumentException>().WithParameterName("context");
-        FluentActions.Invoking(() => MlDsa87.Default.Verify(PublicKey, Message, new byte[256], signature))
-            .Should().ThrowExactly<ArgumentException>().WithParameterName("context");
+        foreach (var other in new[] { signature, signature[1..] })
+            FluentActions.Invoking(() => MlDsa87.Default.Verify(PublicKey, Message, new byte[256], other))
+                .Should().ThrowExactly<ArgumentException>().WithParameterName("context");
     }
 
     [Theory]

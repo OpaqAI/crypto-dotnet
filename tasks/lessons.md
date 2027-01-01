@@ -1286,7 +1286,30 @@ give and with a prerelease version.
 → Rule: none new. Related: [[L64]]. See
 [the review](https://github.com/OpaqAI/crypto-dotnet/pull/159#pullrequestreview-6584745758).
 
-## L67 — "The next free number" is not an undefined value
+## L67 — A result holds for the cases that were tried, at the revision that was tried
+
+For #71 I restored one consumer whose second package needed BouncyCastle `2.6.2`, saw it move to 2.7.0
+without a warning, and wrote that NuGet does this whenever another package needs an older version. In NuGet a
+plain version is only a minimum. With a range that excludes 2.7.0 there is a warning, and the restore fails
+where warnings are errors. The external review of PR #161 found it, and also that the adversarial pass was
+recorded for a commit that product code had changed after, and that one step of the workflow could be made
+non-blocking without a test noticing.
+
+My correction was wrong twice more, and the adversarial agent found both. I had listed NetCrypto first in every
+project; in the other order, or with NetCrypto behind another library, NuGet reports error NU1107. And I had
+tried transitive pinning only without a direct reference; with one, NuGet keeps the older version and says
+nothing.
+
+Before writing "NuGet does X", list the forms the input can take, here the range notations, the order and depth
+of the references, and central package management, and try them in combination. When a fix changes `src/` after
+the adversarial pass, run the pass again on the changed part before asking for review; saying openly that it
+was not done does not replace it. When a test pins one property of a workflow step, check every other step for
+the same property.
+
+→ Rule: none new. Related: [[L51]], [[L62]]. See
+[the review](https://github.com/OpaqAI/crypto-dotnet/pull/161#pullrequestreview-6585845344).
+
+## L68 — "The next free number" is not an undefined value
 
 Seven tests used `(KeyType)8` as a key type that does not exist. Adding `MlKem1024 = 8` (#72) gave it a meaning,
 and they failed. `KeyTypeDispatchTests` was safe, because it computes "one past the largest member" from the enum.
@@ -1299,7 +1322,7 @@ the enum. When you add a member, search the tests for its number first: `grep -r
 
 → Rule: none new. Related: [[L64]].
 
-## L68 — A list of guards to undo leaves out what its author did not see as a guard
+## L69 — A list of guards to undo leaves out what its author did not see as a guard
 
 For #72 the author undid 44 guards one at a time, and after one fix every case failed a test. The independent pass then
 made 28 changes of its own, and nine survived, eight of them in the new code: among them a `catch` narrowed to one
