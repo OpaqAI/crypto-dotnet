@@ -1,0 +1,8 @@
+# PRD FR-21 — proposes updates to the pinned actions as pull requests, changing the SHA and the
+# version comment together. NuGet packages are left out on purpose: they are updated by hand.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

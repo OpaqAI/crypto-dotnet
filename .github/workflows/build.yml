@@ -1,6 +1,7 @@
 # PRD FR-20 — runs on every PR and push to main.
 # Three OS legs build the solution, run the full suite and every sample, and check
-# that the samples cover the public API. A separate job tests the release scripts.
+# that the samples cover the public API. A separate job tests the release scripts and
+# checks that every action is pinned to a full commit SHA.
 name: build
 
 on:
@@ -23,9 +24,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 10.0.x
 
@@ -52,12 +53,16 @@ jobs:
         shell: bash
         run: dotnet run --project tools/ApiCoverageCheck --configuration Release --no-build -- samples
 
-  # The admission and metadata checks release.yml runs before it packs.
+  # The admission and metadata checks release.yml runs before it packs, and the action pins
+  # both workflows rely on.
   release-checks:
     name: release-checks
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Test release admission and metadata
-        run: python3 -m unittest discover -s .github -p 'test_check_release*.py'
+      - name: Require actions pinned to a full commit SHA
+        run: python3 .github/check-pinned-actions.py
+
+      - name: Test the release and pinning checks
+        run: python3 -m unittest discover -s .github -p 'test_check_*.py'

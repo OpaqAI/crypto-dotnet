@@ -84,7 +84,7 @@ issue's table describes 1.9.1, before #151 removed the native jobs and `rust-aud
 
 ## Work
 
-- [ ] Pin all fourteen `uses:` lines, with exact version comments
+- [ ] Pin every `uses:` line, with an exact version comment (fourteen today, twelve after the next item)
 - [ ] Cut `publish` to two actions, with a reason for each
 - [ ] `.github/check-pinned-actions.py` and its tests, run in `release-checks`
 - [ ] Update `test_check_release_workflow.py` for SHA pins and the shape of `publish`
