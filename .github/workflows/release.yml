@@ -150,7 +150,7 @@ jobs:
           dotnet add package NetCrypto --version "${VERSION}"
           dotnet run --configuration Release
           # The comparison the README gives to consumers, with the hash NuGet recorded.
-          content_hash=$(sed -n 's/.*"contentHash": "\(.*\)".*/\1/p' "$NUGET_PACKAGES"/netcrypto/*/.nupkg.metadata)
+          content_hash=$(sed -n 's/.*"contentHash": "\([^"]*\)".*/\1/p' "$NUGET_PACKAGES"/netcrypto/*/.nupkg.metadata)
           grep -Fx "# NuGet contentHash of NetCrypto ${VERSION}: ${content_hash}" ../localfeed/SHA512SUMS.txt
 
   # Signs a public statement that this workflow, at this tag, built the files with these digests.

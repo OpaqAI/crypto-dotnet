@@ -1,7 +1,9 @@
 """Require the packed .nupkg and .snupkg to hold exactly the expected entries.
 
 It compares names only, each exactly once and in exact case. It says nothing about what an entry
-contains: the smoke job runs the assembly. A file added to the package on purpose is added here too.
+contains: the smoke job runs the assembly. It catches a mistake in the project, and trusts the zip
+file `dotnet pack` wrote: one made by hand can show NuGet other entries than Python sees.
+A file added to the package on purpose is added here too.
 """
 from collections import Counter
 from pathlib import Path

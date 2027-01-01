@@ -4,6 +4,7 @@ import base64
 import hashlib
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -12,6 +13,7 @@ import yaml
 
 
 WORKFLOW = Path(__file__).with_name("workflows") / "release.yml"
+BUILD = WORKFLOW.with_name("build.yml")
 
 
 class ReleaseWorkflowTests(unittest.TestCase):
@@ -28,6 +30,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             r"        with:\n          fetch-depth: 0$",
         )
         self.assertRegex(metadata, r"(?m)^        run: python3 \.github/check-release-commit\.py$")
+        self.assertRegex(metadata, r'(?m)^        run: python3 \.github/check-release\.py "\$GITHUB_REF_NAME"$')
         self.assertRegex(self.jobs["pack"], r"(?m)^    needs: release-metadata$")
 
     def test_publish_uses_protected_environment_after_every_job(self):
@@ -62,7 +65,8 @@ class HandOffTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        cls.workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        cls.jobs = cls.workflow["jobs"]
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -126,6 +130,14 @@ class HandOffTests(unittest.TestCase):
         self.assertTrue(names[check + 1].startswith("Write SHA512SUMS.txt"))
         self.assertEqual(self.step("pack", "Check the package contents")["run"],
                          'python3 .github/check-package.py artifacts "${VERSION}"')
+
+    def test_every_pull_request_checks_the_package_contents(self):
+        job = yaml.safe_load(BUILD.read_text(encoding="utf-8"))["jobs"]["build-test"]
+        step = next(step for step in job["steps"] if step.get("name") == "Package contents check")
+        self.assertEqual(set(step), {"name", "if", "shell", "run"})
+        self.assertEqual(step["if"], "runner.os == 'Linux'")
+        self.assertIn("ubuntu-latest", job["strategy"]["matrix"]["os"])
+        self.assertEqual(step["run"].splitlines()[-1], "python3 .github/check-package.py artifacts 0.0.0")
 
     def check_files(self, job, expected=None):
         return self.run_step(job, "Check the files", EXPECTED=self.digests if expected is None else expected)
@@ -191,6 +203,13 @@ class HandOffTests(unittest.TestCase):
         self.assertEqual(set(checks[0]), {"name", "shell", "env", "run"})   # no `if` or `continue-on-error`
         self.assertEqual(checks[0]["env"]["EXPECTED"], "${{ needs.pack.outputs.sha512 }}")
         self.assertEqual(self.jobs["smoke"]["needs"], "pack")
+        self.assertEqual(self.jobs["smoke"]["strategy"]["matrix"],
+                         {"os": ["ubuntu-latest", "macos-latest", "windows-latest"]})
+
+    def test_publish_runs_nothing_else_between_the_check_and_the_release(self):
+        names = [step.get("name", "").split(" (")[0] for step in self.jobs["publish"]["steps"]]
+        self.assertEqual(names, ["", "Check the files against the digests from pack", "NuGet login",
+                                 "Push to NuGet", "Create GitHub release with checksums"])
 
     def test_attestation_covers_the_pack_output_and_holds_no_publishing_rights(self):
         attest = self.jobs["attest"]
@@ -203,6 +222,9 @@ class HandOffTests(unittest.TestCase):
         self.assertEqual(step["with"], {"subject-checksums": "${{ needs.pack.outputs.sha512 }}"})
 
     def test_no_job_runs_after_a_failure_and_rights_stay_where_they_are(self):
+        # YAML 1.1 reads the key `on` as true.
+        self.assertEqual(self.workflow[True], {"push": {"tags": ["v*"]}})
+        self.assertEqual(self.workflow["permissions"], {"contents": "read"})
         rights = {}
         for name, job in self.jobs.items():
             for part in [job, *job["steps"]]:
@@ -228,7 +250,8 @@ class HandOffTests(unittest.TestCase):
         (self.root / "artifacts").rename(self.root / "localfeed")
         (self.root / ".github/smoke").mkdir(parents=True)
         (self.root / ".github/smoke/Program.cs").touch()
-        self.stub("dotnet", """[ "$1" != add ] || { mkdir -p "$NUGET_PACKAGES/netcrypto/3.0.0"
+        self.stub("dotnet", """echo "$*" >> "$RUNNER_TEMP/dotnet.log"
+            [ "$1" != add ] || { mkdir -p "$NUGET_PACKAGES/netcrypto/3.0.0"
             printf '{\\n  "version": 2,\\n  "contentHash": "%s",\\n  "source": "x"\\n}' "$RECORDED" \\
               > "$NUGET_PACKAGES/netcrypto/3.0.0/.nupkg.metadata"; }""")
         other = base64.b64encode(hashlib.sha512(b"other").digest()).decode()
@@ -236,7 +259,9 @@ class HandOffTests(unittest.TestCase):
             with self.subTest(recorded=recorded):
                 result = self.run_step("smoke", "Build + run smoke app", RECORDED=recorded)
                 self.assertEqual(result.returncode == 0, passes, result.stdout + result.stderr)
-                subprocess.run(["rm", "-r", self.root / "smoke"], check=True)
+                self.assertEqual((self.root / "dotnet.log").read_text().splitlines()[-2:],
+                                 ["add package NetCrypto --version 3.0.0", "run --configuration Release"])
+                shutil.rmtree(self.root / "smoke")
 
     def test_readme_steps_match_only_the_attested_package(self):
         readme = (WORKFLOW.parents[2] / "README.md").read_text(encoding="utf-8")
@@ -244,18 +269,27 @@ class HandOffTests(unittest.TestCase):
         self.assertIn("--repo OpaqAI/crypto-dotnet --digest-alg sha512", script)
         self.assertIn('--cert-identity "https://github.com/OpaqAI/crypto-dotnet/.github/workflows/'
                       f'{WORKFLOW.name}@refs/tags/v$VERSION"', script)
-        self.stub("dotnet", 'echo "Verifying NetCrypto.3.0.0"; echo "Content hash: $COMPUTED"')
+        # The printed output of `dotnet nuget verify` includes text the package chooses, so it could
+        # forge a match. The file NuGet writes on install does not.
+        self.assertNotIn("dotnet nuget", script)
+        metadata = self.root / ".nuget/packages/netcrypto/3.0.0/.nupkg.metadata"
+        metadata.parent.mkdir(parents=True)
+        # Like gh, this refuses to replace a file unless it is told to.
         self.stub("gh", """case "$1" in
-            release) cp artifacts/SHA512SUMS.txt . ;;
-            attestation) exit "$ATTESTED" ;;
+            release) case " $* " in *" --clobber "*) cp artifacts/SHA512SUMS.txt . ;; *) [ ! -e SHA512SUMS.txt ] ;; esac ;;
+            attestation) cmp -s artifacts/SHA512SUMS.txt SHA512SUMS.txt && exit "$ATTESTED" ;;
             esac""")
         other = base64.b64encode(hashlib.sha512(b"other").digest()).decode()
-        for computed, attested, matches in [(self.CONTENT_HASH, "0", True), (self.CONTENT_HASH, "1", False),
-                                            (other, "0", False), ("", "0", False)]:
-            with self.subTest(computed=computed, attested=attested):
-                result = self.run_shell(["bash"], script, COMPUTED=computed, ATTESTED=attested)
+        for recorded, attested, matches in [(self.CONTENT_HASH, "0", True), (self.CONTENT_HASH, "1", False),
+                                            (other, "0", False), ("", "0", False), (None, "0", False)]:
+            with self.subTest(recorded=recorded, attested=attested):
+                metadata.unlink(missing_ok=True)
+                if recorded is not None:
+                    metadata.write_text(f'{{\n  "version": 2,\n  "contentHash": "{recorded}",\n  "source": "x"\n}}')
+                (self.root / "SHA512SUMS.txt").write_text("from an older release")
+                result = self.run_shell(["bash"], script, NUGET_PACKAGES="", ATTESTED=attested)
                 self.assertEqual(result.stdout.splitlines(),
-                                 [f"# NuGet contentHash of NetCrypto 3.0.0: {computed}"] if matches else [])
+                                 [f"# NuGet contentHash of NetCrypto 3.0.0: {recorded}"] if matches else [])
                 self.assertEqual(result.returncode == 0, matches)
 
 

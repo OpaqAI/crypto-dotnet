@@ -309,26 +309,25 @@ decoding them to one canonical form: for an EC key, `NormalizeToCompressed` and 
 
 From 3.0.0 on, each GitHub release has a `SHA512SUMS.txt` with a GitHub build attestation. With it you can
 check that the package you got from nuget.org is the one this repository's release workflow built. You need
-the .NET SDK and the [GitHub CLI](https://cli.github.com), signed in to any account. In Bash, with your version:
+the [GitHub CLI](https://cli.github.com), signed in to any account. Restore the package, then run this in
+Bash with your version:
 
 ```bash
 VERSION=3.0.0
-PACKAGE=~/.nuget/packages/netcrypto/$VERSION/netcrypto.$VERSION.nupkg   # or any other copy
-
-# The hash NuGet computes for your copy. It leaves out the signature nuget.org adds.
-HASH=$(dotnet nuget verify --all "$PACKAGE" | grep -Eo '[A-Za-z0-9+/]{86}==')
-
-gh release download "v$VERSION" --repo OpaqAI/crypto-dotnet --pattern SHA512SUMS.txt
+PACKAGES="${NUGET_PACKAGES:-$HOME/.nuget/packages}"
+HASH=$(sed -n 's/.*"contentHash": "\([^"]*\)".*/\1/p' "$PACKAGES/netcrypto/$VERSION/.nupkg.metadata")
+gh release download "v$VERSION" --repo OpaqAI/crypto-dotnet --pattern SHA512SUMS.txt --clobber
 gh attestation verify SHA512SUMS.txt --repo OpaqAI/crypto-dotnet --digest-alg sha512 \
   --cert-identity "https://github.com/OpaqAI/crypto-dotnet/.github/workflows/release.yml@refs/tags/v$VERSION" &&
   grep -Fx "# NuGet contentHash of NetCrypto $VERSION: $HASH" SHA512SUMS.txt
 ```
 
-Your package matches only if the last command prints that line. `HASH` is also the `contentHash` in a
+Your package matches only if the last command prints that line. `HASH` is the hash NuGet computed when it
+installed the package, without the signature nuget.org adds. It is also the `contentHash` in a
 `packages.lock.json`. Keep `--cert-identity`: without it, `gh` accepts an attestation from any workflow on any
-branch or tag of this repository. In another shell, run the same `dotnet` and `gh` commands and compare the
-two hashes yourself. `gh attestation verify` takes the same options for a `.nupkg` or `.snupkg` downloaded
-from the GitHub release.
+branch or tag of this repository. In another shell, run the same `gh` commands and compare the
+`contentHash` in that `.nupkg.metadata` file with the one in `SHA512SUMS.txt`. To check a `.nupkg` or `.snupkg` from the GitHub release, give that file to `gh attestation verify`
+with the same options.
 
 What a match means, and what it does not:
 
@@ -339,7 +338,7 @@ What a match means, and what it does not:
   the publishing job.
 - It is **not post-quantum**. SHA-512 covers the files, but the attestation itself is an ECDSA P-256 signature
   over a SHA-256 digest, with ECDSA certificates.
-- It covers the package file, not the copies NuGet has unpacked next to it.
+- It covers the package as NuGet downloaded it, not later changes to the files in your packages folder.
 
 2.0.0 and earlier have no attestation. Their `SHA256SUMS.txt` is unsigned, and its package line is the hash
 before nuget.org signs the file, so it does not match a download from nuget.org.
