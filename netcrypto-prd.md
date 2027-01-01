@@ -1677,8 +1677,9 @@ Windows, OpenSSL on Linux, CommonCrypto on macOS.
    signing each need 32 random bytes. `MlKem1024.Encapsulate` and `MlDsa87.Sign` draw them in one
    call through a `DefaultRandomSource` fixed in the class and hand them to an internal method that
    takes them as a parameter (`EncapsulateWithRandomness`, `SignWithRandomness`). Those two methods
-   are a way to supply randomness, allowed for one purpose: the published vectors run through the
-   code production runs. Nothing else in the assembly may call them. Calling one from anywhere
+   are a way to supply randomness, allowed for one purpose: tests can fix the bytes, and so run
+   published vectors through the code production runs. Nothing else in the assembly may call them,
+   or call the backend operations they pass the bytes to. Calling one from anywhere
    else, or making one public, is a threat-model change to be made in this FR first.
    `BouncyCastlePostQuantumBackend` draws nothing itself.
 2. **`GetBytes` belongs to NetCrypto, not to the implementation.** It is an extension method
@@ -1779,7 +1780,8 @@ Windows, OpenSSL on Linux, CommonCrypto on macOS.
   the assembly that calls `RandomNumberGenerator`, and it calls `RandomNumberGenerator.Fill` and
   nothing else; the only callers of `DefaultRandomSource.Fill` are the three **draw methods**,
   `DefaultKeyGenerator.GenerateSecp256k1`, `MlKem1024.Encapsulate` and `MlDsa87.Sign`; each of the
-  last two is the only caller of its `…WithRandomness` method; the
+  last two is the only caller of its `…WithRandomness` method, which is the only caller of the
+  backend operation that takes the bytes; the
   only caller of `IRandomSource.Fill` is `RandomSourceExtensions.GetBytes`, and nothing in the
   assembly calls `GetBytes`; no method calls `System.Random`, except that
   `BouncyCastlePostQuantumBackend` constructs BouncyCastle's `SecureRandom`, which derives from it,
@@ -1843,12 +1845,15 @@ those and #70 tracks them.
 | Option | linux-x64, linux-arm64 | win-x64 | osx-arm64, osx-x64 | Why not |
 |---|---|---|---|---|
 | **BouncyCastle (chosen)** | yes | yes | yes | |
-| .NET 10's `MLKem` and `MLDsa` | with OpenSSL 3.5 or later | Windows 11 Insider builds | **no** | No support on macOS, and on the others it depends on the machine |
+| .NET 10's `MLKem` and `MLDsa` | with OpenSSL 3.5 or later | with a recent Windows 11 or Windows Server 2025 (below) | **no** | No support on macOS, and on the others it depends on the machine |
 | A Rust library built here | yes | yes | yes | NetCrypto would again build and ship native libraries, which 3.0.0 removed (#151) |
 | .NET where supported, BouncyCastle elsewhere | yes | yes | yes | Two implementations to keep consistent, for no gain in coverage. The seam leaves it possible later |
 
 The .NET support is as [Microsoft documents it](https://learn.microsoft.com/dotnet/standard/security/cross-platform-cryptography#post-quantum-cryptography)
-for .NET 10, and was checked on macOS for issue #71. The evidence for BouncyCastle is the CI matrix of
+for .NET 10, and was checked on macOS for issue #71. For Windows that page still says "Windows 11 Insiders
+(Latest)". Microsoft has since [announced general availability](https://techcommunity.microsoft.com/t5/microsoft-security-community/post-quantum-cryptography-apis-now-generally-available-on/ba-p/4469093)
+in Windows 11 24H2 and 25H2 and Windows Server 2025, with the November 2025 update. Neither was checked on
+Windows here. Older Windows versions have no support. The evidence for BouncyCastle is the CI matrix of
 FR-20, which runs the vectors on each of the five RIDs.
 
 **Rules:**
@@ -1861,16 +1866,21 @@ FR-20, which runs the vectors on each of the five RIDs.
    expanded private keys are never accepted or returned. ML-DSA is pure, with a context of at most 255
    bytes. HashML-DSA and an externally computed µ are not offered.
 3. **Input is checked before the backend runs (NFR-3).** A wrong length is a parameter-named
-   `ArgumentException`. So is an encapsulation key with a coefficient that is not below 3329 (the FIPS 203
-   §7.2 modulus check), which NetCrypto checks itself on a private copy that it then uses. A signature of
+   `ArgumentException`, and the names are `privateKey` and `publicKey` as on the public API. So is an encapsulation key with a coefficient that is not below 3329 (the FIPS 203
+   §7.2 modulus check), which NetCrypto checks itself on a private copy that it then uses. `MlKem1024.IsValidPublicKey` makes the
+   same check without encapsulating. A signature of
    the wrong length is not valid: `Verify` returns `false`.
 4. **Decapsulation does not report a bad ciphertext.** FIPS 203 requires a pseudorandom secret for a
    ciphertext that was changed or made for another key (implicit rejection). The caller finds out when the
    two sides' secrets differ.
 5. **A backend failure is a typed error.** Because the input has been checked, any exception from the
    backend is its own failure. It becomes a `CryptographicException` with the original inside, whatever its
-   type, including a missing or mismatched BouncyCastle assembly. A result of the wrong length is a
-   `CryptographicException` too (NFR-6). `Verify` throws in that case; it does not answer `false`.
+   type, including a missing or mismatched BouncyCastle assembly. `Verify` throws in that case; it does not
+   answer `false`. A result of the wrong length is a `CryptographicException` too, and a shared secret that
+   comes with it is cleared. **Beyond its length, a result is trusted.** The backend is fixed in the code
+   like NSec and NBitcoin, and is not an injected provider, so the rest of NFR-6 does not apply: a signature
+   is not verified before it is returned, a derived key is not range-checked, and returned arrays are not
+   copied.
 6. **No availability probe.** BouncyCastle is managed code and is present wherever NetCrypto is, so there is
    no platform to probe for. Nothing falls back to another algorithm. A later backend that only some
    platforms have would need a probe, added here first.
@@ -1879,8 +1889,8 @@ FR-20, which runs the vectors on each of the five RIDs.
    release that drew differently fails. BouncyCastle's own generator is never used. Signing is hedged: 32
    fresh bytes go into every signature.
 8. **Memory.** NetCrypto clears the seed copies and random bytes it makes. **BouncyCastle's own copies stay
-   in memory, and it offers no way to clear them:** the expanded private key, its copy of an ML-KEM seed, and
-   the secret polynomials and hashes computed on the way. They remain on the heap until the garbage
+   in memory, and it offers no way to clear them:** the expanded private key, its copies of an ML-KEM seed
+   and of the random bytes, and the secret polynomials and hashes computed on the way. They remain on the heap until the garbage
    collector reuses the memory, and some remain on the stack until it is overwritten. An expanded private
    key is as good as the seed. Each decapsulation and signature expands the key again and leaves another
    copy. FR-18's guarantees do not extend to these.
@@ -1888,7 +1898,9 @@ FR-20, which runs the vectors on each of the five RIDs.
 **What a consumer gets.** One more assembly of 5.2 MB, which takes a minimal published app from 18.0 MB to
 23.1 MB. Trimming and Native AOT work without new warnings: an app that does not use the seam keeps none of
 it, and a trimmed app that does keeps 0.24 MB. A project that references an older `BouncyCastle.Cryptography`
-directly gets NuGet's downgrade error NU1605 and must move to 2.7.0 or later. The legacy
+directly gets NuGet's downgrade error NU1605 and must move to 2.7.0 or later. If only its other packages
+need an older version, NuGet moves them to 2.7.0 without a warning. The dependency is a minimum, so an
+application can also run a later version than the one reviewed here. The legacy
 `Portable.BouncyCastle` package can stay, because NetCrypto does not expose the types both packages define.
 
 The timing and FIPS 140-3 review is in the appendix
@@ -1904,12 +1916,17 @@ The timing and FIPS 140-3 review is in the appendix
   coefficients of an encapsulation key is refused at 3329 and 4095 and accepted at 3328, with a backend that
   accepts everything.
 - [ ] A changed ciphertext, and another key's ciphertext, give `SHAKE256(z ‖ c)`.
-- [ ] With failing and wrong-length test doubles, every operation throws `CryptographicException`. The same
-  holds with the BouncyCastle assembly missing.
-- [ ] Two encapsulations to one key, and two signatures over one message, differ. A signature is refused for
-  another key, message or context.
+- [ ] With failing and wrong-length test doubles, every operation throws `CryptographicException`, and a
+  secret returned with a refused result is zeros afterwards. Every operation does the same with the
+  BouncyCastle assembly missing.
+- [ ] Two encapsulations to one key, and two signatures over one message, differ, and each of the 32 random
+  bytes varies over 128 operations. A signature is refused for another key, message or context, and when its
+  hint is encoded another way.
 - [ ] No member, signature, local or instruction outside `BouncyCastlePostQuantumBackend` uses a BouncyCastle
-  type, and nothing but `MlKem1024` and `MlDsa87` reaches the seam (read from the compiled assembly).
+  type, and the backend itself uses only a closed list of them. Nothing but `MlKem1024` and `MlDsa87`
+  reaches the seam, and they reach it only through the interface (read from the compiled assembly).
+- [ ] A project that references NetCrypto can declare a type with the full name of a BouncyCastle type without
+  a compiler warning.
 - [ ] No change to `PublicAPI.Shipped.txt` or `PublicAPI.Unshipped.txt`.
 
 ---
@@ -2304,16 +2321,20 @@ ML-DSA. Comments in the source say that the ML-KEM code avoids dividing by the m
   re-encrypted ciphertext. The comparison and the selection between the real and the rejection secret are
   branch-free, and marked so that the compiler does not optimize them. The division that
   [KyberSlash](https://kyberslash.cr.yp.to/) exploits is not there.
-- *ML-DSA-87.* Reduction, decomposition and hint computation are branch-free. Three parts do branch on
-  secret or intermediate values: sampling the secret key from the seed, the norm checks, which stop at the
-  first coefficient out of range, and the number of signing attempts. The FIPS 204 reference code does the
-  same. FIPS 204 treats a rejected attempt as safe to reveal.
+- *ML-DSA-87.* Reduction, decomposition and hint computation are branch-free. These parts do branch on
+  secret or intermediate values: sampling the secret key from the seed; the norm checks, which stop at the
+  first coefficient out of range; the check of the number of hints; sampling the challenge, also for an
+  attempt that is then rejected; and so the number of signing attempts. The algorithm's reference code does
+  the same.
 - *Compiled code.* A just-in-time compiler may add branches that the source does not have. The machine code
-  for these methods was read for arm64 (.NET 10 JIT, macOS) and x64 (Native AOT compiler, macOS). Every
-  conditional branch in the ML-KEM methods tested a loop counter, a length or a pointer, and neither
-  algorithm used a division instruction.
+  for these methods was read for arm64 (.NET 10 JIT, optimized code, macOS) and x64 (Native AOT compiler,
+  macOS). In the ML-KEM methods that handle secrets, every conditional branch tested a loop counter, a
+  length, a pointer or the state of a hash object. The ML-KEM and ML-DSA methods read had no division instruction. The JIT's first,
+  unoptimized pass does divide in a few ML-DSA methods, by public block sizes.
+- *Measured.* The adversarial pass compared valid and rejected ML-KEM decapsulation, four runs of 120,000
+  each on one shared Mac, and found no clear difference (|t| from 0.63 to 2.34). That is a coarse check.
 
-**What was not checked:** no timing was measured and no statistical leakage test was run. The JIT's x64
+**What was not checked:** ML-DSA signing was not timed, and no systematic leakage test was run. The JIT's x64
 output, Windows, Linux and other runtime versions were not read. A later runtime may compile the code
 differently. Power, electromagnetic and fault attacks were not considered.
 
