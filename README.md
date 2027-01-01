@@ -305,6 +305,45 @@ decoding them to one canonical form: for an EC key, `NormalizeToCompressed` and 
 `IKeyGenerator.FromPublicKey`, which accepts only a valid compressed point.
 [NFR-3](netcrypto-prd.md#nfr-3--input-validation) has the full list.
 
+## Verifying a release
+
+From 3.0.0 on, each GitHub release has a `SHA512SUMS.txt` with a GitHub build attestation. With it you can
+check that the package you got from nuget.org is the one this repository's release workflow built. You need
+the .NET SDK and the [GitHub CLI](https://cli.github.com), signed in to any account. In Bash, with your version:
+
+```bash
+VERSION=3.0.0
+PACKAGE=~/.nuget/packages/netcrypto/$VERSION/netcrypto.$VERSION.nupkg   # or any other copy
+
+# The hash NuGet computes for your copy. It leaves out the signature nuget.org adds.
+HASH=$(dotnet nuget verify --all "$PACKAGE" | grep -Eo '[A-Za-z0-9+/]{86}==')
+
+gh release download "v$VERSION" --repo OpaqAI/crypto-dotnet --pattern SHA512SUMS.txt
+gh attestation verify SHA512SUMS.txt --repo OpaqAI/crypto-dotnet --digest-alg sha512 \
+  --cert-identity "https://github.com/OpaqAI/crypto-dotnet/.github/workflows/release.yml@refs/tags/v$VERSION" &&
+  grep -Fx "# NuGet contentHash of NetCrypto $VERSION: $HASH" SHA512SUMS.txt
+```
+
+Your package matches only if the last command prints that line. `HASH` is also the `contentHash` in a
+`packages.lock.json`. Keep `--cert-identity`: without it, `gh` accepts an attestation from any workflow on any
+branch or tag of this repository. In another shell, run the same `dotnet` and `gh` commands and compare the
+two hashes yourself. `gh attestation verify` takes the same options for a `.nupkg` or `.snupkg` downloaded
+from the GitHub release.
+
+What a match means, and what it does not:
+
+- The attestation says that `release.yml`, running at that tag in this repository, built files with these
+  SHA-512 digests. It trusts GitHub, which runs the build and vouches for the workflow's identity, and
+  Sigstore, which issues the certificate and logs the signature.
+- It does not say that the code is free of faults, or that the release was approved: it is made just before
+  the publishing job.
+- It is **not post-quantum**. SHA-512 covers the files, but the attestation itself is an ECDSA P-256 signature
+  over a SHA-256 digest, with ECDSA certificates.
+- It covers the package file, not the copies NuGet has unpacked next to it.
+
+2.0.0 and earlier have no attestation. Their `SHA256SUMS.txt` is unsigned, and its package line is the hash
+before nuget.org signs the file, so it does not match a download from nuget.org.
+
 ## Native code
 
 The NetCrypto package is managed code and ships no native library of its own. Two kinds of native code
@@ -341,9 +380,12 @@ remains.
 [NuGet Trusted Publishing](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing)
 
 Before approving the deployment, verify that the run's head SHA is the intended release commit
-on `main` and that `release-metadata` succeeded. The workflow pushes to NuGet before creating the
-GitHub release and attaching its checksums. If a retry finds an existing GitHub release or draft,
-verify its tag and assets before completing it manually.
+on `main` and that `release-metadata` succeeded. By then the `attest` job has published the
+attestation, and rejecting the deployment does not remove it. The workflow pushes to NuGet before
+creating the GitHub release and attaching its checksums. If a retry finds an existing GitHub release
+or draft, verify its tag and assets before completing it manually. Retry with **Re-run failed jobs**.
+**Re-run all jobs** packs again and gives a different file, so once the package is on nuget.org the
+new `SHA512SUMS.txt` would not match it.
 [GitHub deployment environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
 
 ## Architecture notes

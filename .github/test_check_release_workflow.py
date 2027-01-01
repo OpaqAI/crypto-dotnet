@@ -1,6 +1,11 @@
-"""Pin the release workflow's admission and publishing wiring."""
+"""Pin the release workflow's admission, hand-off and publishing wiring."""
 from pathlib import Path
+import base64
+import hashlib
+import os
 import re
+import subprocess
+import tempfile
 import unittest
 
 import yaml
@@ -27,7 +32,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
 
     def test_publish_uses_protected_environment_after_every_job(self):
         self.assertRegex(self.jobs["publish"], r"(?m)^    environment: nuget-release$")
-        self.assertRegex(self.jobs["publish"], r"(?m)^    needs: \[pack, smoke\]$")
+        self.assertRegex(self.jobs["publish"], r"(?m)^    needs: \[pack, smoke, attest\]$")
 
     def test_publish_runs_two_actions_and_needs_no_checkout(self):
         steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["publish"]["steps"]
@@ -47,6 +52,212 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertLess(push, release)
         self.assertIn("--skip-duplicate", publish[push:release])
         self.assertIn("--verify-tag", publish[release:])
+
+
+class HandOffTests(unittest.TestCase):
+    """Run the workflow's own shell on small files, to follow them from `pack` to a consumer."""
+    NUPKG, SNUPKG, SUMS = "NetCrypto.3.0.0.nupkg", "NetCrypto.3.0.0.snupkg", "SHA512SUMS.txt"
+    CONTENT_HASH = base64.b64encode(hashlib.sha512(b"package").digest()).decode()
+    CHECKED = {"smoke": "localfeed", "publish": "artifacts"}   # job: download folder
+
+    @classmethod
+    def setUpClass(cls):
+        cls.jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.stubs = self.root / "stubs"
+        self.stubs.mkdir()
+        packed = self.root / "artifacts"
+        packed.mkdir()
+        (packed / self.NUPKG).write_bytes(b"package")
+        (packed / self.SNUPKG).write_bytes(b"symbols")
+        self.run_step("pack", "Write SHA512SUMS.txt", VERSION="3.0.0").check_returncode()
+        output = (self.root / "output").read_text()
+        self.digests = re.fullmatch(r"sha512<<EOF\n(.*)\nEOF\n", output, re.S)[1]
+
+    def step(self, job, name):
+        return next(step for step in self.jobs[job]["steps"] if step.get("name", "").startswith(name))
+
+    def run_step(self, job, name, **env):
+        step = self.step(job, name)
+        # What GitHub runs for `shell: bash`, and when no shell is named.
+        shell = ["bash", "--noprofile", "--norc", "-eo", "pipefail"] if "shell" in step else ["bash", "-e"]
+        return self.run_shell(shell, re.sub(r"\$\{\{.*?\}\}", "EXPRESSION", step["run"]),
+                              step.get("working-directory", "."), **{**step.get("env", {}), **env})
+
+    def run_shell(self, shell, script, folder=".", **env):
+        env = {**os.environ, "GITHUB_OUTPUT": str(self.root / "output"), "GITHUB_REF_NAME": "v3.0.0",
+               "RUNNER_TEMP": str(self.root), "HOME": str(self.root),
+               "PATH": f"{self.stubs}{os.pathsep}{os.environ['PATH']}", **env}
+        return subprocess.run([*shell, "-c", script], cwd=self.root / folder, env=env, capture_output=True, text=True)
+
+    def stub(self, command, script):
+        path = self.stubs / command
+        path.write_text(f"#!/bin/bash\n{script}\n")
+        path.chmod(0o755)
+
+    def line(self, name):
+        content = (self.root / "artifacts" / name).read_bytes()
+        return f"{hashlib.sha512(content).hexdigest()} *{name}"
+
+    def test_manifest_has_the_digests_and_the_content_hash(self):
+        self.assertEqual((self.root / "artifacts" / self.SUMS).read_text().splitlines(), [
+            self.line(self.NUPKG), self.line(self.SNUPKG),
+            f"# NuGet contentHash of NetCrypto 3.0.0: {self.CONTENT_HASH}"])
+
+    def test_job_output_has_every_file_and_is_what_later_jobs_read(self):
+        names = [self.NUPKG, self.SNUPKG, self.SUMS]
+        self.assertEqual(self.digests.splitlines(), [self.line(name) for name in names])
+        pack = self.jobs["pack"]
+        self.assertEqual(pack["outputs"], {"sha512": "${{ steps.digests.outputs.sha512 }}"})
+        self.assertEqual(self.step("pack", "Write SHA512SUMS.txt")["id"], "digests")
+        upload = pack["steps"][-1]
+        self.assertTrue(upload["uses"].startswith("actions/upload-artifact@"))
+        self.assertEqual(upload["with"]["path"].replace("${{ env.VERSION }}", "3.0.0").split(),
+                         [f"artifacts/{name}" for name in names])
+
+    def test_package_contents_are_checked_before_the_digests_are_taken(self):
+        names = [step.get("name") for step in self.jobs["pack"]["steps"]]
+        check = names.index("Check the package contents")
+        self.assertEqual(names[check - 1], "Pack")
+        self.assertTrue(names[check + 1].startswith("Write SHA512SUMS.txt"))
+        self.assertEqual(self.step("pack", "Check the package contents")["run"],
+                         'python3 .github/check-package.py artifacts "${VERSION}"')
+
+    def check_files(self, job, expected=None):
+        return self.run_step(job, "Check the files", EXPECTED=self.digests if expected is None else expected)
+
+    def test_later_jobs_accept_only_the_files_pack_handed_on(self):
+        def add(name, content=b""):
+            def change(folder):
+                (folder / name).parent.mkdir(parents=True, exist_ok=True)
+                (folder / name).write_bytes(content)
+            return change
+
+        def rename(name, new):
+            return lambda folder: (folder / name).rename(folder / new)
+
+        changes = {
+            "changed package": add(self.NUPKG, b"other"),
+            "changed symbols": add(self.SNUPKG, b"other"),
+            "changed manifest": add(self.SUMS, b"other"),
+            "missing package": lambda folder: (folder / self.NUPKG).unlink(),
+            "missing symbols": lambda folder: (folder / self.SNUPKG).unlink(),
+            "missing manifest": lambda folder: (folder / self.SUMS).unlink(),
+            "nothing": lambda folder: [path.unlink() for path in folder.iterdir()],
+            "extra package": add("NetCrypto.Extra.3.0.0.nupkg"),
+            "extra file that sorts first": add("!.nupkg"),
+            "extra hidden file": add(".extra"),
+            "extra file in a folder": add(f"netcrypto/3.0.0/{self.NUPKG}"),
+            "extra empty folder": lambda folder: (folder / "extra").mkdir(),
+            "extra name with a line break": add("a\nb"),
+            "renamed": rename(self.NUPKG, "NetCrypto.3.0.1.nupkg"),
+            "renamed by case": rename(self.NUPKG, "netcrypto.3.0.0.nupkg"),
+            "swapped names": lambda folder: [add(self.NUPKG, b"symbols")(folder), add(self.SNUPKG, b"package")(folder)],
+        }
+        for job, folder in self.CHECKED.items():
+            for name, change in {"unchanged": None, **changes}.items():
+                with self.subTest(job=job, change=name), tempfile.TemporaryDirectory(dir=self.root) as parent:
+                    received = Path(parent, folder)
+                    received.mkdir()
+                    for path in (self.root / "artifacts").iterdir():
+                        (received / path.name).write_bytes(path.read_bytes())
+                    if change:
+                        change(received)
+                    root, self.root = self.root, Path(parent)
+                    try:
+                        result = self.check_files(job)
+                    finally:
+                        self.root = root
+                    self.assertEqual(result.returncode == 0, change is None, result.stdout + result.stderr)
+
+    def test_missing_digests_are_a_failure(self):
+        (self.root / "localfeed").mkdir()
+        for job in self.CHECKED:
+            self.assertNotEqual(self.check_files(job, expected="").returncode, 0)
+
+    def test_files_are_checked_right_after_the_download(self):
+        checks = []
+        for job, folder in self.CHECKED.items():
+            steps = self.jobs[job]["steps"]
+            download = next(i for i, step in enumerate(steps) if "download-artifact@" in step.get("uses", ""))
+            self.assertEqual(steps[download]["with"], {"name": "package", "path": folder})
+            checks.append(dict(steps[download + 1]))
+            self.assertEqual(checks[-1].pop("working-directory"), folder)
+        self.assertEqual(checks[0], checks[1])
+        self.assertEqual(set(checks[0]), {"name", "shell", "env", "run"})   # no `if` or `continue-on-error`
+        self.assertEqual(checks[0]["env"]["EXPECTED"], "${{ needs.pack.outputs.sha512 }}")
+        self.assertEqual(self.jobs["smoke"]["needs"], "pack")
+
+    def test_attestation_covers_the_pack_output_and_holds_no_publishing_rights(self):
+        attest = self.jobs["attest"]
+        self.assertEqual(set(attest), {"name", "needs", "runs-on", "permissions", "steps"})   # no environment
+        self.assertEqual(attest["needs"], ["pack", "smoke"])
+        self.assertEqual(attest["permissions"], {"id-token": "write", "attestations": "write"})
+        [step] = attest["steps"]
+        self.assertEqual(set(step), {"uses", "with"})
+        self.assertTrue(step["uses"].startswith("actions/attest@"))
+        self.assertEqual(step["with"], {"subject-checksums": "${{ needs.pack.outputs.sha512 }}"})
+
+    def test_no_job_runs_after_a_failure_and_rights_stay_where_they_are(self):
+        rights = {}
+        for name, job in self.jobs.items():
+            for part in [job, *job["steps"]]:
+                self.assertFalse({"if", "continue-on-error"} & set(part), name)
+            writes = sorted(right for right, level in job.get("permissions", {}).items() if level == "write")
+            if writes or "environment" in job:
+                rights[name] = (job.get("environment"), writes)
+        self.assertEqual(rights, {"attest": (None, ["attestations", "id-token"]),
+                                  "publish": ("nuget-release", ["contents", "id-token"])})
+
+    def test_publish_sends_the_checked_files_by_name(self):
+        for name in ("NetCrypto.9.9.9.nupkg", "Other.3.0.0.nupkg", "NetCrypto.9.9.9.snupkg"):
+            (self.root / "artifacts" / name).write_bytes(b"extra")
+        for command in ("dotnet", "gh"):
+            self.stub(command, f'printf "%s\\n" "$@" > "$RUNNER_TEMP/{command}.log"')
+        self.run_step("publish", "Push to NuGet").check_returncode()
+        self.run_step("publish", "Create GitHub release").check_returncode()
+        self.assertEqual((self.root / "dotnet.log").read_text().splitlines()[:3],
+                         ["nuget", "push", f"artifacts/{self.NUPKG}"])
+        sent = [line for line in (self.root / "gh.log").read_text().splitlines() if line.startswith("artifacts")]
+        self.assertEqual(sent, [f"artifacts/{name}" for name in (self.SUMS, self.NUPKG, self.SNUPKG)])
+
+    def test_smoke_compares_the_hash_nuget_recorded(self):
+        (self.root / "artifacts").rename(self.root / "localfeed")
+        (self.root / ".github/smoke").mkdir(parents=True)
+        (self.root / ".github/smoke/Program.cs").touch()
+        self.stub("dotnet", """[ "$1" != add ] || { mkdir -p "$NUGET_PACKAGES/netcrypto/3.0.0"
+            printf '{\\n  "version": 2,\\n  "contentHash": "%s",\\n  "source": "x"\\n}' "$RECORDED" \\
+              > "$NUGET_PACKAGES/netcrypto/3.0.0/.nupkg.metadata"; }""")
+        other = base64.b64encode(hashlib.sha512(b"other").digest()).decode()
+        for recorded, passes in {self.CONTENT_HASH: True, other: False, "": False}.items():
+            with self.subTest(recorded=recorded):
+                result = self.run_step("smoke", "Build + run smoke app", RECORDED=recorded)
+                self.assertEqual(result.returncode == 0, passes, result.stdout + result.stderr)
+                subprocess.run(["rm", "-r", self.root / "smoke"], check=True)
+
+    def test_readme_steps_match_only_the_attested_package(self):
+        readme = (WORKFLOW.parents[2] / "README.md").read_text(encoding="utf-8")
+        [script] = [block for block in re.findall(r"```bash\n(.*?)```", readme, re.S) if "gh attestation" in block]
+        self.assertIn("--repo OpaqAI/crypto-dotnet --digest-alg sha512", script)
+        self.assertIn('--cert-identity "https://github.com/OpaqAI/crypto-dotnet/.github/workflows/'
+                      f'{WORKFLOW.name}@refs/tags/v$VERSION"', script)
+        self.stub("dotnet", 'echo "Verifying NetCrypto.3.0.0"; echo "Content hash: $COMPUTED"')
+        self.stub("gh", """case "$1" in
+            release) cp artifacts/SHA512SUMS.txt . ;;
+            attestation) exit "$ATTESTED" ;;
+            esac""")
+        other = base64.b64encode(hashlib.sha512(b"other").digest()).decode()
+        for computed, attested, matches in [(self.CONTENT_HASH, "0", True), (self.CONTENT_HASH, "1", False),
+                                            (other, "0", False), ("", "0", False)]:
+            with self.subTest(computed=computed, attested=attested):
+                result = self.run_shell(["bash"], script, COMPUTED=computed, ATTESTED=attested)
+                self.assertEqual(result.stdout.splitlines(),
+                                 [f"# NuGet contentHash of NetCrypto 3.0.0: {computed}"] if matches else [])
+                self.assertEqual(result.returncode == 0, matches)
 
 
 if __name__ == "__main__":
