@@ -38,12 +38,16 @@ class BuildWorkflowTests(unittest.TestCase):
         self.assertEqual([step.get("name") for step in steps], [
             "Require the RID this leg is named for", "Build (warnings as errors)", "Test", "Run all samples",
             "API coverage check", "Package contents check", "README content hash check"])
+        self.assertEqual({step["shell"] for step in steps}, {"bash"})   # `shell: "true {0}"` would run nothing
 
-    def test_the_solution_has_every_project(self):
+    def test_the_release_build_has_every_project(self):
         solution = (ROOT / "NetCrypto.sln").read_text(encoding="utf-8-sig")
         projects = [path.relative_to(ROOT).as_posix() for path in ROOT.glob("*/*/*.csproj")]
         self.assertIn("tests/NetCrypto.Tests/NetCrypto.Tests.csproj", projects)
-        self.assertEqual(sorted(re.findall(r'"([^"]+\.csproj)"', solution.replace("\\", "/"))), sorted(projects))
+        listed = dict(re.findall(r'"([^"]+\.csproj)", "(\{[^}]+\})"', solution.replace("\\", "/")))
+        self.assertEqual(sorted(listed), sorted(projects))
+        for project, guid in listed.items():
+            self.assertIn(f"{guid}.Release|Any CPU.Build.0 = Release|Any CPU", solution, project)
 
     def test_every_leg_builds_runs_the_whole_suite_and_checks_api_coverage(self):
         for command in ("dotnet build NetCrypto.sln --configuration Release -warnaserror",

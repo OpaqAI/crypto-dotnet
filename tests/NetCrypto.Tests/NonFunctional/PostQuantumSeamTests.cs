@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using FluentAssertions;
@@ -116,6 +117,9 @@ public class PostQuantumSeamTests
         }
 
         typeof(BouncyCastlePostQuantumBackend).GetFields(AllDeclared).Should().BeEmpty();
+        typeof(PostQuantumBackendFault).GetFields(AllDeclared).Should().BeEmpty();
+        typeof(BouncyCastlePostQuantumBackend.SingleDraw).GetFields(AllDeclared)
+            .Should().OnlyContain(field => !field.IsStatic);
     }
 
     [Fact]
@@ -145,9 +149,9 @@ public class PostQuantumSeamTests
         {
             var method = typeof(BouncyCastlePostQuantumBackend).GetMethod(name, AllDeclared)!;
             var instructions = RandomSourceWiringTests.Instructions(method).ToList();
-            var cleanup = method.GetMethodBody()!.ExceptionHandlingClauses.Should().ContainSingle().Subject;
+            var cleanup = method.GetMethodBody()!.ExceptionHandlingClauses
+                .Should().ContainSingle(clause => clause.Flags == ExceptionHandlingClauseOptions.Finally).Subject;
 
-            cleanup.Flags.Should().Be(ExceptionHandlingClauseOptions.Finally);
             instructions.Should().Contain(instruction =>
                 instruction.Member != null && instruction.Member.Name == clearing
                 && instruction.Offset >= cleanup.HandlerOffset
@@ -167,16 +171,50 @@ public class PostQuantumSeamTests
     }
 
     [Fact]
-    public void AResultMadeWithoutTheRandomness_IsRefused()
+    public void EveryResultMadeWithRandomness_IsCheckedForTheDraw()
     {
-        // A release of BouncyCastle that stopped drawing would give everyone the same secret.
+        // If BouncyCastle stopped drawing, anyone could compute the secrets made here. The one call to the
+        // check comes after the one call that makes the result, and no branch can skip it.
+        foreach (var (name, operation) in new[]
+                 {
+                     (nameof(BouncyCastlePostQuantumBackend.EncapsulateMlKem1024), "Encapsulate"),
+                     (nameof(BouncyCastlePostQuantumBackend.Sign), "GenerateSignature"),
+                 })
+        {
+            var method = typeof(BouncyCastlePostQuantumBackend).GetMethod(name, AllDeclared)!;
+            var instructions = RandomSourceWiringTests.Instructions(method).ToList();
+            var made = instructions.Should().ContainSingle(instruction =>
+                instruction.Member != null && instruction.Member.Name == operation, name).Subject;
+            var check = instructions.Should().ContainSingle(instruction => instruction.Member != null
+                && instruction.Member.Name == nameof(BouncyCastlePostQuantumBackend.SingleDraw.RequireHandedOut), name).Subject;
+
+            check.Offset.Should().BeGreaterThan(made.Offset, name);
+            instructions.Where(instruction => instruction.OpCode.FlowControl == FlowControl.Cond_Branch)
+                .Should().OnlyContain(instruction => instruction.Offset > check.Offset, name);
+        }
+    }
+
+    [Fact]
+    public void ASharedSecretTheBackendMade_IsClearedWhenTheOperationFails()
+    {
         foreach (var name in new[]
                  {
-                     nameof(BouncyCastlePostQuantumBackend.EncapsulateMlKem1024), nameof(BouncyCastlePostQuantumBackend.Sign),
+                     nameof(BouncyCastlePostQuantumBackend.EncapsulateMlKem1024),
+                     nameof(BouncyCastlePostQuantumBackend.Decapsulate),
                  })
-            RandomSourceWiringTests.Instructions(typeof(BouncyCastlePostQuantumBackend).GetMethod(name, AllDeclared)!)
-                .Should().ContainSingle(instruction => instruction.Member != null
-                    && instruction.Member.Name == nameof(BouncyCastlePostQuantumBackend.SingleDraw.RequireUsedFor), name);
+        {
+            var method = typeof(BouncyCastlePostQuantumBackend).GetMethod(name, AllDeclared)!;
+            var failure = method.GetMethodBody()!.ExceptionHandlingClauses
+                .Should().ContainSingle(clause => clause.Flags == ExceptionHandlingClauseOptions.Clause, name).Subject;
+
+            failure.CatchType.Should().Be<object>("it must run for every exception");
+            RandomSourceWiringTests.Instructions(method)
+                .Where(instruction => instruction.Offset >= failure.HandlerOffset
+                                      && instruction.Offset < failure.HandlerOffset + failure.HandlerLength)
+                .Should().Contain(instruction => instruction.Member != null
+                                                 && instruction.Member.Name == nameof(CryptographicOperations.ZeroMemory), name)
+                .And.Contain(instruction => instruction.OpCode == OpCodes.Rethrow, name);
+        }
     }
 
     [Fact]
@@ -190,8 +228,8 @@ public class PostQuantumSeamTests
     }
 
     private static bool CopiesASpan(RandomSourceWiringTests.Instruction instruction) =>
-        instruction.Member is MethodBase { Name: nameof(ReadOnlySpan<byte>.ToArray) } method
-        && method.DeclaringType == typeof(ReadOnlySpan<byte>);
+        instruction.Member is MethodBase { Name: "ToArray" or "CopyTo" or "TryCopyTo" } method
+        && (method.DeclaringType == typeof(ReadOnlySpan<byte>) || method.DeclaringType == typeof(Span<byte>));
 
     private static bool IsSeam(MethodBase method) =>
         Outermost(method.DeclaringType!) is var type

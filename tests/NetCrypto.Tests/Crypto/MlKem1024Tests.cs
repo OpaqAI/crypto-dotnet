@@ -223,7 +223,7 @@ public class MlKem1024Tests
                     front.Encapsulate(key);
                     MlKem1024.IsValidPublicKey(backend.SeenKey.Key).Should().BeTrue();
                 }
-                catch (ArgumentException)
+                catch (ArgumentException ex) when (ex.ParamName == "publicKey")
                 {
                     // the copy caught the invalid value, and the check refused it
                 }

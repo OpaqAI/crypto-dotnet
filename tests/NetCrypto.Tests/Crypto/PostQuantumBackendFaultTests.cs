@@ -174,25 +174,23 @@ public class PostQuantumBackendFaultTests
             var drawn = new byte[32];
             draw.NextBytes(drawn);
             drawn.Should().Equal(randomness);
-            draw.RequireUsedFor(drawn).Should().BeSameAs(drawn).And.Equal(randomness);
             FluentActions.Invoking(() => draw.NextBytes(new byte[32])).Should().Throw<InvalidOperationException>();
+            draw.RequireHandedOut();
+            draw.Dispose();
+            draw.RequireHandedOut();
         }
 
         foreach (var length in new[] { 0, 1, 31, 33, 64 })
         {
             using var draw = new BouncyCastlePostQuantumBackend.SingleDraw(randomness);
+            NotHandedOut(draw);
             FluentActions.Invoking(() => draw.NextBytes(new byte[length])).Should().Throw<InvalidOperationException>();
-        }
-
-        using (var unused = new BouncyCastlePostQuantumBackend.SingleDraw(randomness))
-        {
-            var result = randomness.ToArray();
-            FluentActions.Invoking(() => unused.RequireUsedFor(result)).Should().Throw<InvalidOperationException>();
-            result.Should().OnlyContain(value => value == 0);
+            NotHandedOut(draw);
         }
 
         var disposed = new BouncyCastlePostQuantumBackend.SingleDraw(randomness);
         disposed.Dispose();
+        NotHandedOut(disposed);
         FluentActions.Invoking(() => disposed.NextBytes(new byte[32])).Should().Throw<InvalidOperationException>();
         typeof(BouncyCastlePostQuantumBackend.SingleDraw).GetFields(BindingFlags.Instance | BindingFlags.NonPublic)
             .Select(field => field.GetValue(disposed)).OfType<byte[]>().Should().ContainSingle()
@@ -201,6 +199,10 @@ public class PostQuantumBackendFaultTests
         using var reseeded = new BouncyCastlePostQuantumBackend.SingleDraw(randomness);
         FluentActions.Invoking(() => reseeded.AddSeedMaterial(1)).Should().Throw<InvalidOperationException>();
         FluentActions.Invoking(() => reseeded.AddSeedMaterial(new byte[32])).Should().Throw<InvalidOperationException>();
+
+        static void NotHandedOut(BouncyCastlePostQuantumBackend.SingleDraw draw) =>
+            FluentActions.Invoking(draw.RequireHandedOut).Should().Throw<InvalidOperationException>()
+                .WithMessage("The backend did not ask for the operation's randomness.");
     }
 
     [Fact]
