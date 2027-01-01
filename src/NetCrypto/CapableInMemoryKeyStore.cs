@@ -79,8 +79,8 @@ namespace NetCrypto;
 /// <see cref="OperationCanceledException"/> and the call has no effect. The checks on the call
 /// itself take precedence, so a request that fails one of them still reports its own fault with a
 /// cancelled token. A fault found only once the key has been read — an alias that holds no
-/// key, a stored key that cannot perform the operation, a peer public key that is not usable on
-/// the curve — is not reached. Providers, and the recoverable digest signer, take no token, so
+/// key, a stored key that cannot perform the operation, a peer public key that is not usable
+/// with the algorithm — is not reached. Providers, and the recoverable digest signer, take no token, so
 /// once one has been invoked the store does not stop the call for cancellation. The request-based mutations instead check the
 /// token only inside the backend lock, after the replay lookup and before anything changes, so a
 /// recognized replay is still answered (see the cancellation rule on

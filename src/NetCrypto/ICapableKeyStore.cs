@@ -90,9 +90,11 @@ namespace NetCrypto;
 /// <item><description>
 /// <b>Errors are portable.</b> Routed operations surface <see cref="KeyStoreException"/>; no
 /// vendor SDK exception type leaks. Argument faults remain parameter-named
-/// <see cref="ArgumentException"/>s. An unusable peer public key is one of them. The store checks the
-/// key itself, because a <see cref="System.Security.Cryptography.CryptographicException"/> from its
-/// backend does not say whether the key or the backend is at fault.
+/// <see cref="ArgumentException"/>s. An unusable peer public key is one of them;
+/// <see cref="DeriveSharedSecretAsync(KeyAgreementRequest, CancellationToken)"/> says which keys are
+/// unusable. The store checks the key itself, because a
+/// <see cref="System.Security.Cryptography.CryptographicException"/> from its backend does not say
+/// whether the key or the backend is at fault.
 /// </description></item>
 /// </list>
 /// </remarks>
@@ -425,11 +427,14 @@ public interface ICapableKeyStore : IKeyStoreCapabilityProvider
     /// </exception>
     /// <exception cref="KeyStoreException">
     /// The algorithm is not advertised or does not match the key
-    /// (<see cref="KeyStoreError.Unsupported"/>), or the backend failed
-    /// (<see cref="KeyStoreError.Unavailable"/>). A backend failure is not a verdict on the peer
-    /// public key, so do not reject the peer because of it. Agreement changes nothing in the store,
-    /// so a bounded retry is safe, but the cause can be permanent, such as an unusable stored key:
-    /// if it repeats, look at the store and its provider.
+    /// (<see cref="KeyStoreError.Unsupported"/>), or the backend refused the caller or failed.
+    /// Branch on <see cref="KeyStoreException.Error"/>, as <see cref="KeyStoreError"/> describes.
+    /// Stop on <see cref="KeyStoreError.AccessDenied"/>. On <see cref="KeyStoreError.Throttled"/>,
+    /// wait before you retry. On <see cref="KeyStoreError.Unavailable"/>, consider a bounded retry
+    /// only for a transient failure: an unusable stored key is reported the same way, and no retry
+    /// repairs it. When <see cref="KeyStoreException.RetryAfter"/> is set, wait at least that long. A
+    /// backend failure is not a verdict on the peer public key, so do not reject the peer because of
+    /// it.
     /// </exception>
     Task<byte[]> DeriveSharedSecretAsync(KeyAgreementRequest request, CancellationToken ct = default);
 }

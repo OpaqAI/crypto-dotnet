@@ -195,10 +195,13 @@ If you are writing a backend adapter, these rules are the contract — the shape
     `IdempotencyConflict`, `AccessDenied`, `Throttled`, `Unavailable`, `OutcomeUnknown`) plus
     `RetryAfter` where the backend gives one, and let no vendor SDK exception type escape. Keep
     argument faults as parameter-named `ArgumentException` — a caller's own mistake must not be
-    retried as a backend condition. An off-curve or low-order peer public key is an argument fault.
-    Check it yourself before you call the backend: a `CryptographicException` from the backend does
-    not say whether the peer key or the backend is at fault. Use the outer `Error` and `RetryAfter` for retry policy.
-    `Unavailable` can represent a permanent condition, such as an unusable stored key.
+    retried as a backend condition. An unusable peer public key is an argument fault: one with the
+    wrong length or prefix, a NIST point that is out of range, off the curve or at infinity, or a
+    low-order X25519 point. Do not test an X25519 key for curve membership: RFC 7748 X25519 also works
+    on points of the curve's twist, and this library accepts them. Check the key yourself before you
+    call the backend, because a `CryptographicException` from the backend does not say whether the
+    peer key or the backend is at fault. Callers use the outer `Error` and `RetryAfter` for retry
+    policy. `Unavailable` can represent a permanent condition, such as an unusable stored key.
 
 The last four are integrity obligations rather than shape rules. Each was found by an
 adversarial pass against an implementation that already looked correct, so none of them is
@@ -232,16 +235,20 @@ reports stored-key length failures, provider argument faults naming `privateKey`
 provider-thrown `KeyStoreException` instances as `Unavailable`. The outer exception
 has no retry hint. Its inner exception is for diagnosis.
 
-On key agreement, the store checks the peer public key with the library's own code before it calls
-your `ICryptoProvider`, and refuses exactly the keys `DefaultCryptoProvider` refuses. The two outcomes
-tell a caller different things:
+On key agreement, `CapableInMemoryKeyStore` checks the peer public key with the library's own code
+before it calls your `ICryptoProvider`, and refuses exactly the keys `DefaultCryptoProvider` refuses.
+Two failures of this store tell a caller different things:
 
 - `ArgumentException` naming `request`: the request is at fault. If the alias, ids and size are right, the
   store or your provider refused the peer key for the algorithm you named. It will be refused again, so do
   not retry. Check that the algorithm is the peer's, and otherwise reject the key.
 - `KeyStoreException(Unavailable)`: the store or its provider failed. This is not a verdict on the peer
-  key, so do not reject the peer. Retry a bounded number of times; if it repeats, look at the provider
-  and the stored key.
+  key, so do not reject the peer. Consider a bounded retry only for a transient failure. If it repeats,
+  look at the provider and the stored key.
+
+This store never raises `AccessDenied` or `Throttled`, but a store with a remote backend can. Code that
+works with any `ICapableKeyStore` branches on `Error`: it stops on `AccessDenied`, and waits before it
+retries on `Throttled`. When `RetryAfter` is set, it waits at least that long.
 
 If your provider cannot use a peer key the store accepted, throw `ArgumentException` naming
 `publicKey`, and the store reports it against the request. It reports any other exception as

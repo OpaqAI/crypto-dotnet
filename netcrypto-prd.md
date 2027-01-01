@@ -474,14 +474,20 @@ precisely so that it can — but must never reuse one of these for different obs
     platform exception type leaks**, and the original is preserved as `InnerException`. Argument
     faults remain parameter-named `ArgumentException`/`ArgumentNullException` per NFR-3 — a
     caller's own mistake must not be retried as a backend condition, so an unusable peer public key
-    (an off-curve or low-order point) is a parameter fault, not `Unavailable`. The store decides that
-    **from the key itself, before it calls its provider**. A `CryptographicException` does not say
-    which side is at fault, so once the peer key has passed, that exception is a backend failure,
-    `Unavailable`, as it is on a path whose only caller input is opaque bytes (issue #110). On
-    agreement, `Unavailable` is not a verdict on the peer key: the caller keeps the peer, retries a
-    bounded number of times, and then looks at the store and its provider. A cancellation claim is honored only when the caller's
-    token was actually cancelled. `Unavailable` may describe a permanent failure. Apply retry
-    policy to the outer error code and retry hint. Treat the inner exception as diagnostic only.
+    is a parameter fault, not `Unavailable`. Unusable means the wrong length or prefix; on a NIST
+    curve, a point that is out of range, off the curve or the identity; on X25519, a low-order point.
+    X25519 reduces a coordinate at or above p and also works on the curve's twist (RFC 7748), so
+    neither makes an X25519 key unusable. The store decides **from the key itself, before it calls its
+    provider**. A `CryptographicException` does not say which side is at fault, so once the peer key
+    has passed, that exception is a backend failure, `Unavailable`, as it is on a path whose only
+    caller input is opaque bytes (issue #110). A cancellation claim is honored only when the caller's
+    token was actually cancelled.
+    Callers apply retry policy to the outer error code and retry hint, and treat the inner exception
+    as diagnostic only. They stop on `AccessDenied`, wait before they retry on `Throttled`, and
+    consider a bounded retry of `Unavailable` only for a transient failure, because it may describe a
+    permanent one, such as an unusable stored key. When `RetryAfter` is set, they wait at least that
+    long. On agreement, a backend failure is not a verdict on the peer key, so the caller does not
+    reject the peer because of it.
 
 **Integrity obligations the FR-7b gates added** (each is NFR-6 applied to this surface; all four
 were found by the adversarial pass or the NFR-3 sweep against a first implementation that looked
@@ -1040,7 +1046,9 @@ composition. A paged `ListKeysAsync` is out of scope and tracked separately.
     the entry in the backend.
   - Each test fails under an isolating mutant.
 - [ ] `MaxInputBytes + 1` on sign and agreement fails before the provider is called
-  (asserted with a counting provider); exactly `MaxInputBytes` is accepted.
+  (asserted with a counting provider). On sign, exactly `MaxInputBytes` is accepted. On agreement, a
+  peer key of exactly `MaxInputBytes` passes the size check, and is then refused for its length as
+  `ArgumentException(request)` without a provider call: the bound is larger than every valid encoding.
 - [ ] Peer public keys on `DeriveSharedSecretAsync(KeyAgreementRequest)` (issue #110):
   - Over usable, malformed and edge inputs on X25519, P-256, P-384 and P-521, the store accepts
     exactly the peer keys `DefaultCryptoProvider.DeriveSharedSecret` accepts. The comparison uses a
@@ -1048,8 +1056,9 @@ composition. A paged `ListKeysAsync` is out of scope and tracked separately.
     the size bound is `ArgumentException(request)` with the default provider's exception type inside, and
     the provider is not called. Its message is the same for every key refused under one algorithm.
     Every input except the pseudo-random ones also states the expected verdict. The inputs cover
-    compressed and uncompressed points, X = 0, coordinates at and above p, off-curve points, the
-    identity, hybrid and unknown prefixes, lengths one byte off, and points of the other curves.
+    compressed and uncompressed points, X = 0, coordinates at and above p, NIST points off the curve,
+    X25519 points on the twist, the identity, hybrid and unknown prefixes, lengths one byte off, and
+    points of the other curves.
   - All 14 encodings of a low-order X25519 point (five values, two of them also as u + p, each with
     and without bit 255) are refused. The verdict on each X25519 input is the same for every private
     key tried, unclamped edge values included.
