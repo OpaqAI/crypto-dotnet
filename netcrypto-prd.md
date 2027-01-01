@@ -147,7 +147,8 @@ to store key types by name. The first five members keep 0 to 4.
   does not refuse it, because it encodes the key an object holds without checking it: the string names
   P-521 over 48 bytes, and `Multikey.TryDecode` refuses it. A stored `KeyGenerateRequest` with 5 holds
   no key material, so it asks for a P-521 key, also through the default `JsonStringEnumConverter`, which
-  still accepts numbers. `allowIntegerValues: false` refuses it. The changelog tells callers about each,
+  still accepts numbers. `JsonStringEnumConverter<KeyType>(allowIntegerValues: false)` refuses it, and
+  still reads a stored capability whose key type was converted. The changelog tells callers about each,
   and gives the 2.x numbers to translate from.
 
 - [ ] One test, driven by `Enum.GetValues<KeyType>()` and three values outside the enum (−1, one past

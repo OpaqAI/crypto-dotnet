@@ -261,6 +261,9 @@ public class RemovedPairingSchemesTests
     // generate a G1 key.
     private const string G1GenerateRequestFrom2x = """{"OperationId":{"Value":"test"},"Alias":"test","KeyType":5}""";
 
+    // What 2.0.0 writes for the capability to sign a digest with a secp256k1 key.
+    private const string SignDigestCapabilityFrom2x = """{"KeyType":4,"Operation":5,"Algorithm":null,"MaxInputBytes":32}""";
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)] // the default string converter writes names and still accepts numbers
@@ -281,18 +284,34 @@ public class RemovedPairingSchemesTests
     }
 
     [Fact]
-    public void AG1GenerateRequestFrom2x_IsRefusedByTheReaderTheChangelogRecommends()
+    public void TheReaderTheChangelogRecommends_RefusesOldNumbers_AndReadsConvertedData()
     {
-        var options = new JsonSerializerOptions { Converters = { new JsonStringEnumConverter(allowIntegerValues: false) } };
+        // One set of options for everything a migrating caller reads. A converter for every enum
+        // would also refuse the number in the capability's Operation, which needs no conversion.
+        var options = new JsonSerializerOptions
+        {
+            Converters = { new JsonStringEnumConverter<KeyType>(allowIntegerValues: false) },
+        };
 
-        FluentActions.Invoking(() => JsonSerializer.Deserialize<KeyGenerateRequest>(G1GenerateRequestFrom2x, options))
-            .Should().ThrowExactly<JsonException>().Which.Path.Should().Be("$.KeyType");
+        // Left over from 2.x: refused, also when the number is written as text.
+        Refused<KeyGenerateRequest>(G1GenerateRequestFrom2x, "$.KeyType");
+        Refused<KeyGenerateRequest>(G1GenerateRequestFrom2x.Replace(":5}", ":\"5\"}"), "$.KeyType");
+        Refused<KeyStoreCapability>(SignDigestCapabilityFrom2x, "$.KeyType");
 
-        // The same reader takes a request that names its key type, so it is usable after migration.
+        // Converted with the 2.x numbers, as the changelog says: 4 is Secp256k1.
+        var converted = SignDigestCapabilityFrom2x.Replace("\"KeyType\":4", "\"KeyType\":\"Secp256k1\"");
+        JsonSerializer.Deserialize<KeyStoreCapability>(converted, options).Should().Be(
+            new KeyStoreCapability(KeyType.Secp256k1, KeyStoreOperation.SignDigest, null, 32));
+
+        // Written by 3.0.0 with the same options: a name, which reads back.
         var named = JsonSerializer.Serialize(
             new KeyGenerateRequest(new KeyOperationId("test"), "test", KeyType.P521), options);
         named.Should().Contain("\"KeyType\":\"P521\"");
         JsonSerializer.Deserialize<KeyGenerateRequest>(named, options)!.KeyType.Should().Be(KeyType.P521);
+
+        void Refused<T>(string json, string path) =>
+            FluentActions.Invoking(() => JsonSerializer.Deserialize<T>(json, options))
+                .Should().ThrowExactly<JsonException>().Which.Path.Should().Be(path);
     }
 
     // ------------------------------------------------------------------ the key store
@@ -300,11 +319,9 @@ public class RemovedPairingSchemesTests
     [Fact]
     public void ASignDigestCapabilityFrom2x_KeepsItsMeaning()
     {
-        // What the published 2.0.0 package writes. secp256k1 users never touched the removed
-        // operations, so their stored capabilities must still load.
-        const string from2x = """{"KeyType":4,"Operation":5,"Algorithm":null,"MaxInputBytes":32}""";
-
-        JsonSerializer.Deserialize<KeyStoreCapability>(from2x).Should().Be(
+        // secp256k1 users never touched the removed operations, so their stored capabilities must
+        // still load.
+        JsonSerializer.Deserialize<KeyStoreCapability>(SignDigestCapabilityFrom2x).Should().Be(
             new KeyStoreCapability(KeyType.Secp256k1, KeyStoreOperation.SignDigest, null, 32));
     }
 

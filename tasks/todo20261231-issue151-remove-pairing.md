@@ -169,6 +169,13 @@ With both fixes undone in a copy of the tree, three tests failed: the 2.0.0 capa
 strict reader. With them in place, macOS gives 0 warnings and 2,694 + 49 tests passed. The one change under
 `src/` restores the 2.0.0 value, so no second adversarial pass was run.
 
+Re-review of `f860408` confirmed the enum fix and found one more problem, also accepted: the strict converter
+the changelog named applies to every enum, so it refused the number in a converted capability's `Operation`.
+The changelog and PRD now name `JsonStringEnumConverter<KeyType>(allowIntegerValues: false)`, and one test reads
+the leftover G1 request, the converted capability and a named P-521 request with the same options. With the
+converter for every enum put back, that test fails at `$.Operation`. The full suite stays at 2,694 + 49, all
+passed on macOS.
+
 ### Found, not changed
 
 - **`CapableInMemoryKeyStore.SignAsync` makes one copy of the data, where NFR-6 rule 3 asks for two.** An
