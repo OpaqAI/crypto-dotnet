@@ -920,11 +920,13 @@ public class CapableKeyStoreHardeningTests
         using var backend = new InMemoryKeyStoreBackend();
         using var store = CapableStoreTestSupport.NewStore(backend, "ns", crypto);
         var (alias, instanceId) = await store.SeedAsync("k", KeyType.X25519);
+        using var peer = CapableStoreTestSupport.KeyGenerator.Generate(KeyType.X25519);
 
         var act = () => store.DeriveSharedSecretAsync(
-            new KeyAgreementRequest(alias, instanceId, KeyStoreAlgorithms.EcdhX25519, new byte[32]));
+            new KeyAgreementRequest(alias, instanceId, KeyStoreAlgorithms.EcdhX25519, peer.PublicKey));
 
         (await act.Should().ThrowAsync<KeyStoreException>()).Which.Error.Should().Be(KeyStoreError.Unavailable);
+        crypto.AgreeCalls.Should().Be(1);
     }
 
     [Fact]

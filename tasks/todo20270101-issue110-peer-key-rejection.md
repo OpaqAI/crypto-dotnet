@@ -24,8 +24,9 @@ injected provider. After that a `CryptographicException` from the provider is th
   to read a peer key. It is managed arithmetic, so its `CryptographicException` always means a refused point
   and never a platform fault. All three curves have cofactor 1, so a point on the curve is usable with
   every valid private key.
-- **X25519:** the library's own agreement with a fixed public scalar. RFC 7748 clamps every scalar to a
-  multiple of 8, and at least 2^254, so whether the result is zero depends on the peer key alone.
+- **X25519:** the library's own agreement with a fixed public scalar. RFC 7748 clamps every scalar to 8m
+  with 0 < m < 2^252. That m is below the large prime order on the curve and on its twist, so whether the
+  result is zero depends on the peer key alone.
 - **Why not a full agreement for the NIST curves too:** measured on macOS arm64, a full agreement takes
   68 ms (P-256), 105 ms (P-384) and 161 ms (P-521), because the platform imports a key each time. The
   managed check takes 0.05 to 0.33 ms compressed and under 0.01 ms uncompressed. The check runs under the
