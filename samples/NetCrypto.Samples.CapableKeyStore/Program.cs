@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using NetCrypto;
 
 // ============================================================
@@ -174,9 +175,16 @@ using var peer = keyGenerator.Generate(KeyType.X25519);
 var agreement = new KeyAgreementRequest(
     "agreement-key", agreementKey.Info.InstanceId, KeyStoreAlgorithms.EcdhX25519, peer.PublicKey);
 byte[] z = await store.DeriveSharedSecretAsync(agreement);
-
-Console.WriteLine($"  PeerPublicKey: {agreement.PeerPublicKey.Length} bytes in the curve's canonical encoding");
-Console.WriteLine($"  Z: {z.Length} bytes — apply Concat KDF / HKDF before use as keying material");
+try
+{
+    Console.WriteLine($"  PeerPublicKey: {agreement.PeerPublicKey.Length} bytes in the curve's canonical encoding");
+    Console.WriteLine($"  Z: {z.Length} bytes — apply Concat KDF / HKDF before use as keying material");
+}
+finally
+{
+    // The array is yours, and the store keeps no copy, so clear it when you have your key.
+    CryptographicOperations.ZeroMemory(z);
+}
 
 // An unusable peer key, here a low-order X25519 point, is the request's fault: reject the key, once
 // you know that the algorithm is the peer's. From this store, KeyStoreException with Unavailable
@@ -213,14 +221,28 @@ KemEncapsulation sent = new DefaultKemProvider().Encapsulate(KeyType.MlKem1024, 
 
 var decapsulate = new KeyDecapsulateRequest(
     "kem-key", kemKey.Info.InstanceId, KeyStoreAlgorithms.MlKem1024, sent.Ciphertext);
-byte[] received = await store.DecapsulateAsync(decapsulate);
-Console.WriteLine($"  Ciphertext: {decapsulate.Ciphertext.Length} bytes; same secret: {received.AsSpan().SequenceEqual(sent.GetSharedSecret())}");
-if (!received.AsSpan().SequenceEqual(sent.GetSharedSecret()))
-    throw new InvalidOperationException("the store and the sender must hold the same secret");
+byte[] sentSecret = sent.GetSharedSecret();
+byte[] receivedSecret = [];
+try
+{
+    receivedSecret = await store.DecapsulateAsync(decapsulate);
+    bool same = receivedSecret.AsSpan().SequenceEqual(sentSecret);
+    Console.WriteLine($"  Ciphertext: {decapsulate.Ciphertext.Length} bytes; same secret: {same}");
+    if (!same)
+        throw new InvalidOperationException("the store and the sender must hold the same secret");
+    // Derive your keys here, while you still have the secret.
+}
+finally
+{
+    // Each side owns its copy of the secret and clears it, also when something above throws.
+    CryptographicOperations.ZeroMemory(sentSecret);
+    CryptographicOperations.ZeroMemory(receivedSecret);
+}
 
 // The bound is the one length a ciphertext has, so a shorter one is refused
 // too. That is the only ciphertext a store refuses: one that was changed gives
-// a different secret, and your next authenticated step is what fails.
+// a different secret, and your next authenticated step is what fails. Other
+// errors mean what they mean in section 4, so branch on them in the same way.
 try
 {
     await store.DecapsulateAsync(decapsulate with { Ciphertext = sent.Ciphertext.AsMemory(1) });

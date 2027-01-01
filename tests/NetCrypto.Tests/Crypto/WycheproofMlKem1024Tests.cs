@@ -8,8 +8,9 @@ using NetCrypto.Tests.KeyStore;
 namespace NetCrypto.Tests.Crypto;
 
 /// <summary>
-/// FR-25 — the Wycheproof vectors for ML-KEM-1024, run through the public API: the key generator, the
-/// provider and the reference key store. Vectors/wycheproof-ml-kem-1024.md records the source.
+/// FR-25 — the Wycheproof vectors for ML-KEM-1024, run through the public API. All 202 cases reach the
+/// provider, and 182 reach the reference key store. The other 20 have a seed of the wrong length, which the key
+/// generator refuses, so there is no key to store. Vectors/wycheproof-ml-kem-1024.md records the source.
 /// </summary>
 public class WycheproofMlKem1024Tests
 {
@@ -31,6 +32,13 @@ public class WycheproofMlKem1024Tests
         All.Values.Count(test => test.Result == "valid").Should().Be(162);
         All.Values.Count(test => test.Result == "invalid").Should().Be(40);
         All.Values.Count(test => IsImplicitRejection(test)).Should().Be(31);
+
+        // The two faults, and no case has both. Only the first 20 stop before the store.
+        All.Values.Count(test => !HasSeedLength(test)).Should().Be(20);
+        All.Values.Count(test => !HasCiphertextLength(test)).Should().Be(20);
+        All.Values.Count(test => !HasSeedLength(test) && !HasCiphertextLength(test)).Should().Be(0);
+        All.Values.Where(test => test.Result == "valid")
+            .Should().OnlyContain(test => HasSeedLength(test) && HasCiphertextLength(test));
     }
 
     public static TheoryData<int> ValidCases() =>
@@ -66,8 +74,8 @@ public class WycheproofMlKem1024Tests
         var test = All[tcId];
         var seed = Convert.FromHexString(test.Seed);
         var ciphertext = Convert.FromHexString(test.C);
-        var seedIsAtFault = seed.Length != 64;
-        (ciphertext.Length != 1568).Should().Be(!seedIsAtFault);
+        var seedIsAtFault = !HasSeedLength(test);
+        HasCiphertextLength(test).Should().Be(seedIsAtFault);
 
         FluentActions.Invoking(() => Kem.Decapsulate(KeyType.MlKem1024, seed, ciphertext))
             .Should().ThrowExactly<ArgumentException>().WithParameterName(seedIsAtFault ? "privateKey" : "ciphertext");
@@ -76,7 +84,7 @@ public class WycheproofMlKem1024Tests
         {
             FluentActions.Invoking(() => CapableStoreTestSupport.KeyGenerator.FromPrivateKey(KeyType.MlKem1024, seed))
                 .Should().ThrowExactly<ArgumentException>().WithParameterName("privateKey");
-            return;
+            return; // No key, so nothing to store: these 20 cases do not reach the store.
         }
 
         using var pair = CapableStoreTestSupport.KeyGenerator.FromPrivateKey(KeyType.MlKem1024, seed);
@@ -86,6 +94,10 @@ public class WycheproofMlKem1024Tests
                 new KeyDecapsulateRequest(alias, instanceId, KeyStoreAlgorithms.MlKem1024, ciphertext)))
             .Should().ThrowExactlyAsync<ArgumentException>().WithParameterName("request");
     }
+
+    private static bool HasSeedLength(VectorCase test) => Convert.FromHexString(test.Seed).Length == 64;
+
+    private static bool HasCiphertextLength(VectorCase test) => Convert.FromHexString(test.C).Length == 1568;
 
     private static bool IsImplicitRejection(VectorCase test) =>
         test.Result == "valid" && Convert.FromHexString(test.K!).AsSpan().SequenceEqual(

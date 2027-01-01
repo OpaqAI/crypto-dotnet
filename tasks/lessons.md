@@ -1335,3 +1335,22 @@ When you undo guards, also: narrow and widen each `catch`, swap each pair of che
 a copy where the contract says there is none, and limit a shared check to the older types.
 
 → Rule: none new. It sharpens AGENTS.md's "Prove the regression test is genuine". Related: [[L18]], [[L41]].
+
+## L71 — How the reference store handles a failure is not the rule for every store
+
+The first external review of PR #163 found three places where the text said more than the code does, or the sample did
+less than the text.
+
+- The reference store reports every failure of its own ML-KEM call as `Unavailable`. I wrote that into the changelog, the README
+  and FR-25 as advice for every store. A store with a remote backend would then have turned `AccessDenied`, `Throttled`
+  and a replaced key into `Unavailable`, and callers would have retried what they must not. FR-7b rule 10 already had the right
+  rule.
+- "All 202 cases run through the provider and the store" was the size of the file. 20 of them stop when the key is imported, so 182
+  reach the store. The test said so in an early `return` that the text did not follow.
+- The docs say that the caller clears the secret. The samples cleared two of eight arrays, and not after an exception.
+
+Before writing advice for implementers, take the contract rule and ask what a store over a network would do with it. For
+"all N cases reach X", count the cases at X. When the docs give the caller a duty, check that every sample does it, on every exit.
+
+→ Rule: none new. Related: [[L65]], [[L67]]. See
+[the review](https://github.com/OpaqAI/crypto-dotnet/pull/163#pullrequestreview-6586698489).
