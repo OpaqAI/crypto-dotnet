@@ -25,7 +25,7 @@ void Check(bool condition, string what)
 // -------------------------------------------------------
 Console.WriteLine("=== 1. AddNetCrypto on a ServiceCollection ===");
 
-// One call registers all three defaults as singletons: they are
+// One call registers all four defaults as singletons: they are
 // stateless and cheap, so a single shared instance is ideal.
 // (AddNetCrypto is an extension method declared on the static class
 // ServiceCollectionExtensions — this line is sugar for
@@ -37,14 +37,17 @@ using var provider = services.BuildServiceProvider();
 var crypto = provider.GetRequiredService<ICryptoProvider>();
 var keyGen = provider.GetRequiredService<IKeyGenerator>();
 var random = provider.GetRequiredService<IRandomSource>();
+var kem = provider.GetRequiredService<IKemProvider>();
 
 Console.WriteLine($"  ICryptoProvider    -> {crypto.GetType().Name}");
 Console.WriteLine($"  IKeyGenerator      -> {keyGen.GetType().Name}");
 Console.WriteLine($"  IRandomSource      -> {random.GetType().Name}");
+Console.WriteLine($"  IKemProvider       -> {kem.GetType().Name}");
 
 Check(crypto is DefaultCryptoProvider, "ICryptoProvider resolves to DefaultCryptoProvider");
 Check(keyGen is DefaultKeyGenerator, "IKeyGenerator resolves to DefaultKeyGenerator");
 Check(random is DefaultRandomSource, "IRandomSource resolves to DefaultRandomSource");
+Check(kem is DefaultKemProvider, "IKemProvider resolves to DefaultKemProvider");
 
 // Singleton lifetime: asking again returns the very same instance,
 // so resolving providers anywhere in the app is free after first use.

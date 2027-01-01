@@ -25,13 +25,14 @@ foreach (var keyType in Enum.GetValues<KeyType>())
     var pair = keyGenerator.Generate(keyType);
     var codec = keyType.GetMulticodec();
 
-    Console.WriteLine($"  {keyType,-10} pub {pair.PublicKey.Length,3} B  priv {pair.PrivateKey.Length,2} B  " +
+    Console.WriteLine($"  {keyType,-10} pub {pair.PublicKey.Length,4} B  priv {pair.PrivateKey.Length,2} B  " +
                       $"multicodec 0x{codec:X4}  {pair.MultibasePublicKey[..14]}...");
 
     // The codec mapping must round-trip, otherwise encoded keys could not be decoded back.
     Check(KeyTypeExtensions.FromMulticodec(codec) == keyType, $"{keyType}: multicodec round-trips");
     // Generated public keys always come out in the canonical stored length
-    // (raw for Edwards/Montgomery keys, compressed SEC1 for NIST/secp256k1).
+    // (raw for Edwards/Montgomery keys, compressed SEC1 for NIST/secp256k1, and the
+    // 1568-byte encapsulation key for ML-KEM-1024).
     Check(keyType.IsValidKeyLength(pair.PublicKey.Length), $"{keyType}: canonical public key length");
 }
 Console.WriteLine();

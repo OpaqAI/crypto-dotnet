@@ -7,7 +7,7 @@ using NetCrypto;
 // KeyStoreOperation, KeyStoreAlgorithms, KeyStoreAlgorithmId,
 // KeyStoreNamespaceId, KeyInstanceId, KeyOperationId, KeyMutationKind,
 // KeyGenerateRequest, KeyImportRequest, KeyDeleteRequest, KeySignRequest,
-// KeySignDigestRequest, KeyAgreementRequest,
+// KeySignDigestRequest, KeyAgreementRequest, KeyDecapsulateRequest,
 // KeyMutationResult, KeyDeleteResult, KeyMutationOutcome, KeyGeneratedOutcome,
 // KeyImportedOutcome, KeyDeletionOutcome, TransferableKeyMaterial,
 // KeyInstanceSigner, KeyStoreException, KeyStoreError
@@ -82,6 +82,7 @@ KeyStoreAlgorithmId[] agreementAlgorithms =
 ];
 Console.WriteLine($"  Signing ids:   {string.Join(", ", signingAlgorithms.Select(a => a.Value))}");
 Console.WriteLine($"  Agreement ids: {string.Join(", ", agreementAlgorithms.Select(a => a.Value))}");
+Console.WriteLine($"  KEM id:        {KeyStoreAlgorithms.MlKem1024}");
 
 // -------------------------------------------------------
 // 2. Idempotent generate — a retry is not a second key
@@ -190,6 +191,43 @@ try
 catch (ArgumentException ex)
 {
     Console.WriteLine($"  Low-order peer key → refused, naming '{ex.ParamName}'");
+}
+
+// -------------------------------------------------------
+// 4b. Decapsulation by reference (ML-KEM-1024)
+// -------------------------------------------------------
+Console.WriteLine("\n=== 4b. Decapsulation ===");
+
+// Not every store can do this. Ask first: a store that cannot advertises no
+// Decapsulate capability, and its DecapsulateAsync throws Unsupported.
+KeyStoreCapability? decapsulation =
+    capabilities.Find(KeyType.MlKem1024, KeyStoreOperation.Decapsulate, KeyStoreAlgorithms.MlKem1024);
+if (decapsulation is null)
+    throw new InvalidOperationException("the reference store advertises ML-KEM-1024 decapsulation");
+
+KeyMutationResult kemKey = await store.GenerateAsync(
+    new KeyGenerateRequest(new KeyOperationId(Guid.NewGuid().ToString("N")), "kem-key", KeyType.MlKem1024));
+
+// The sender needs no store: encapsulation uses only the public key.
+KemEncapsulation sent = new DefaultKemProvider().Encapsulate(KeyType.MlKem1024, kemKey.Info.PublicKey);
+
+var decapsulate = new KeyDecapsulateRequest(
+    "kem-key", kemKey.Info.InstanceId, KeyStoreAlgorithms.MlKem1024, sent.Ciphertext);
+byte[] received = await store.DecapsulateAsync(decapsulate);
+Console.WriteLine($"  Ciphertext: {decapsulate.Ciphertext.Length} bytes; same secret: {received.AsSpan().SequenceEqual(sent.GetSharedSecret())}");
+if (!received.AsSpan().SequenceEqual(sent.GetSharedSecret()))
+    throw new InvalidOperationException("the store and the sender must hold the same secret");
+
+// The bound is the one length a ciphertext has, so a shorter one is refused
+// too. That is the only ciphertext a store refuses: one that was changed gives
+// a different secret, and your next authenticated step is what fails.
+try
+{
+    await store.DecapsulateAsync(decapsulate with { Ciphertext = sent.Ciphertext.AsMemory(1) });
+}
+catch (ArgumentException ex)
+{
+    Console.WriteLine($"  {decapsulation.MaxInputBytes - 1}-byte ciphertext → refused, naming '{ex.ParamName}'");
 }
 
 // -------------------------------------------------------
