@@ -251,6 +251,15 @@ public class KeyTypeDispatchTests
                 }
             });
 
+            findings.Check("DefaultCryptoProvider.EnsureUsablePeerKey", () =>
+            {
+                var check = FluentActions.Invoking(() => DefaultCryptoProvider.EnsureUsablePeerKey(keyType, publicKey));
+                if (row.SharedSecretLength is not null)
+                    check.Should().NotThrow();
+                else
+                    check.Should().ThrowExactly<ArgumentException>().WithParameterName("keyType");
+            });
+
             // ── JwkConverter, TransferableKeyMaterial ──
             findings.Check("JwkConverter.ToPublicJwk / ExtractPublicKey", () =>
             {
@@ -434,6 +443,7 @@ public class KeyTypeDispatchTests
         findings.Refuses<ArgumentException>("DefaultCryptoProvider.Verify", () => Crypto.Verify(keyType, Key32(), Data, new byte[64]), "keyType");
         findings.Refuses<ArgumentException>("DefaultCryptoProvider.Verify (format)", () => Crypto.Verify(keyType, Key32(), Data, new byte[64], EcdsaSignatureFormat.Der), "keyType");
         findings.Refuses<ArgumentException>("DefaultCryptoProvider.DeriveSharedSecret", () => Crypto.DeriveSharedSecret(keyType, Key32(), Key32()), "keyType");
+        findings.Refuses<ArgumentException>("DefaultCryptoProvider.EnsureUsablePeerKey", () => DefaultCryptoProvider.EnsureUsablePeerKey(keyType, Key32()), "keyType");
 
         // ── JwkConverter, TransferableKeyMaterial ──
         findings.Refuses<ArgumentException>("JwkConverter.ToPublicJwk", () => JwkConverter.ToPublicJwk(keyType, Key32()), "keyType");
@@ -532,6 +542,11 @@ public class KeyTypeDispatchTests
             Describe("DefaultCryptoProvider.Sign(32-byte key)", () => Crypto.Sign(keyType, Key32(), Data)),
             Describe("DefaultCryptoProvider.Verify(32-byte key)", () => Crypto.Verify(keyType, Key32(), Data, new byte[64])),
             Describe("DefaultCryptoProvider.DeriveSharedSecret(32-byte keys)", () => Crypto.DeriveSharedSecret(keyType, Key32(), Key32())),
+            Describe("DefaultCryptoProvider.EnsureUsablePeerKey(32 bytes)", () =>
+            {
+                DefaultCryptoProvider.EnsureUsablePeerKey(keyType, Key32());
+                return "accepted";
+            }),
             Describe("JwkConverter.ToPublicJwk(32 bytes)", () => JwkConverter.ToPublicJwk(keyType, Key32()).Kty),
             Describe("TransferableKeyMaterial.FromRawKey(32, 32)", () =>
             {

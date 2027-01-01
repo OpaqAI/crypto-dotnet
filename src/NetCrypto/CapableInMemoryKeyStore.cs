@@ -45,8 +45,17 @@ namespace NetCrypto;
 /// Request-based signing and agreement report provider argument faults naming
 /// <c>privateKey</c> and provider-thrown <see cref="KeyStoreException"/> instances as
 /// <see cref="KeyStoreError.Unavailable"/> with no outer retry hint. The original exception is
-/// retained for diagnosis. For agreement, a provider argument fault naming <c>publicKey</c>
-/// is reported as an argument fault on the request.
+/// retained for diagnosis.
+/// </para>
+/// <para>
+/// For agreement, this store decides whether the peer public key is usable, with the library's own
+/// code, before it calls the injected provider. It refuses the keys
+/// <see cref="DefaultCryptoProvider.DeriveSharedSecret"/> refuses, and no others, with
+/// <see cref="ArgumentException"/> naming the request, and the provider never sees them. A
+/// <see cref="CryptographicException"/> from the provider is therefore the provider's own failure,
+/// reported as <see cref="KeyStoreError.Unavailable"/>. A provider that cannot use a peer key this
+/// store accepted says so with an <see cref="ArgumentException"/> naming its <c>publicKey</c>
+/// parameter, which is reported as an argument fault on the request.
 /// </para>
 /// <para>
 /// <b>Threading.</b> Every operation takes the backend's single lock, so operations against one
@@ -67,11 +76,11 @@ namespace NetCrypto;
 /// lock checks again once it holds the lock: store disposal, then backend disposal, then the
 /// token. So a store or backend disposed while the call waited is reported, and a token
 /// cancelled while it waited is honored. A token found cancelled at either check throws
-/// <see cref="OperationCanceledException"/> and the call has no effect. The store's own
-/// checks take precedence, so an invalid request still reports its own fault with a cancelled
-/// token. A fault that only the stored key or the provider can reveal — an alias that holds no
-/// key, a stored key that cannot perform the operation, a peer key that is not a valid point for
-/// the curve — is not reached. Providers, and the recoverable digest signer, take no token, so
+/// <see cref="OperationCanceledException"/> and the call has no effect. The checks on the call
+/// itself take precedence, so a request that fails one of them still reports its own fault with a
+/// cancelled token. A fault found only once the key has been looked up — an alias that holds no
+/// key, a stored key that cannot perform the operation, a peer public key that is not usable
+/// with the algorithm — is not reached. Providers, and the recoverable digest signer, take no token, so
 /// once one has been invoked the store does not stop the call for cancellation. The request-based mutations instead check the
 /// token only inside the backend lock, after the replay lookup and before anything changes, so a
 /// recognized replay is still answered (see the cancellation rule on
@@ -86,7 +95,8 @@ namespace NetCrypto;
 /// <b>Which errors it can raise.</b> Of the portable taxonomy, this store produces
 /// <see cref="KeyStoreError.Unsupported"/>, <see cref="KeyStoreError.IdempotencyConflict"/>,
 /// and <see cref="KeyStoreError.Unavailable"/> (for a provider, digest-signer, key-generator or
-/// time-provider failure, including a backend result that fails a return-path check). It never produces
+/// time-provider failure, including a backend result that fails a return-path check; for a stored key
+/// that is unusable; and when the store could not complete its own peer-key check). It never produces
 /// <see cref="KeyStoreError.AccessDenied"/>, <see cref="KeyStoreError.Throttled"/>, or
 /// <see cref="KeyStoreError.OutcomeUnknown"/>: there is no remote call to be denied, throttled,
 /// or lost, and its commit is a single locked write, so an accepted mutation is never
@@ -134,6 +144,16 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
     /// a test could not show that the store checks the result rather than trusting it.
     /// </summary>
     internal Func<ReadOnlySpan<byte>, ReadOnlySpan<byte>, (byte[] Signature64, int RecoveryId)>? RecoverableSignOverride { get; init; }
+
+    /// <summary>
+    /// Test hook: replaces the peer-key check
+    /// <see cref="DeriveSharedSecretAsync(KeyAgreementRequest, CancellationToken)"/> makes, which is
+    /// otherwise <see cref="DefaultCryptoProvider.EnsureUsablePeerKey"/>. The library never sets it.
+    /// The real check fails, rather than refusing the key, only when its backend does (libsodium
+    /// cannot allocate, for example), so without this a test could not show that such a failure is
+    /// not blamed on the caller.
+    /// </summary>
+    internal Action<KeyType, byte[]>? PeerKeyCheckOverride { get; init; }
 
     /// <summary>
     /// Creates a store with its own private backend in the default namespace — the shape most
@@ -715,7 +735,7 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
     }
 
     /// <inheritdoc />
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled before the store read the key, including while the call waited for the store's lock; or the provider threw it after <paramref name="ct"/> was cancelled. An invalid request, a store or backend disposed before the store read the key, including while the call waited for the lock, reports its own fault first.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled before the store read the key, including while the call waited for the store's lock; or the provider threw it after <paramref name="ct"/> was cancelled. An invalid request, a store or backend disposed before the store read the key, including while the call waited for the lock, reports its own fault first. An unusable peer public key within the size bound does not: it is checked only once the stored key has been looked up.</exception>
     public Task<byte[]> DeriveSharedSecretAsync(KeyAgreementRequest request, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -734,7 +754,7 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
         ThrowIfDisposedOrCancelled(ct);
 
         // Snapshot for the same reason SignAsync does: the peer key is a live window onto the
-        // caller's array, and the provider must see exactly what was bounds-checked.
+        // caller's array, and the provider must see exactly the bytes the store checked.
         var peerPublicKey = request.PeerPublicKey.ToArray();
 
         using var operation = OperationScope.Enter();
@@ -744,6 +764,11 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
             var entry = RequireEntry(request.Alias, request.InstanceId);
             RequireKeyMatchesAlgorithm(entry, spec);
 
+            // The store takes its own verdict on the peer key before the provider receives the array,
+            // so nothing the provider writes to it can change that verdict. After this, only an
+            // ArgumentException naming publicKey is the provider refusing the key.
+            RequireUsablePeerKey(spec, peerPublicKey, nameof(request));
+
             // The stored private scalar is read here but never returned: only the raw shared
             // secret Z leaves the store, mirroring SignAsync.
             var z = RouteToProvider(
@@ -752,8 +777,7 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
                 nameof(request),
                 "key agreement",
                 ct,
-                callerInputParameterName: "publicKey",
-                callerSuppliedKeyMaterial: true);
+                callerInputParameterName: "publicKey");
 
             return Task.FromResult(CheckedResult(z, sharedSecretLength, "shared secret"));
         }
@@ -1233,6 +1257,34 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
     }
 
     /// <summary>
+    /// Refuses a peer public key that cannot be used with <paramref name="spec"/>, as the caller's
+    /// fault, before the injected provider is called. A provider's
+    /// <see cref="CryptographicException"/> does not say whether the peer key or the provider is at
+    /// fault, so the store does not ask it (issue #110).
+    /// </summary>
+    private void RequireUsablePeerKey(KeyStoreAlgorithmSpec spec, byte[] peerPublicKey, string paramName)
+    {
+        try
+        {
+            if (PeerKeyCheckOverride is { } check)
+                check(spec.KeyType, peerPublicKey);
+            else
+                DefaultCryptoProvider.EnsureUsablePeerKey(spec.KeyType, peerPublicKey);
+        }
+        catch (Exception ex) when (ex is CryptographicException or ArgumentException { ParamName: "publicKey" })
+        {
+            throw new ArgumentException(
+                $"{nameof(KeyAgreementRequest)}.{nameof(KeyAgreementRequest.PeerPublicKey)} is not a usable " +
+                $"peer public key for algorithm '{spec.Algorithm.Value}'.", paramName, ex);
+        }
+        catch (Exception ex)
+        {
+            throw new KeyStoreException(
+                KeyStoreError.Unavailable, "The key store could not check the peer public key.", ex);
+        }
+    }
+
+    /// <summary>
     /// Borrows an isolated private-key copy and translates failures around the injected provider
     /// call. Translated exceptions retain the original as their inner exception.
     /// </summary>
@@ -1243,19 +1295,13 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
     /// <param name="what">What was being attempted, for the message.</param>
     /// <param name="ct">The caller's token, so a cancellation claim can be checked against it.</param>
     /// <param name="callerInputParameterName">
-    /// The provider parameter for a caller input whose rejection can be attributed to the request.
-    /// Use <see langword="null"/> when the store handles all caller argument checks.
-    /// </param>
-    /// <param name="callerSuppliedKeyMaterial">
-    /// Whether the operation forwards caller-supplied <em>key</em> material (a peer public key).
-    /// Agreement historically maps a provider <see cref="CryptographicException"/> to
-    /// <see cref="ArgumentException"/> to cover off-curve and low-order peer points.
-    /// Signing operations report this exception as a backend failure.
+    /// The provider parameter that carries a caller input the provider may still refuse: an
+    /// <see cref="ArgumentException"/> naming it is reported against the request. Use
+    /// <see langword="null"/> when there is none.
     /// </param>
     private byte[] RouteToProvider(
         KeyPair keyPair, KeyStoreOperation operation, Func<ReadOnlySpan<byte>, byte[]> use,
-        string paramName, string what, CancellationToken ct, string? callerInputParameterName,
-        bool callerSuppliedKeyMaterial = false)
+        string paramName, string what, CancellationToken ct, string? callerInputParameterName)
     {
         try
         {
@@ -1275,12 +1321,6 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
         {
             throw new ArgumentException(
                 $"The request is invalid for the stored key's algorithm ({what}).", paramName, ex);
-        }
-        catch (CryptographicException ex) when (callerSuppliedKeyMaterial)
-        {
-            // Agreement providers may use this exception for an unusable peer point.
-            throw new ArgumentException(
-                $"The supplied key material is invalid for the stored key's algorithm ({what}).", paramName, ex);
         }
         catch (Exception ex)
         {

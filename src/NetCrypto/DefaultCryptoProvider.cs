@@ -103,6 +103,63 @@ public sealed class DefaultCryptoProvider : ICryptoProvider
         };
     }
 
+    // The smallest clamped X25519 scalar, 2^254. It is public and protects nothing.
+    private static ReadOnlySpan<byte> PeerCheckScalar =>
+    [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x40,
+    ];
+
+    /// <summary>
+    /// Returns if <see cref="DeriveSharedSecret"/> accepts <paramref name="publicKey"/> as the peer
+    /// key for every valid private key, and otherwise throws what it would throw.
+    /// <see cref="CapableInMemoryKeyStore"/> calls it before its injected provider, so a
+    /// <see cref="CryptographicException"/> the provider throws afterwards is the provider's own
+    /// failure (issue #110).
+    /// </summary>
+    /// <remarks>
+    /// Neither answer depends on the private key. The NIST curves have cofactor 1, so every point
+    /// on the curve except the identity gives a shared point. X25519 clamps every scalar to 8m with
+    /// 0 &lt; m &lt; 2^252, and m is below the large prime order on the curve and on its twist, so the
+    /// result is zero exactly when the peer point's order divides 8. An exception other than those
+    /// listed below is a failure of the check, not a verdict on the key: the NIST check is managed
+    /// arithmetic that raises <see cref="CryptographicException"/> only for a refused point, and on
+    /// X25519 that exception is this class's own report that the agreement gave no shared secret.
+    /// </remarks>
+    /// <exception cref="ArgumentException"><paramref name="publicKey"/> has the wrong length or
+    /// prefix, naming <paramref name="publicKey"/>; or <paramref name="keyType"/> cannot agree,
+    /// naming <paramref name="keyType"/>.</exception>
+    /// <exception cref="CryptographicException"><paramref name="publicKey"/> has the right shape but,
+    /// on a NIST curve, is out of range, off the curve or the identity, or, on X25519, is a low-order
+    /// point. X25519 refuses nothing else: it reduces a coordinate at or above p, and it accepts a
+    /// point on the twist.</exception>
+    internal static void EnsureUsablePeerKey(KeyType keyType, ReadOnlySpan<byte> publicKey)
+    {
+        switch (keyType)
+        {
+            case KeyType.X25519:
+                DeriveX25519SharedSecret(PeerCheckScalar, publicKey);
+                break;
+            // Reading the point is the whole check. A full agreement refuses nothing more, and it
+            // would import two keys into the platform, which is slow on macOS.
+            case KeyType.P256:
+                ImportEcPublicKey(publicKey, ECCurve.NamedCurves.nistP256);
+                break;
+            case KeyType.P384:
+                ImportEcPublicKey(publicKey, ECCurve.NamedCurves.nistP384);
+                break;
+            case KeyType.P521:
+                ImportEcPublicKey(publicKey, ECCurve.NamedCurves.nistP521);
+                break;
+            // As in DeriveSharedSecret: the members that cannot agree have their own arm.
+            case KeyType.Ed25519:
+            case KeyType.Secp256k1:
+                throw RawKeyGuard.UnsupportedOperation(keyType, KeyStoreOperation.KeyAgreement);
+            default:
+                throw RawKeyGuard.UnsupportedOperation(keyType, KeyStoreOperation.KeyAgreement);
+        }
+    }
+
     private static byte[] DeriveX25519SharedSecret(ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> publicKey)
     {
         RawKeyGuard.RequireLength(privateKey, 32, nameof(privateKey), "X25519 private key");

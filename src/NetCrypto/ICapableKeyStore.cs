@@ -90,7 +90,11 @@ namespace NetCrypto;
 /// <item><description>
 /// <b>Errors are portable.</b> Routed operations surface <see cref="KeyStoreException"/>; no
 /// vendor SDK exception type leaks. Argument faults remain parameter-named
-/// <see cref="ArgumentException"/>s.
+/// <see cref="ArgumentException"/>s. An unusable peer public key is one of them;
+/// <see cref="DeriveSharedSecretAsync(KeyAgreementRequest, CancellationToken)"/> says which keys are
+/// unusable. The store checks the key itself, because a
+/// <see cref="System.Security.Cryptography.CryptographicException"/> from its backend does not say
+/// whether the key or the backend is at fault.
 /// </description></item>
 /// </list>
 /// </remarks>
@@ -413,14 +417,25 @@ public interface ICapableKeyStore : IKeyStoreCapabilityProvider
     /// <exception cref="ArgumentException">
     /// The request's alias, instance id, or algorithm id is invalid, the peer public key
     /// exceeds the advertised <see cref="KeyStoreCapability.MaxInputBytes"/>, or the peer public
-    /// key is malformed for the curve.
+    /// key is not usable with the requested algorithm. For the ids in <see cref="KeyStoreAlgorithms"/>,
+    /// that is a key with the wrong length or prefix; on a NIST curve, one that is out of range, off
+    /// the curve or the point at infinity; on X25519, a low-order point. A usable key that the backend
+    /// cannot process, for example in an encoding it does not support, may be refused the same way. The
+    /// same request will be refused again, so do not retry it unchanged.
     /// </exception>
     /// <exception cref="KeyNotFoundException">
     /// The alias holds no key in this namespace, or holds a different key instance.
     /// </exception>
     /// <exception cref="KeyStoreException">
     /// The algorithm is not advertised or does not match the key
-    /// (<see cref="KeyStoreError.Unsupported"/>), or the backend failed.
+    /// (<see cref="KeyStoreError.Unsupported"/>), or the backend refused the caller or failed.
+    /// Branch on <see cref="KeyStoreException.Error"/>, as <see cref="KeyStoreError"/> describes.
+    /// Stop on <see cref="KeyStoreError.AccessDenied"/>. On <see cref="KeyStoreError.Throttled"/>,
+    /// wait before you retry. On <see cref="KeyStoreError.Unavailable"/>, consider a bounded retry or
+    /// failover for a transient failure. The error does not say whether it is one, so the bound
+    /// matters: an unusable stored key is reported the same way, and no retry repairs it. When
+    /// <see cref="KeyStoreException.RetryAfter"/> is set, wait at least that long. A backend failure is
+    /// not a verdict on the peer public key, so do not reject the peer because of it.
     /// </exception>
     Task<byte[]> DeriveSharedSecretAsync(KeyAgreementRequest request, CancellationToken ct = default);
 }
