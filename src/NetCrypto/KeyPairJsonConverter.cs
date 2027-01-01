@@ -24,8 +24,8 @@ public sealed class KeyPairJsonConverter : JsonConverter<KeyPair>
     public override KeyPair Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
         throw new NotSupportedException(
             "A KeyPair cannot be read from JSON. Pass the key type and the private key bytes to " +
-            "IKeyGenerator.FromPrivateKey. For JSON that a version before 3.0.0 wrote, follow the 3.0.0 changelog: " +
-            "its key type numbers have changed.");
+            "IKeyGenerator.FromPrivateKey. For JSON that a version before 3.0.0 wrote, follow the 3.0.0 changelog, " +
+            "because some key type numbers have changed.");
 
     /// <summary>Always throws. The key pair is not read, and nothing is written.</summary>
     /// <param name="writer">Not used.</param>

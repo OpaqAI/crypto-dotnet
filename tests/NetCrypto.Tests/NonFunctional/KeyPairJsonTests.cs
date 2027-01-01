@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.ComponentModel;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
@@ -25,8 +26,8 @@ public class KeyPairJsonTests
 
     private const string ReadRefusal =
         "A KeyPair cannot be read from JSON. Pass the key type and the private key bytes to " +
-        "IKeyGenerator.FromPrivateKey. For JSON that a version before 3.0.0 wrote, follow the 3.0.0 changelog: its " +
-        "key type numbers have changed.";
+        "IKeyGenerator.FromPrivateKey. For JSON that a version before 3.0.0 wrote, follow the 3.0.0 changelog, because " +
+        "some key type numbers have changed.";
 
     private static readonly DefaultKeyGenerator Generator = new();
 
@@ -88,6 +89,76 @@ public class KeyPairJsonTests
 
     public static TheoryData<KeyType> EveryKeyType() => new(Enum.GetValues<KeyType>());
 
+    // ------------------------------------------------------------------ the converter itself
+
+    // Pairs that no generator makes, which an object initializer allows.
+    private static readonly Dictionary<string, Func<KeyPair>> OddPairs = new()
+    {
+        ["empty keys"] = () => new() { KeyType = KeyType.Ed25519, PublicKey = [], PrivateKey = [] },
+        ["a private key of the wrong length"] = () => new()
+        {
+            KeyType = KeyType.Ed25519, PublicKey = new byte[32], PrivateKey = [.. Enumerable.Range(1, 33).Select(i => (byte)i)],
+        },
+        ["a key type outside the enum"] = () => new()
+        {
+            KeyType = (KeyType)6, PublicKey = new byte[32], PrivateKey = [.. Enumerable.Range(1, 32).Select(i => (byte)i)],
+        },
+        ["a disposed pair"] = () => { var pair = Generator.Generate(KeyType.Ed25519); pair.Dispose(); return pair; },
+    };
+
+    public static TheoryData<string> EveryPair() =>
+        new(Enum.GetNames<KeyType>().Concat(OddPairs.Keys));
+
+    [Theory]
+    [MemberData(nameof(EveryPair))]
+    public void TheConverter_WritesNothing_AndItsExceptionHoldsOnlyItsMessage(string name)
+    {
+        using var pair = OddPairs.TryGetValue(name, out var create) ? create() : Generator.Generate(Enum.Parse<KeyType>(name));
+        using var writer = new Utf8JsonWriter(new ArrayBufferWriter<byte>());
+
+        HoldsOnly(WriteRefusal, () => new KeyPairJsonConverter().Write(writer, pair, JsonSerializerOptions.Default));
+
+        (writer.BytesPending + writer.BytesCommitted).Should().Be(0);
+        FluentActions.Invoking(() => JsonSerializer.Serialize(pair)).Should().ThrowExactly<NotSupportedException>()
+            .Which.Message.Should().StartWith(WriteRefusal);
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"KeyType":4}""")]
+    [InlineData("""{"KeyType":0,"PublicKey":"AQID","PrivateKey":"BAUG"}""")]
+    [InlineData("""{"KeyType":0,"PublicKey":null,"PrivateKey":null}""")]
+    [InlineData("[]")]
+    [InlineData("1")]
+    [InlineData("\"some text\"")]
+    public void TheConverter_ReadsNothing_AndItsExceptionHoldsOnlyItsMessage(string json)
+    {
+        HoldsOnly(ReadRefusal, () =>
+        {
+            var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(json));
+            reader.Read();
+            new KeyPairJsonConverter().Read(ref reader, typeof(KeyPair), JsonSerializerOptions.Default);
+        });
+        FluentActions.Invoking(() => JsonSerializer.Deserialize<KeyPair>(json)).Should().ThrowExactly<NotSupportedException>()
+            .Which.Message.Should().StartWith(ReadRefusal);
+    }
+
+    private static void HoldsOnly(string message, Action call)
+    {
+        var error = FluentActions.Invoking(call).Should().ThrowExactly<NotSupportedException>().Which;
+        error.Message.Should().Be(message);
+        error.InnerException.Should().BeNull();
+        error.Data.Count.Should().Be(0);
+    }
+
+    [Fact]
+    public void KeyPair_NamesTheConverter_WhichIsSealedAndHiddenFromCompletion()
+    {
+        typeof(KeyPair).GetCustomAttribute<JsonConverterAttribute>()!.ConverterType.Should().Be(typeof(KeyPairJsonConverter));
+        typeof(KeyPairJsonConverter).Should().BeSealed()
+            .And.BeDecoratedWith<EditorBrowsableAttribute>(hidden => hidden.State == EditorBrowsableState.Never);
+    }
+
     // ------------------------------------------------------------------ writing
 
     [Theory]
@@ -143,22 +214,11 @@ public class KeyPairJsonTests
                 .Which.Message.Should().StartWith(WriteRefusal);
     }
 
-    [Fact]
-    public void ADisposedKeyPair_IsRefusedForTheSameReason()
-    {
-        // The converter never touches the pair, so it does not report the disposal.
-        var pair = Generator.Generate(KeyType.Ed25519);
-        pair.Dispose();
-
-        FluentActions.Invoking(() => JsonSerializer.Serialize(pair)).Should().ThrowExactly<NotSupportedException>()
-            .Which.Message.Should().StartWith(WriteRefusal);
-    }
-
     // ------------------------------------------------------------------ reading
 
     [Theory]
     [MemberData(nameof(EveryKeyType))]
-    public void ReadingAKeyPair_Throws_AndTheMessageHoldsNothingFromTheJson(KeyType keyType)
+    public void ReadingAKeyPair_Throws_WithTheSameMessageForEveryKey(KeyType keyType)
     {
         using var pair = Generator.Generate(keyType);
         using var other = Generator.Generate(keyType);
@@ -190,14 +250,32 @@ public class KeyPairJsonTests
             .Should().ThrowExactly<NotSupportedException>().Which.Message.Should().StartWith(ReadRefusal);
     }
 
+    // ------------------------------------------------------------------ where System.Text.Json does not ask
+
     [Theory]
-    [InlineData("{}")]
-    [InlineData("[]")]
-    [InlineData("1")]
-    [InlineData("\"text\"")]
-    public void ReadingAnythingButNull_IsRefusedForTheSameReason(string json) =>
-        FluentActions.Invoking(() => JsonSerializer.Deserialize<KeyPair>(json))
-            .Should().ThrowExactly<NotSupportedException>().Which.Message.Should().StartWith(ReadRefusal);
+    [MemberData(nameof(EveryKeyType))]
+    public void AKeyPairAsADictionaryKey_IsRefusedBySystemTextJsonItself(KeyType keyType)
+    {
+        using var pair = Generator.Generate(keyType);
+        var error = FluentActions.Invoking(() => JsonSerializer.Serialize(new Dictionary<KeyPair, int> { [pair] = 1 }))
+            .Should().ThrowExactly<NotSupportedException>().Which;
+        AssertHoldsNoSecret(error.ToString(), pair);
+        FluentActions.Invoking(() => JsonSerializer.Deserialize<Dictionary<KeyPair, int>>("""{"a":1}"""))
+            .Should().ThrowExactly<NotSupportedException>();
+    }
+
+    [Fact]
+    public void WhereTheDeclaredTypeIsNotKeyPair_TheKeyIsLeftOut_AsTheDocsSay()
+    {
+        // System.Text.Json goes by the declared type, and by default ignores fields, so it never calls the
+        // converter here. There is no error, and no key either.
+        using var pair = Generator.Generate(KeyType.Ed25519);
+
+        JsonSerializer.Serialize<IDisposable>(pair).Should().Be("{}");
+        JsonSerializer.Serialize(new List<IDisposable> { pair }).Should().Be("[{}]");
+        JsonSerializer.Serialize((1, pair)).Should().Be("{}");
+        JsonSerializer.Serialize(new FieldHolder { Key = pair }).Should().Be("{}");
+    }
 
     // ------------------------------------------------------------------ what still works
 
@@ -299,6 +377,17 @@ public class KeyPairJsonTests
             // What the caller asked to have signed or decapsulated, and results that are meant to be sent.
             "KeySignRequest.Data", "KeySignDigestRequest.Digest32", "KeyDecapsulateRequest.Ciphertext",
             "KemEncapsulation.Ciphertext", "RecoverableSignature.Signature64");
+
+        // The types that hold a secret, with every property they have, so that one which returns it as text is
+        // noticed too.
+        Properties<KeyPair>().Should().BeEquivalentTo("KeyType", "PublicKey", "PrivateKey", "MultibasePublicKey");
+        Properties<KeyPairSigner>().Should().BeEquivalentTo("KeyType", "PublicKey", "MultibasePublicKey");
+        Properties<TransferableKeyMaterial>().Should().BeEquivalentTo("KeyType", "PublicKey", "IsConsumed");
+        Properties<KemEncapsulation>().Should().BeEquivalentTo("Ciphertext");
+        Properties<InMemoryKeyStoreBackend>().Should().BeEmpty();
+        Properties<CapableInMemoryKeyStore>().Should().BeEquivalentTo("NamespaceId");
+
+        static IEnumerable<string> Properties<T>() => typeof(T).GetProperties().Select(property => property.Name);
     }
 
     // ------------------------------------------------------------------ helpers

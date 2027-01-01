@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using FluentAssertions;
@@ -108,11 +109,39 @@ namespace NetCrypto.ExternalStore.Tests
         }
 
         [Theory]
+        [InlineData(2)]
+        [InlineData(3)]
+        [InlineData(4)]
+        [InlineData(7)]
+        public void TheChangelogProgram_RestoresAPairStoredWithAnUncompressedPublicKey(int number)
+        {
+            // An application can build such a pair with an object initializer, and 2.x signs with it.
+            using var stored = ReadAsTheChangelogSays(WrittenBefore3[number]);
+            var uncompressed = WithPublicKey(number, stored.KeyType.ToUncompressed(stored.PublicKey));
+
+            using var restored = ReadAsTheChangelogSays(uncompressed);
+
+            restored.PublicKey.Should().Equal(stored.PublicKey);
+            restored.PrivateKey.Should().Equal(stored.PrivateKey);
+        }
+
+        [Fact]
+        public void TheChangelogProgram_ReadsAPairInsideAnotherObject_FromTheTextOfThePairOnly()
+        {
+            using var outer = JsonDocument.Parse($$"""{"User":"a","Key":{{WrittenBefore3[2]}}}""");
+
+            using var restored = ReadAsTheChangelogSays(outer.RootElement.GetProperty("Key").GetRawText());
+
+            restored.KeyType.Should().Be(KeyType.P256);
+        }
+
+        [Theory]
         [InlineData(5)] // Bls12381G1 then, P-521 now
         [InlineData(6)] // Bls12381G2 then
         public void TheChangelogProgram_RefusesTheKeyTypesThatAreGone(int number) =>
             FluentActions.Invoking(() => ReadAsTheChangelogSays(WrittenBefore3[number]))
-                .Should().ThrowExactly<NotSupportedException>().WithMessage($"*old number {number}.");
+                .Should().ThrowExactly<NotSupportedException>()
+                .Which.Message.Should().Be($"NetCrypto 3.0.0 has no key type for the old number {number}.");
 
         [Theory]
         [InlineData(8)] // ML-KEM-1024 and ML-DSA-87 now; no version before 3.0.0 wrote these
@@ -126,10 +155,25 @@ namespace NetCrypto.ExternalStore.Tests
         [Fact]
         public void TheChangelogProgram_RefusesAPublicKeyThatDoesNotBelongToThePrivateKey()
         {
-            // The same private key bytes, stored with another number, give another key. P-256 and secp256k1 keys have
-            // the same lengths, so only the public key shows that the number is wrong.
-            FluentActions.Invoking(() => ReadAsTheChangelogSays(WrittenBefore3[2].Replace("\"KeyType\":2", "\"KeyType\":4")))
-                .Should().ThrowExactly<InvalidOperationException>();
+            // P-256 and secp256k1 keys have the same lengths, so only the public key shows a wrong number.
+            Refused(WrittenBefore3[2].Replace("\"KeyType\":2", "\"KeyType\":4"));
+
+            // The same X with the other Y: only the first byte differs.
+            using var stored = ReadAsTheChangelogSays(WrittenBefore3[2]);
+            var otherY = stored.PublicKey;
+            otherY[0] ^= 1;
+            Refused(WithPublicKey(2, otherY));
+
+            static void Refused(string json) =>
+                FluentActions.Invoking(() => ReadAsTheChangelogSays(json)).Should().ThrowExactly<InvalidOperationException>()
+                    .Which.Message.Should().Be("The stored public key does not belong to the stored private key.");
+        }
+
+        private static string WithPublicKey(int number, byte[] publicKey)
+        {
+            var json = JsonNode.Parse(WrittenBefore3[number])!;
+            json["PublicKey"] = Convert.ToBase64String(publicKey);
+            return json.ToJsonString();
         }
 
         private static Func<string, KeyPair> CompileTheChangelogProgram()
@@ -139,7 +183,7 @@ namespace NetCrypto.ExternalStore.Tests
                 .Single(block => block.Contains("class StoredKeyPair"));
             var compilation = CSharpCompilation.Create(
                 "StoredKeyPair",
-                [CSharpSyntaxTree.ParseText("global using System;" + source)],
+                [CSharpSyntaxTree.ParseText(source)],
                 ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
                     .Append(typeof(KeyPair).Assembly.Location).Distinct()
                     .Select(path => MetadataReference.CreateFromFile(path)),

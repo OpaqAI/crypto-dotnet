@@ -142,18 +142,22 @@ to store key types by name. The first five members keep 0 to 4. **6 and 7 are no
 takes the next number from 8 on, written explicitly: `MlKem1024` is 8 and `MlDsa87` is 9.
 Reusing 7 would turn a stored 2.x generate request for a P-521 key into one for a key of the new type.
 
-**No JSON form for a `KeyPair` (issue #165, 3.0.0).** System.Text.Json throws `NotSupportedException` when it writes a
-`KeyPair` or reads one, at any depth. Before 3.0.0 it wrote the private key in base64. The owner chose to refuse rather
-than to write the public half only, because an application that stores keys this way would then lose the private key
-without noticing.
+**No JSON form for a `KeyPair` (issue #165, 3.0.0).** System.Text.Json throws `NotSupportedException` when it writes or
+reads a value as a `KeyPair`, or writes one declared as `object`, also inside another object. Before 3.0.0 it wrote the
+private key in base64. The owner chose to refuse rather than to write the public half only, because an application that
+stores keys this way would then lose the private key without noticing.
 
 1. An attribute on `KeyPair` names `KeyPairJsonConverter`, which always throws. It reads neither the pair nor the
-   JSON, so no message contains key bytes. The messages name what to use instead: `ToPublicJwk()`, `PublicKey`,
-   `ToPrivateJwk()`, `WithPrivateKey` and `IKeyGenerator.FromPrivateKey`.
+   JSON, and writes nothing. Its messages contain no key bytes and name what to use instead: `ToPublicJwk()`,
+   `PublicKey`, `ToPrivateJwk()`, `WithPrivateKey` and `IKeyGenerator.FromPrivateKey`. System.Text.Json adds the JSON path
+   to the message, and when it reads, that path can contain a dictionary key from the JSON.
 2. The converter is public, sealed and hidden from editor completion. System.Text.Json's source generator has to create
    it from the consumer's project. With an internal converter a generated context does not compile for a list of pairs,
    and in two configurations it leaves the pair out of the JSON without an error.
-3. A `null` is still written and read as `null`.
+3. System.Text.Json decides when it asks the converter. It does not ask for `null`, which it handles as for any type. It goes
+   by the declared type, so a pair declared as `IDisposable` is written as `{}`, and a pair in a field or
+   a tuple is left out unless the options include fields. None of these writes the key, and NetCrypto cannot turn them into
+   errors. A pair as a dictionary key is refused by System.Text.Json itself, with its own message.
 4. An application's own converter, in the serializer options or on its own property, comes first. That is the
    application's decision, and NetCrypto does not prevent it.
 5. Newtonsoft.Json, `XmlSerializer`, `DataContractSerializer`, loggers that write an object's properties, and the
@@ -162,15 +166,17 @@ without noticing.
    type keeps one behind a method, where serializers and loggers do not look. The `JsonWebKey` from
    `ToPrivateJwk()` does contain the private key and can be written as JSON: it is the way to export one.
 
-- [ ] For every member of `Enum.GetValues<KeyType>()`, System.Text.Json refuses a pair in both directions: by itself, as
-  `object`, in a record, an anonymous type, a list, an array, a dictionary, a tuple, a field and a `JsonNode`, with a
-  custom resolver modifier, and with source-generated contexts in a project that sees only the public API. Two different
-  pairs give the same message, and no output contains the private key.
+- [ ] For every member of `Enum.GetValues<KeyType>()`, System.Text.Json refuses a pair in both directions: by itself, in a
+  record, a list, an array and a dictionary, and as a field with fields included. Writing is also refused as `object`, in
+  an anonymous type, a tuple with fields included and a `JsonNode`. So it is with a resolver modifier, and with
+  source-generated contexts in a project that sees only the public API. Two different pairs give the same message, and no
+  output contains the private key.
+- [ ] Called directly, the converter writes no bytes and throws exactly its message, with no inner exception and no
+  data. This includes pairs that are empty, disposed, of the wrong length or of a key type outside the enum.
 - [ ] No other public type that holds the key writes it, and a test lists every public property that returns bytes.
 - [ ] The changelog has a program that reads the JSON of earlier versions. A test compiles and runs it as published, on
   what 2.0.0 wrote for each of its eight key types. It restores the six that still exist with the right key type,
-  P-521 from the number 7 included, and refuses 5 and 6.
-
+  P-521 from the number 7 included, also when the stored public key is uncompressed, and refuses 5 and 6.
 - [ ] **Keys of a removed type are refused like any unsupported key (issue #151).** With literal inputs
   (the two multicodec codes, a genuine Multikey of each type, JWKs under `OKP` and `EC` with the
   removed curve names in several spellings, public and private, the numbers 6 and 7, and the removed

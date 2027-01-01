@@ -29,12 +29,13 @@ namespace NetCrypto;
 /// pair does not clear (see <see cref="DefaultKemProvider"/> and <see cref="DefaultCryptoProvider"/>).
 /// </para>
 /// <para>
-/// <b>No JSON.</b> System.Text.Json throws <see cref="NotSupportedException"/> for a key pair, when it writes one
-/// and when it reads one, also inside another object. Use <see cref="ToPublicJwk"/> for the public key,
+/// <b>No JSON.</b> System.Text.Json throws <see cref="NotSupportedException"/> when it writes or reads a key pair,
+/// also inside another object. Use <see cref="ToPublicJwk"/> for the public key,
 /// <see cref="ToPrivateJwk"/> or <see cref="WithPrivateKey{T}"/> to export the private key on purpose, and
 /// <see cref="IKeyGenerator.FromPrivateKey"/> to restore a pair. A converter that you add to
 /// <see cref="System.Text.Json.JsonSerializerOptions.Converters"/>, or put on your own property, comes first and
-/// can still write the key.
+/// can still write the key. Where your code declares a pair as another type, such as <see cref="IDisposable"/>,
+/// System.Text.Json goes by that type: it writes <c>{}</c>, without the key and without an error.
 /// </para>
 /// <para>
 /// <b>Everything else that reads public properties still gets the private key.</b> That includes Newtonsoft.Json,
