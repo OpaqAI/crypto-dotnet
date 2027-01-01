@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using FluentAssertions;
 using NetCrypto.Tests.NonFunctional;
+using Org.BouncyCastle.Crypto.Digests;
 
 namespace NetCrypto.Tests.Crypto;
 
@@ -57,6 +58,42 @@ public class KemProviderTests
 
         Decapsulate(publicKey).Should().Equal(
             NistAcvpPostQuantumTests.ImplicitRejectionSecret(Recipient.PrivateKey.AsSpan(32), publicKey));
+    }
+
+    [Fact]
+    public void AKeyOfZeros_IsAPublicKey_AndTheCiphertextAloneGivesItsSecret()
+    {
+        // FIPS 203 accepts the key. FR-25 rule 2 and the docs of Encapsulate tell callers, and this shows that what
+        // they say is true. With a zero key, the last 160 bytes of the ciphertext hold the message m and a little
+        // noise: 256 numbers of 5 bits, near 16 for a one and near 0 (or 32) for a zero. The secret is G(m ‖ H(key)).
+        var key = new byte[1568];
+        Generator.FromPublicKey(KeyType.MlKem1024, key).PublicKey.Should().Equal(key);
+        KeyType.MlKem1024.IsValidEcPoint(key).Should().BeTrue();
+
+        var encapsulation = Kem.Encapsulate(KeyType.MlKem1024, key);
+
+        var noisy = encapsulation.Ciphertext.AsSpan(1408);
+        var message = new byte[32];
+        for (var i = 0; i < 256; i++)
+        {
+            var number = 0;
+            for (var bit = 0; bit < 5; bit++)
+                number |= (noisy[(5 * i + bit) / 8] >> ((5 * i + bit) % 8) & 1) << bit;
+            if (number is > 8 and < 24)
+                message[i / 8] |= (byte)(1 << (i % 8));
+        }
+
+        Sha3(512, message, Sha3(256, key)).Take(32).Should().Equal(encapsulation.GetSharedSecret());
+    }
+
+    private static byte[] Sha3(int bits, params byte[][] parts)
+    {
+        var digest = new Sha3Digest(bits);
+        foreach (var part in parts)
+            digest.BlockUpdate(part, 0, part.Length);
+        var output = new byte[bits / 8];
+        digest.DoFinal(output, 0);
+        return output;
     }
 
     [Fact]

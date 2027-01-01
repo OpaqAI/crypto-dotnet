@@ -16,16 +16,27 @@ void Check(string what, bool ok)
         failures++;
 }
 
-// Every key type: generate, restore, signatures or key agreement, and the JWK and multikey forms.
+// Every key type: generate, restore, the multicodec code, and what its keys do.
 foreach (var keyType in Enum.GetValues<KeyType>())
 {
     using var key = keyGen.Generate(keyType);
     using var restored = key.WithPrivateKey(secret => keyGen.FromPrivateKey(keyType, secret));
     Check($"{keyType}: restored from its private key", restored.PublicKey.AsSpan().SequenceEqual(key.PublicKey));
 
+    Check($"{keyType}: multicodec round trip", KeyTypeExtensions.FromMulticodec(keyType.GetMulticodec()) == keyType);
+
+    if (keyType == KeyType.MlKem1024)
+    {
+        // A KEM key neither signs nor agrees, and has no JWK form.
+        var kem = new DefaultKemProvider();
+        var sent = kem.Encapsulate(keyType, key.PublicKey);
+        var received = key.WithPrivateKey(secret => kem.Decapsulate(keyType, secret, sent.Ciphertext));
+        Check($"{keyType}: both sides have the same secret", received.AsSpan().SequenceEqual(sent.GetSharedSecret()));
+        continue;
+    }
+
     var (jwkType, jwkPublicKey) = JwkConverter.ExtractPublicKey(JwkConverter.ToPublicJwk(key));
     Check($"{keyType}: JWK round trip", jwkType == keyType && jwkPublicKey.AsSpan().SequenceEqual(key.PublicKey));
-    Check($"{keyType}: multicodec round trip", KeyTypeExtensions.FromMulticodec(keyType.GetMulticodec()) == keyType);
 
     if (keyType != KeyType.X25519)
     {

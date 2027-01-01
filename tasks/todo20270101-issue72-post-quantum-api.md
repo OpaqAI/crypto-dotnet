@@ -542,8 +542,9 @@ What it tried that found nothing:
 - 24 other spellings of a public key, all refused.
 - Consumer stores written from the changelog's instructions.
 
-Not tested by it: Linux, Windows, x64, what stays on the stack, finer side channels, and the claim that NuGet moves a
-transitive BouncyCastle up without a warning.
+Not tested by it: Linux, Windows, x64, what stays on the stack, finer side channels, and what NuGet does when an application
+already uses another version of BouncyCastle. The review of #161 then found that what the documents said about that was
+too broad. FR-24 has the corrected table.
 
 *Changed after `4e9fa9f`.* On this branch: tests, documentation and comments only, and no statement in `src/`. The merge of
 #71's branch (`aea051a`) then brought #155, which changes `SignAsync` in the reference store and in `KeyPairSigner`. It
@@ -554,3 +555,36 @@ result with the request. Decapsulation has nothing to compare, so one copy of th
 in key agreement. The secret is returned without a copy, on purpose: the library's own code made the array, and another
 copy would be one that nobody clears. NFR-6 now says both. Two tests hold them: one counts the reads of the caller's
 memory, and the other requires the backend's own array.
+
+**Update for the first external review, 1 January 2027.** #161 is final for its re-review at `2ae3c0a`, and that revision is
+merged in here.
+
+*Conflicts.* `CHANGELOG.md`, `netcrypto-prd.md` and `tasks/lessons.md`. #161's corrected text about restoring BouncyCastle
+replaces the old one. The two lessons of this branch are L68 and L69 now, because #161 uses L67. `src/` merged without a
+conflict.
+
+*Repaired here: the release smoke test.* `.github/smoke/Program.cs` writes a JWK and signs with a key of every type. An ML-KEM
+key can do neither, so the program threw at `610ea65`, and the release would have stopped there. No pull request check runs
+it. It was found while building #70. It now encapsulates and decapsulates with such a key.
+
+*Documented: keys for which anyone can compute the secret.* FIPS 203 allows such keys, for example 1568 zero bytes, and there are
+more of them than one check could name, so the library refuses none. FR-25 rule 2, the docs of `Encapsulate`, `FromPublicKey`
+and `IsValidEcPoint`, the README and the changelog say that the caller has to know whose key it is. A test computes the
+secret from the ciphertext alone.
+
+*Which revision each adversarial pass covers.* The pass above attacked `4e9fa9f`, which already held #161's `201e40e`. This is
+everything in `src/` that changed after it:
+
+| Commit | What changed in `src/` | Who attacked or reviewed it |
+|---|---|---|
+| `87c9ed8`, `610ea65` | XML docs and comments only | No attack needed |
+| `8aa2b35`, `70c9725`, `d9ddd70` (#155) | `SignAsync` in the reference store and in `KeyPairSigner`: copies of the data and the signature | Reviewed in #160. The pass on #161 at `55845bd` also looked at the seam beside this code |
+| `c5e4f36` (#161) | The backend refuses a result made without asking for the random bytes | Attacked on #161 at that commit |
+| `8693bdb` (#161) | A disposed generator does not count as a draw; a secret is cleared when its operation fails | Attacked on #161 at that commit |
+| `83c22e1`, the merge of #161, and the commit after it | No statement beyond taking both sides. XML docs in `IKemProvider`, `IKeyGenerator` and `KeyTypeExtensions` | No attack needed |
+
+No pass has attacked the merged revision as a whole. The pull request has the test runs on it.
+
+*The tests of both branches against each other.* After the merge, 11 guards were undone where they meet: the fixed backend
+and the shared instances, a front of the generator's own, both checks of the draw, the cleared secrets, the copies, and a refusal
+of the zero key. Each made a test fail. So the loosened `RandomSourceWiringTests` and the seam tests still hold.

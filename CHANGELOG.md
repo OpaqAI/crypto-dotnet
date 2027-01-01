@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     with the library's own code, so an `IKemProvider` you register does not reach that store.
   - **A wrong ciphertext is not an error.** One that was changed, or made for another key, gives a different secret of
     the same length, as FIPS 203 requires. Use the secret in an authenticated step, such as an AEAD, before you trust it.
+  - **Check whose public key it is before you encapsulate to it.** FIPS 203 allows some keys, such as 1568 zero bytes,
+    for which anyone who sees the ciphertext can compute the secret. NetCrypto does not refuse them.
   - Do not store `MultibasePublicKey` of an ML-KEM key as its identity. The W3C has not chosen a text form, so the string
     may change in a later version. Compare `PublicKey`. did:key does not define ML-KEM.
 - NetCrypto now depends on `BouncyCastle.Cryptography` 2.7.0, which computes ML-KEM-1024 and ML-DSA-87.

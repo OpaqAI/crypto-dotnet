@@ -23,7 +23,8 @@ public interface IKemProvider
     /// <summary>Makes a fresh shared secret and its ciphertext for the holder of a public key.</summary>
     /// <remarks>
     /// Send the ciphertext and keep the shared secret, which you clear after use. Check first whose key
-    /// <paramref name="publicKey"/> is: this method cannot.
+    /// <paramref name="publicKey"/> is: this method cannot. FIPS 203 allows some keys, such as 1568 zero bytes,
+    /// for which anyone who sees the ciphertext can compute the secret, and they are not refused here.
     /// </remarks>
     /// <param name="keyType">A KEM key type: <see cref="KeyType.MlKem1024"/>.</param>
     /// <param name="publicKey">The recipient's public key: 1568 bytes for ML-KEM-1024.</param>

@@ -2007,7 +2007,10 @@ The timing and FIPS 140-3 review is in the appendix
    (3168 bytes) is never accepted or returned.
 2. **Input.** The key type is checked first, and one that is not a KEM names `keyType`. A wrong length names
    `publicKey`, `privateKey` or `ciphertext`. A public key with a coefficient of 3329 or more (FIPS 203 §7.2) names
-   `publicKey`, in `Encapsulate` and `FromPublicKey`, and makes `IsValidEcPoint` return `false`.
+   `publicKey`, in `Encapsulate` and `FromPublicKey`, and makes `IsValidEcPoint` return `false`. **Nothing else about a
+   public key is refused.** FIPS 203 allows keys, such as 1568 zero bytes, for which anyone who sees the ciphertext
+   can compute the secret. There are more of them than one check could name, so the caller has to know whose key it
+   is, and the docs of `Encapsulate`, `FromPublicKey` and `IsValidEcPoint` say so.
 3. **A wrong ciphertext is not an error.** One of the right length that was changed, or made for another key,
    gives 32 bytes that have nothing to do with the sender's secret. FIPS 203 §6.3 forbids telling anyone that this
    happened, so neither the provider nor a store may report it, in an exception, a log or any other way. The caller
@@ -2046,6 +2049,7 @@ The timing and FIPS 140-3 review is in the appendix
   `ciphertext`. Public keys of 0, 32, 1184, 1567, 1569 and 1665 bytes name `publicKey`.
 - [ ] A coefficient of 3329 or 4095, in the first, second or last place, is `ArgumentException(publicKey)` from
   `Encapsulate` and `FromPublicKey`, and `false` from `IsValidEcPoint`. 3328 is accepted.
+- [ ] A public key of 1568 zero bytes is accepted, and a test computes the secret from its ciphertext alone.
 - [ ] A changed ciphertext, and a public key passed as the ciphertext, give `SHAKE256(z ‖ c)`, each time the same,
   with no exception, from the provider and from the store.
 - [ ] All 202 cases of Wycheproof's ML-KEM-1024 file (commit, hash and license in the fixture's record) run through the
@@ -2380,7 +2384,7 @@ Run `dotnet pack`; publish the `.nupkg`, the `.snupkg` and `SHA512SUMS.txt` as r
 
 ### FR-22 — Package smoke test
 
-Post-pack jobs on `ubuntu-latest`, `macos-latest` (arm64), `windows-latest` install the freshly packed `.nupkg` from a local feed into a minimal console project. It generates a key of every type, signs and verifies, agrees on a shared secret, and exercises JWK and multicodec conversion, recoverable secp256k1, XChaCha20-Poly1305 and the reference key store. Any failed check gives a nonzero exit code. Last, it compares the content hash that NuGet computed with the one in `SHA512SUMS.txt`. NetCrypto has no native library of its own, but NSec and the platform cryptography under the base class library do, so the package is still run on all three operating systems.
+Post-pack jobs on `ubuntu-latest`, `macos-latest` (arm64), `windows-latest` install the freshly packed `.nupkg` from a local feed into a minimal console project. It generates a key of every type, signs and verifies, agrees on a shared secret, encapsulates and decapsulates one, and exercises JWK and multicodec conversion, recoverable secp256k1, XChaCha20-Poly1305 and the reference key store. Any failed check gives a nonzero exit code. Last, it compares the content hash that NuGet computed with the one in `SHA512SUMS.txt`. NetCrypto has no native library of its own, but NSec and the platform cryptography under the base class library do, so the package is still run on all three operating systems.
 
 **Acceptance criteria:**
 - [ ] Smoke test exits 0 on all three runner platforms.

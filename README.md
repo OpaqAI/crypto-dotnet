@@ -45,7 +45,9 @@ It is the strict inverse, so one key has one string: it refuses any other base, 
 a non-key multicodec, a wrong length and an EC key that is not compressed. It does not check the
 point, so pass `KeyTypeExtensions.FromMulticodec(codec)` and `key` to `IKeyGenerator.FromPublicKey`,
 which checks the point for the EC key types, the coefficients for ML-KEM-1024, and the length only for
-Ed25519 and X25519.
+Ed25519 and X25519. None of these checks shows that someone holds the private key, and for some ML-KEM-1024
+keys, such as 1568 zero bytes, anyone who sees a ciphertext can compute its secret. Accept a key because of
+where it came from.
 Do not read keys with `NetCid.Multibase.Decode`: it also reads base32 and base36 (each in any case,
 mixed case included) and base64url, so several strings decode to the same key.
 
