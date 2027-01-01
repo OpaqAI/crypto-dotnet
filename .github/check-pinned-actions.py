@@ -5,6 +5,8 @@ written against, or whether the version comment beside it is true: check both wh
 It reads only `uses:`. It does not look inside pinned actions, or at scripts, Dockerfiles and the
 images that `container:`, `services:` or a Docker action's `image:` name. It catches mistakes, not
 someone who also edits this check, the job that runs it, or how git writes the files.
+
+It needs .github/requirements.txt. README, "Building from source", has the commands.
 """
 import re
 import sys
@@ -69,13 +71,13 @@ def main():
                 raise ValueError("unusual line-break character")
             root = yaml.compose(text)
         except (ValueError, yaml.YAMLError) as error:
-            problems.append(f"{path}: cannot be checked: {error}")
+            problems.append(f"{path.as_posix()}: cannot be checked: {error}")
             continue
         for value in uses_values(root, set()):
             checked += 1
             reference = value.value if isinstance(value, yaml.ScalarNode) else None
             if reference is None or not is_pinned(reference, files):
-                problems.append(f"{path}:{value.start_mark.line + 1}: not pinned to a full commit SHA: "
+                problems.append(f"{path.as_posix()}:{value.start_mark.line + 1}: not pinned to a full commit SHA: "
                                 f"{reference if reference is not None else value.tag!r}")
     if problems:
         sys.exit("\n".join([*problems, ADVICE]))

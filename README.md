@@ -406,6 +406,18 @@ dotnet build NetCrypto.sln
 dotnet test NetCrypto.sln
 ```
 
+CI also checks that every GitHub Action is pinned to a commit, and tests the scripts in `.github`. To run
+both, use Python 3.12, 3.13 or 3.14 and the commands that CI runs:
+
+```bash
+python3 -m venv --clear .venv-ci
+.venv-ci/bin/python -m pip install --require-hashes --only-binary :all: -r .github/requirements.txt
+.venv-ci/bin/python .github/check-pinned-actions.py
+.venv-ci/bin/python -m unittest discover -s .github -p 'test_check_*.py'
+```
+
+On Windows, write `.venv-ci\Scripts\python` for `.venv-ci/bin/python`, and `python` for `python3`.
+
 ## License
 
 NetCrypto is open source under the [Apache License 2.0](LICENSE) and is sponsored by
