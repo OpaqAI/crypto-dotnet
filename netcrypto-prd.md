@@ -64,7 +64,9 @@ crypto-dotnet/
 
 ### 1.3 NuGet dependencies (closed list)
 
-`NetCid`, `NSec.Cryptography`, `NBitcoin.Secp256k1`, `Microsoft.IdentityModel.Tokens`, `Microsoft.Extensions.DependencyInjection.Abstractions`, `Microsoft.SourceLink.GitHub` (PrivateAssets=All).
+`NetCid`, `NSec.Cryptography`, `NBitcoin.Secp256k1`, `BouncyCastle.Cryptography`, `Microsoft.IdentityModel.Tokens`, `Microsoft.Extensions.DependencyInjection.Abstractions`, `Microsoft.SourceLink.GitHub` (PrivateAssets=All).
+
+**Ruling on `BouncyCastle.Cryptography`:** added in 3.0.0 as the backend for ML-KEM-1024 and ML-DSA-87, because no other backend here provides them on all five supported RIDs (FR-24, issue #71). `src/` uses it for those two algorithms and nothing else, in one file. It is managed code under the MIT license with no dependencies of its own. The package reference hides its compile assets, so it reaches consumers as a run-time dependency and its types do not become visible in their code.
 
 **Ruling on `Microsoft.IdentityModel.Tokens`:** retained for v1. `JwkConverter` and `KeyPair.ToPublicJwk()/ToPrivateJwk()` return `Microsoft.IdentityModel.Tokens.JsonWebKey` today; parity wins. Modern versions (8.x) use `System.Text.Json`, so NFR-2 is not violated. Replacing it with a native JWK model is a possible v2 item, not v1.
 
@@ -1181,7 +1183,7 @@ New thin extension (modeled on `NetDid.Extensions.DependencyInjection`): `public
 
 ### FR-11 — Keccak-256
 
-`public static class Keccak256` with `byte[] Hash(ReadOnlySpan<byte>)` and a span overload. **This is original Keccak (pre-NIST padding `0x01`), not SHA3-256 (`0x06`).** Implementation: vendored internal Keccak-f[1600] sponge (no new package dependency); cross-validated in tests against a reference implementation added as a **test-only** dependency (e.g. BouncyCastle `KeccakDigest`), which must not appear in `src/`.
+`public static class Keccak256` with `byte[] Hash(ReadOnlySpan<byte>)` and a span overload. **This is original Keccak (pre-NIST padding `0x01`), not SHA3-256 (`0x06`).** Implementation: vendored internal Keccak-f[1600] sponge (no new package dependency); cross-validated in tests against a reference implementation used **only in tests** (BouncyCastle `KeccakDigest`). `src/` may not use it for hashing: it is the independent check on the vendored sponge. (BouncyCastle has been a dependency of `src/` since 3.0.0, for FR-24 only.)
 
 **Acceptance criteria:**
 - [ ] `Keccak256.Hash("")` = `c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470`.
@@ -1649,7 +1651,7 @@ Windows, OpenSSL on Linux, CommonCrypto on macOS.
    As shipped: `DefaultKeyGenerator` has no field that can be reassigned and a single
    parameterless constructor; none of the code its `Generate*` methods run inside NetCrypto
    invokes a delegate, calls through `IRandomSource`, or reads a static field that can be
-   reassigned; its two draw methods reference only members on a closed list; and `AddNetCrypto()`
+   reassigned; its draw method references only members on a closed list; and `AddNetCrypto()`
    registers every provider by implementation type. Tests read the compiled code and the
    registrations to hold these (acceptance criteria below). **They are tripwires, not a proof.**
    Each one sees a kind of change — a new parameter, a hook, a call to another source — and each
@@ -1671,6 +1673,14 @@ Windows, OpenSSL on Linux, CommonCrypto on macOS.
    substitute the generator. This bounds rejection and nothing more: it does **not** detect a
    generator that has lost its entropy. One that repeats a valid value yields the same key every
    time, for secp256k1 and for every other key type, with no error.
+   **Post-quantum operations draw the same way (FR-24).** ML-KEM encapsulation and hedged ML-DSA
+   signing each need 32 random bytes. `MlKem1024.Encapsulate` and `MlDsa87.Sign` draw them in one
+   call through a `DefaultRandomSource` fixed in the class and hand them to an internal method that
+   takes them as a parameter (`EncapsulateWithRandomness`, `SignWithRandomness`). Those two methods
+   are a way to supply randomness, allowed for one purpose: the published vectors run through the
+   code production runs. Nothing else in the assembly may call them. Calling one from anywhere
+   else, or making one public, is a threat-model change to be made in this FR first.
+   `BouncyCastlePostQuantumBackend` draws nothing itself.
 2. **`GetBytes` belongs to NetCrypto, not to the implementation.** It is an extension method
    over the one-method interface, so it is the method that runs whenever the receiver is typed
    as `IRandomSource` — which is what a container hands out. (A class that declares an instance
@@ -1767,22 +1777,27 @@ Windows, OpenSSL on Linux, CommonCrypto on macOS.
     (A `readonly` field holding an array or other mutable object is not seen.)
 - [ ] **Wiring** (read from the compiled IL): `DefaultRandomSource.Fill` is the only method in
   the assembly that calls `RandomNumberGenerator`, and it calls `RandomNumberGenerator.Fill` and
-  nothing else; the only callers of `DefaultRandomSource.Fill` are in `DefaultKeyGenerator`; the
+  nothing else; the only callers of `DefaultRandomSource.Fill` are the three **draw methods**,
+  `DefaultKeyGenerator.GenerateSecp256k1`, `MlKem1024.Encapsulate` and `MlDsa87.Sign`; each of the
+  last two is the only caller of its `…WithRandomness` method; the
   only caller of `IRandomSource.Fill` is `RandomSourceExtensions.GetBytes`, and nothing in the
-  assembly calls `GetBytes`; no method calls `System.Random`.
-- [ ] **The draw method, what it references** (IL): `GenerateSecp256k1`, the only caller of
-  `DefaultRandomSource.Fill`, calls it from exactly one place and references
-  only: two named members of `DefaultKeyGenerator` (the fixed source and the helper
-  `CreateSecp256k1FromCandidates`), `DefaultRandomSource.Fill`, members of
-  the NBitcoin secp256k1 namespace, and span construction, conversion and
-  `Clear`. This catches a draw method that reaches for another source of bytes (a GUID, a
-  timestamp, a hash code, reflection, `dynamic`). It does **not** constrain the helper the
-  method calls, which backend members are used, arithmetic, or whether any of it is used
+  assembly calls `GetBytes`; no method calls `System.Random`, except that
+  `BouncyCastlePostQuantumBackend` constructs BouncyCastle's `SecureRandom`, which derives from it,
+  around the bytes it was given (FR-24).
+- [ ] **The draw methods, what they reference** (IL): each calls
+  `DefaultRandomSource.Fill` from exactly one place and references
+  only: the fixed source of its class, the one method it hands the bytes to
+  (`CreateSecp256k1FromCandidates`, `EncapsulateWithRandomness` or `SignWithRandomness`),
+  `DefaultRandomSource.Fill`, `CryptographicOperations.ZeroMemory`, span construction, conversion and
+  `Clear`, and for `GenerateSecp256k1` members of
+  the NBitcoin secp256k1 namespace. This catches a draw method that reaches for another source of bytes (a GUID, a
+  timestamp, a hash code, reflection, `dynamic`). It does **not** constrain the method the bytes are
+  handed to, which backend members are used, arithmetic, or whether any of it is used
   correctly.
-- [ ] **The draw method, its shape** (IL): it contains no backward branch (no loop), no
+- [ ] **The draw methods, their shape** (IL): each contains no backward branch (no loop), no
   exception clause other than `finally` (no catch or filter), and no array instruction.
-  There is exactly one draw and one call to `CreateSecp256k1FromCandidates`,
-  and both lie inside the `try` of the `finally` that clears the candidates. This is what holds
+  There is exactly one draw and one call to the method that takes the bytes,
+  and both lie inside the `try` of the `finally` that clears them. This is what holds
   "one draw, no retry, a failure is never turned into a key" at the level of `Generate`; the
   helper is not held to a shape.
 - [ ] **secp256k1 candidates** (deterministic, through `CreateSecp256k1FromCandidates` with chosen
@@ -1816,13 +1831,94 @@ Windows, OpenSSL on Linux, CommonCrypto on macOS.
   value (FR-17). The coverage script's substring match is satisfied by unrelated text for `Fill`
   and `GetBytes`, so this criterion is checked by reading the samples, not by the script alone.
 
+### FR-24 — Post-quantum backend (issue #71)
+
+**New, internal.** ML-KEM-1024 (FIPS 203) and ML-DSA-87 (FIPS 204), computed by
+`BouncyCastle.Cryptography` 2.7.0 behind an internal seam. This FR chooses and tests the backend. It adds
+no public API, `KeyType` member, key-store operation, key encoding or DI registration: issue #72 designs
+those and #70 tracks them.
+
+**Decision.** One managed backend for every supported RID. The alternatives:
+
+| Option | linux-x64, linux-arm64 | win-x64 | osx-arm64, osx-x64 | Why not |
+|---|---|---|---|---|
+| **BouncyCastle (chosen)** | yes | yes | yes | |
+| .NET 10's `MLKem` and `MLDsa` | with OpenSSL 3.5 or later | Windows 11 Insider builds | **no** | No support on macOS, and on the others it depends on the machine |
+| A Rust library built here | yes | yes | yes | NetCrypto would again build and ship native libraries, which 3.0.0 removed (#151) |
+| .NET where supported, BouncyCastle elsewhere | yes | yes | yes | Two implementations to keep consistent, for no gain in coverage. The seam leaves it possible later |
+
+The .NET support is as [Microsoft documents it](https://learn.microsoft.com/dotnet/standard/security/cross-platform-cryptography#post-quantum-cryptography)
+for .NET 10, and was checked on macOS for issue #71. The evidence for BouncyCastle is the CI matrix of
+FR-20, which runs the vectors on each of the five RIDs.
+
+**Rules:**
+
+1. **Seam.** `IPostQuantumBackend` has six operations: for each algorithm, derive the public key, and
+   encapsulate and decapsulate or sign and verify. They take spans and return arrays. `MlKem1024` and
+   `MlDsa87` are its only callers and are what #72 and #70 build on. All of it is internal.
+   `BouncyCastlePostQuantumBackend` is the only type that names a BouncyCastle type.
+2. **Private keys are seeds.** 64 bytes for ML-KEM, `d ‖ z` in that order; 32 bytes for ML-DSA. The
+   expanded private keys are never accepted or returned. ML-DSA is pure, with a context of at most 255
+   bytes. HashML-DSA and an externally computed µ are not offered.
+3. **Input is checked before the backend runs (NFR-3).** A wrong length is a parameter-named
+   `ArgumentException`. So is an encapsulation key with a coefficient that is not below 3329 (the FIPS 203
+   §7.2 modulus check), which NetCrypto checks itself on a private copy that it then uses. A signature of
+   the wrong length is not valid: `Verify` returns `false`.
+4. **Decapsulation does not report a bad ciphertext.** FIPS 203 requires a pseudorandom secret for a
+   ciphertext that was changed or made for another key (implicit rejection). The caller finds out when the
+   two sides' secrets differ.
+5. **A backend failure is a typed error.** Because the input has been checked, any exception from the
+   backend is its own failure. It becomes a `CryptographicException` with the original inside, whatever its
+   type, including a missing or mismatched BouncyCastle assembly. A result of the wrong length is a
+   `CryptographicException` too (NFR-6). `Verify` throws in that case; it does not answer `false`.
+6. **No availability probe.** BouncyCastle is managed code and is present wherever NetCrypto is, so there is
+   no platform to probe for. Nothing falls back to another algorithm. A later backend that only some
+   platforms have would need a probe, added here first.
+7. **Randomness** comes from the platform generator through FR-23 rule 1. BouncyCastle receives it through a
+   generator that hands out the 32 bytes once, in one piece, and throws if asked for anything else, so a
+   release that drew differently fails. BouncyCastle's own generator is never used. Signing is hedged: 32
+   fresh bytes go into every signature.
+8. **Memory.** NetCrypto clears the seed copies and random bytes it makes. **BouncyCastle's own copies stay
+   in memory, and it offers no way to clear them:** the expanded private key, its copy of an ML-KEM seed, and
+   the secret polynomials and hashes computed on the way. They remain on the heap until the garbage
+   collector reuses the memory, and some remain on the stack until it is overwritten. An expanded private
+   key is as good as the seed. Each decapsulation and signature expands the key again and leaves another
+   copy. FR-18's guarantees do not extend to these.
+
+**What a consumer gets.** One more assembly of 5.2 MB, which takes a minimal published app from 18.0 MB to
+23.1 MB. Trimming and Native AOT work without new warnings: an app that does not use the seam keeps none of
+it, and a trimmed app that does keeps 0.24 MB. A project that references an older `BouncyCastle.Cryptography`
+directly gets NuGet's downgrade error NU1605 and must move to 2.7.0 or later. The legacy
+`Portable.BouncyCastle` package can stay, because NetCrypto does not expose the types both packages define.
+
+The timing and FIPS 140-3 review is in the appendix
+[Post-quantum backend review](#appendix--post-quantum-backend-review).
+
+**Acceptance criteria:**
+- [ ] The NIST ACVP cases for the two parameter sets pass on every RID in FR-20: ML-KEM-1024 key generation
+  (25), encapsulation (25), decapsulation (10, five with implicit rejection), encapsulation-key check (10)
+  and decapsulation-key check (10); ML-DSA-87 key generation (25), signing (15 deterministic, 15 hedged) and
+  verification (15, twelve of which must fail). The fixture record states the sources and the groups left
+  out, and the SHA-256 of each fixture is checked.
+- [ ] Every input length is refused when short, long or empty, with its parameter named. Each of the 1,024
+  coefficients of an encapsulation key is refused at 3329 and 4095 and accepted at 3328, with a backend that
+  accepts everything.
+- [ ] A changed ciphertext, and another key's ciphertext, give `SHAKE256(z ‖ c)`.
+- [ ] With failing and wrong-length test doubles, every operation throws `CryptographicException`. The same
+  holds with the BouncyCastle assembly missing.
+- [ ] Two encapsulations to one key, and two signatures over one message, differ. A signature is refused for
+  another key, message or context.
+- [ ] No member, signature, local or instruction outside `BouncyCastlePostQuantumBackend` uses a BouncyCastle
+  type, and nothing but `MlKem1024` and `MlDsa87` reaches the seam (read from the compiled assembly).
+- [ ] No change to `PublicAPI.Shipped.txt` or `PublicAPI.Unshipped.txt`.
+
 ---
 
 ## 4. Non-functional requirements
 
 ### NFR-1 — Public API hygiene (backend isolation)
 
-No type from `NSec.*` or `NBitcoin.*` in any public signature. (`Microsoft.IdentityModel.Tokens.JsonWebKey` and `NetCid` types are the sanctioned exceptions.)
+No type from `NSec.*`, `NBitcoin.*` or `Org.BouncyCastle.*` in any public signature. (`Microsoft.IdentityModel.Tokens.JsonWebKey` and `NetCid` types are the sanctioned exceptions.)
 
 **Acceptance criteria:**
 - [ ] Public API surface is captured with `Microsoft.CodeAnalysis.PublicApiAnalyzers` (`PublicAPI.Shipped.txt` committed); CI fails on undeclared surface changes.
@@ -1919,7 +2015,7 @@ must hold even when the callback throws.
 - [ ] Per-primitive negative tests exist (each FR above includes them).
 - [ ] A shared fuzz-lite test drives all three families across the public surface — including non-zero random and "valid-encoding-of-invalid-value" buffers, not only nulls and zeros — with no allow-list.
 - [ ] Assertions pin the parameter (`WithParameterName(...)`), not merely "threw something in a set". A broad pass condition certifies far less than it appears.
-- [ ] The suite runs on **all three OS legs** of FR-20. Backend failure types are platform-specific (the macOS EC import exception differs from Windows and Linux), so "in contract on one platform" is not acceptance.
+- [ ] The suite runs on **every leg** of FR-20. Backend failure types are platform-specific (the macOS EC import exception differs from Windows and Linux), so "in contract on one platform" is not acceptance.
 
 ### NFR-4 — Determinism and thread safety
 All `Default*` providers and static classes are stateless/thread-safe. **AC:** a parallel test (≥ 8 threads × 100 ops on one shared provider instance, mixed key types) completes without error and with valid outputs.
@@ -1968,7 +2064,19 @@ Validating *input* certifies input handling, not boundary integrity. A delegatin
 
 ### FR-20 — `build.yml` (every PR and push to main)
 
-Matrix: `ubuntu-latest`, `macos-latest`, `windows-latest`. Steps per leg: `dotnet build -warnaserror`; `dotnet test`; run every sample; the FR-17 API coverage check. A separate Linux job runs the unit tests of the release admission and metadata scripts (FR-21) and the action-pinning check below.
+Matrix, one leg per supported RID:
+
+| RID | Runner |
+|---|---|
+| linux-x64 | `ubuntu-latest` |
+| linux-arm64 | `ubuntu-24.04-arm` |
+| osx-arm64 | `macos-latest` |
+| osx-x64 | `macos-15-intel` |
+| win-x64 | `windows-latest` |
+
+Each leg first compares the RID that `dotnet --info` reports with the one it is named for, and fails if they differ: a runner label can move to another architecture. GitHub [retires `macos-15-intel` on November 29, 2027](https://github.com/actions/runner-images/issues/15456). `macos-26-intel` is the next Intel image; it was not chosen yet because jobs on it [sometimes freeze](https://github.com/actions/runner-images/issues/15596).
+
+Steps per leg: `dotnet build -warnaserror`; `dotnet test`; run every sample; the FR-17 API coverage check. A separate Linux job runs the unit tests of the release admission and metadata scripts (FR-21) and the action-pinning check below.
 
 **Pinned actions.** A tag or branch can be moved to different code without a commit here. Every `uses:` in the workflows, and in any action under `.github/`, therefore names fixed code: a full 40-character commit SHA, an image digest for `docker://`, or `$/.github/…` for an action or workflow in this repository. The exact version follows a SHA in a comment. `.github/check-pinned-actions.py` fails on any other reference, including a tag on a reusable workflow. It also refuses `./` paths. In a step, GitHub resolves those in the workspace, where an earlier step may have put other code; `$/` is always this repository at the running commit. The check reads the files with a YAML parser and fails on a file it cannot parse. The parser is PyYAML, pinned by version and hash in `.github/requirements.txt`. CI installs it into a virtual environment that does not see the runner image's packages, and the job fails if the install does. README gives contributors the same commands. PyYAML is a tool for CI and is not a dependency of the package (§1.3).
 
@@ -1979,7 +2087,7 @@ The check catches mistakes. It does not stop someone who also edits the check or
 Dependabot proposes updates to the pinned actions, and to PyYAML in `.github/requirements.txt`, as weekly pull requests (`.github/dependabot.yml`). It does not cover NuGet packages.
 
 **Acceptance criteria:**
-- [ ] All three legs green.
+- [ ] All five legs green, each with the expected RID in its log. A unit test fails if the matrix loses a RID or a leg stops checking.
 - [ ] All ten `samples/` projects are built and executed in each leg; each exits 0 (FR-17).
 - [ ] The release-script unit tests run on every PR and push to `main`.
 - [ ] The action-pinning check runs on every PR and push to `main`, passes, and fails on a reference to a tag, a branch or a short SHA.
@@ -2074,7 +2182,7 @@ CBOR APIs; Data Integrity / `eddsa-jcs-2022` proof engine; JCS canonicalizer; JO
 |---|---|---|
 | A — Scaffold + migration | §1, FR-1…FR-9 | All Phase-A ACs + NFR suite green on host platform |
 | B — New primitives + examples | FR-10…FR-17 | All spec-vector tests green; all ten samples run to exit 0; API coverage script passes |
-| C — CI + packaging | FR-20…FR-22, NFR-1 analyzer wiring | Dry-run release produces a verified package; samples executed in all CI legs; NFR-3 suite green on **all three** OS legs |
+| C — CI + packaging | FR-20…FR-22, NFR-1 analyzer wiring | Dry-run release produces a verified package; samples executed in all CI legs; NFR-3 suite green on **every** leg |
 
 Definition of done = every checkbox in this document checked, plus: README written with the algorithm/spec conformance table (mirroring concept §2) and linking to `samples/README.md` as the primary usage documentation, `PublicAPI.Shipped.txt` reviewed by the maintainer, and the concept-to-FR traceability table verified (every row implemented; no unmapped capability).
 
@@ -2091,6 +2199,10 @@ Key agreement in `CapableInMemoryKeyStore` reports a provider's `CryptographicEx
 `KeyStoreException(Unavailable)` instead of `ArgumentException(request)`, and refuses an unusable peer
 public key itself, so a custom provider that accepted more peer keys than `DefaultCryptoProvider` no
 longer receives them (FR-7b). ([#110](https://github.com/OpaqAI/crypto-dotnet/issues/110))
+
+FR-24 adds a dependency and no public API, so it is not breaking by itself. Nothing public uses the backend
+until #70, so a 3.0.0 released before #70 would carry a dependency no consumer can reach.
+([#71](https://github.com/OpaqAI/crypto-dotnet/issues/71))
 
 `2.0.0` is a major release, so its breaking changes need no exception. Those that still apply are:
 
@@ -2151,6 +2263,7 @@ Normative completeness check for concept §8 package-level criterion 6 ("surface
 | §2.7 | JWK ⇄ raw key conversion | net-did, dataproofs-dotnet, didcomm-dotnet | FR-8 |
 | §2.8 | DI registration (`AddNetCrypto`, TryAdd seam) | all consumers | FR-9 |
 | §2.9 | Random bytes for consumer-drawn values; one replaceable source for the stack | credentials-dotnet (salts), dataproofs-dotnet (SD-JWT salts, JWE IVs) | FR-23, FR-9 |
+| §2.10 | ML-KEM-1024 and ML-DSA-87 backend (internal) | the post-quantum API of #70 and #72 | FR-24, FR-20 |
 | §5 | Posture-1 swap seam; API hygiene | architecture decision 10 | FR-9, NFR-1 |
 | §6 | Packaging and release | concept §6 | FR-20, FR-21, FR-22 |
 | §2 (cross-cutting) | Developer examples for the entire public surface | maintainer requirement | FR-17 |
@@ -2170,4 +2283,66 @@ Normative completeness check for concept §8 package-level criterion 6 ("surface
 | AES-GCM | NIST CAVP GCM vectors (cite file/index per test) |
 | XChaCha20-Poly1305 | draft-irtf-cfrg-xchacha-03 Appendix A AEAD vector |
 | Recoverable secp256k1 | Published Ethereum-ecosystem vector (cited in test) + 100× round-trip property |
+| ML-KEM-1024, ML-DSA-87 | NIST ACVP-Server, FIPS 203 and FIPS 204, reduced to the two parameter sets. Commits, hashes and the groups left out: `tests/NetCrypto.Tests/Crypto/Vectors/nist-acvp-ml-kem-1024-ml-dsa-87.md` |
 | Multibase/Multikey parity | Captured net-did outputs (pre-migration golden values) |
+
+## Appendix — Post-quantum backend review
+
+BouncyCastle.Cryptography 2.7.0, reviewed 2027-01-01 for FR-24. The source read is
+[bc-csharp at `4007498`](https://github.com/bcgit/bc-csharp/tree/4007498b13582d90ee1eda5d9920c324428b98b3), the commit the package names as its own. **This
+is a reading of the code by the author of the change, not an independent audit.** Repeat it when the version
+changes.
+
+### Timing
+
+**What the vendor says.** The release notes and documentation make no constant-time claim for ML-KEM or
+ML-DSA. Comments in the source say that the ML-KEM code avoids dividing by the modulus for this reason.
+
+**What was checked:**
+
+- *ML-KEM-1024.* No branch, array index or division depends on the private key, the decrypted message or the
+  re-encrypted ciphertext. The comparison and the selection between the real and the rejection secret are
+  branch-free, and marked so that the compiler does not optimize them. The division that
+  [KyberSlash](https://kyberslash.cr.yp.to/) exploits is not there.
+- *ML-DSA-87.* Reduction, decomposition and hint computation are branch-free. Three parts do branch on
+  secret or intermediate values: sampling the secret key from the seed, the norm checks, which stop at the
+  first coefficient out of range, and the number of signing attempts. The FIPS 204 reference code does the
+  same. FIPS 204 treats a rejected attempt as safe to reveal.
+- *Compiled code.* A just-in-time compiler may add branches that the source does not have. The machine code
+  for these methods was read for arm64 (.NET 10 JIT, macOS) and x64 (Native AOT compiler, macOS). Every
+  conditional branch in the ML-KEM methods tested a loop counter, a length or a pointer, and neither
+  algorithm used a division instruction.
+
+**What was not checked:** no timing was measured and no statistical leakage test was run. The JIT's x64
+output, Windows, Linux and other runtime versions were not read. A later runtime may compile the code
+differently. Power, electromagnetic and fault attacks were not considered.
+
+**One defect found, without effect on security.** If matrix sampling needs more than one extra block of
+output, BouncyCastle skips a block and derives a wrong matrix. From the rejection rate this happens for about
+one key in 2^101. The result would be a failed key agreement.
+
+### FIPS 140-3
+
+**NetCrypto's post-quantum code is not FIPS validated.** It implements algorithms that FIPS 203 and FIPS 204
+specify, and it passes NIST's published vectors. Neither is a validation: that applies to a module tested by
+an accredited laboratory and listed by NIST.
+
+- The package used here, `BouncyCastle.Cryptography`, is the regular build. Bouncy Castle sells FIPS modules
+  as [separate products](https://www.bouncycastle.org/about/bouncy-castle-fips-faq/).
+- The .NET FIPS module, BC-FNA 1.0.2, has
+  [certificate 4416](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/4416).
+  It is a FIPS 140-2 certificate, its status is Historical, and its algorithm list has neither ML-KEM nor
+  ML-DSA.
+- On 2027-01-01 NIST listed a BC-FNA module among its
+  [modules in process](https://csrc.nist.gov/projects/cryptographic-module-validation-program/modules-in-process/modules-in-process-list)
+  for FIPS 140-3. That is not a certificate, and the list does not say which algorithms it covers.
+
+A consumer that needs a validated module needs another backend behind this seam, such as .NET's own types over
+a validated operating-system module. That is the option the seam keeps open.
+
+### Supply chain
+
+Checked 2027-01-01. License: MIT. Dependencies: none for the assembly .NET 10 uses. The
+[GitHub Advisory Database](https://github.com/advisories?query=BouncyCastle.Cryptography+ecosystem%3Anuget) lists three
+advisories for the NuGet package (CVE-2024-29857, CVE-2024-30171, CVE-2024-30172). All were fixed in 2.3.1, and
+none affects 2.7.0. 2.7.0 was the newest stable version.
