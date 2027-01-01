@@ -176,6 +176,19 @@ The repository has 22 open issues, down from 27. Milestone 3.0.0 has 5 open (#15
 The earlier text of each edited issue is in GitHub's edit history. A closed issue can be reopened
 from #151's "Supersedes" list.
 
+### Milestone clean-up, later on 31 December
+
+At the owner's request milestone 3.0.0 now holds five open issues: #151, #70, #71, #72 and #68.
+
+- Removed from the milestone: #86, #88 and #89 (open), and #34, #50, #67 and #90 (closed as not
+  planned). Merged PR #150 stays on it.
+- Added: #71 and #72, which #70 depends on.
+- Added as crucial: #68 (pin GitHub Actions to commit SHAs). It is rated Medium, it guards the job
+  that will publish 3.0.0, and #151 rewrites the same workflow.
+- Read and left off: #69, #79, #80, #81, #82, #85, #86, #87, #88, #89, #107 and #110. All are
+  rated Low or Informational except #69, a Medium missing control that #151 partly dissolves.
+  #110 would change an exception type, but the owner took it off the milestone earlier that day.
+
 Still open:
 
 - The removal itself, from #151 through `issue-kickoff`.
