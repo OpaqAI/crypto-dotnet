@@ -13,9 +13,10 @@ typed error as any other key type NetCrypto does not support.
 ## Decisions this plan works from
 
 - Outright removal: no gate, switch, deprecation window or obsolete shim.
-- `KeyType.P521` is not pinned. It goes from 7 to 5. The same rule gives
-  `KeyStoreOperation.SignDigest`, which goes from 5 to 4. The changelog says the numbers changed
-  and that persisted data should use names.
+- `KeyType.P521` is not pinned. It goes from 7 to 5. The changelog says the number changed and that
+  persisted data should use names.
+- `KeyStoreOperation.SignDigest` keeps 5. This plan first moved it to 4 by analogy with `P521`, but
+  the owner had accepted only `P521`. Corrected in the PR #154 review.
 - Nothing may refer to BBS, BLS12-381 or zkryptium, except: refusal tests, the changelog, records
   under `tasks/`, the concept document's decision record, and `PublicAPI.Shipped.txt` with its
   `*REMOVED*` counterparts in `PublicAPI.Unshipped.txt` (the analyzer needs both until release).
@@ -155,12 +156,25 @@ operations that stay. No file under `src/` changed afterwards, so no second pass
 | 5 | The package check looks only under `runtimes/` | True, and it is what FR-21 asks for. Nothing in the project packs a native file anywhere else. Left as it is |
 | 6 | `KeyPairSigner.SignAsync` lets a provider write to the caller's array | True, and the same in 2.0.0. Not changed here |
 
+### External review of `6159b52` (PR #154, 1 January 2027)
+
+Both points were reproduced with JSON written by the published 2.0.0 package, and both were accepted.
+
+| Finding | Outcome |
+| --- | --- |
+| The changelog recommended names, but the default `JsonStringEnumConverter` still reads 5 as `P521`, and writing it back by name makes that permanent | The changelog now gives the 2.x number table, says to translate before 3.0.0 reads the data, and recommends `allowIntegerValues: false`. Three test cases use the literal 2.0.0 payload: the two lenient readers create a P-521 key, and the strict reader refuses |
+| Moving `SignDigest` from 5 to 4 breaks capabilities stored by secp256k1 users, without need | `SignDigest = 5` is explicit again. 4, 6 and 7 are retired. A test reads the 2.0.0 capability, and the retired-number test covers 4, 6 and 7 |
+
+With both fixes undone in a copy of the tree, three tests failed: the 2.0.0 capability, operation 4, and the
+strict reader. With them in place, macOS gives 0 warnings and 2,694 + 49 tests passed. The one change under
+`src/` restores the 2.0.0 value, so no second adversarial pass was run.
+
 ### Found, not changed
 
 - **`CapableInMemoryKeyStore.SignAsync` makes one copy of the data, where NFR-6 rule 3 asks for two.** An
   injected provider that overwrites the buffer it was handed and signs that gets a valid signature over other
   bytes returned to the caller. 2.0.0 does the same. `CreateSignerAsync` signers are not affected, because
-  `KeyInstanceSigner` checks against its own copy. The fix is one copy and one test. It needs its own issue.
+  `KeyInstanceSigner` checks against its own copy. The fix is one copy and one test. Filed as #155.
 - `KeyPairSigner.SignAsync` passes the caller's own buffer to the provider. Same origin.
 - No test compares two different capability `Revision` values.
 
@@ -170,6 +184,7 @@ operations that stay. No file under `src/` changed afterwards, so no second pass
   four times, setup-dotnet three times, download-artifact twice, and upload-artifact and NuGet/login once each.
 - **#86.** `SHA256SUMS.txt` now has one line, for the `.nupkg`.
 - **#110.** `RouteToProvider` keeps its key-agreement exception mapping unchanged.
+- **#72, #70.** A new `KeyStoreOperation` starts at 8. 4, 6 and 7 are retired.
 - **#71, #72, #70.** The next two `KeyType` members take 6 and 7. The rows for those numbers in
   `RemovedPairingSchemesTests`, and the sentences in the README, PRD and changelog that call them undefined,
   then have to change on purpose. A 2.x number 7 (P-521) would read as one of the new types.

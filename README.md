@@ -75,7 +75,7 @@ ISigner signer = await store.CreateSignerAsync(       // a signer bound to that 
 2.0.0 removed the alias-only `IKeyStore`, `InMemoryKeyStore` and `KeyStoreSigner`. The
 [CHANGELOG](CHANGELOG.md) maps every removed member to its replacement. 3.0.0 removed key types and
 signature schemes that have no replacement here, and with them renumbered `KeyType.P521`: store a
-key type by name, not by number.
+key type by name, not by number. The CHANGELOG says how to convert numbers stored by 2.x.
 
 Random bytes for the values you draw yourself — salts, nonces, IVs, challenges:
 

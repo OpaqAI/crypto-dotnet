@@ -141,12 +141,14 @@ to store key types by name. The first five members keep 0 to 4.
   (the two multicodec codes, a genuine Multikey of each type, JWKs under `OKP` and `EC` with the
   removed curve names in several spellings, public and private, the numbers 6 and 7, and the removed
   algorithm ids), every path that takes a key in throws the exception type, parameter name and message
-  it gives for an unsupported value nobody ever defined. So do the operation numbers 5 to 7. NetCid
+  it gives for an unsupported value nobody ever defined. So do the operation numbers 4, 6 and 7. NetCid
   still decodes both Multikeys, so the refusal is `FromMulticodec`'s. A key of the removed type that
   held 5, read back as 5, is refused for its length wherever it is imported or used. `MultibasePublicKey`
   does not refuse it, because it encodes the key an object holds without checking it: the string names
   P-521 over 48 bytes, and `Multikey.TryDecode` refuses it. A stored `KeyGenerateRequest` with 5 holds
-  no key material, so it asks for a P-521 key. The changelog tells callers about both.
+  no key material, so it asks for a P-521 key, also through the default `JsonStringEnumConverter`, which
+  still accepts numbers. `allowIntegerValues: false` refuses it. The changelog tells callers about each,
+  and gives the 2.x numbers to translate from.
 
 - [ ] One test, driven by `Enum.GetValues<KeyType>()` and three values outside the enum (−1, one past
   the largest member, `int.MaxValue`), runs every dispatcher. Each member gets the answers its
@@ -304,8 +306,9 @@ implements this interface's, and its other alias-only members belong to no inter
 - `IKeyStoreCapabilityProvider` — `GetCapabilitiesAsync(ct)`.
 - `KeyStoreCapabilitySet(Revision, Capabilities)` + `KeyStoreCapability(KeyType, Operation,
   Algorithm?, MaxInputBytes)` + `enum KeyStoreOperation { Generate, Import, Sign, KeyAgreement,
-  SignDigest }` (`SignDigest` was added in 2.0.0, issue #117, as 5; 3.0.0 removed three operations and
-  it is 4 now, issue #151). `KeyStoreCapabilitySet.Find(keyType, operation, algorithm)` is the
+  SignDigest }` (`SignDigest` was added in 2.0.0, issue #117, as 5, and keeps that number. 3.0.0
+  removed the operations that held 4, 6 and 7, issue #151. Those numbers are not reused, so a new
+  operation starts at 8). `KeyStoreCapabilitySet.Find(keyType, operation, algorithm)` is the
   validate-then-act lookup.
 - Identity value types, each a validating `readonly record struct` over a string:
   `KeyStoreNamespaceId`, `KeyInstanceId`, `KeyOperationId`, `KeyStoreAlgorithmId`.
@@ -2010,7 +2013,7 @@ Definition of done = every checkbox in this document checked, plus: README writt
 
 `3.0.0` is a major release. It removes a family of signature schemes with their key types, key-store
 operations and native libraries, with no replacement, gate or deprecation window (owner decision).
-The removal renumbers `KeyType.P521` and `KeyStoreOperation.SignDigest` (FR-1, FR-7b). FR-5, FR-7b rule 8
+The removal renumbers `KeyType.P521` (FR-1). `KeyStoreOperation.SignDigest` keeps 5 (FR-7b). FR-5, FR-7b rule 8
 and FR-18 item 7 are gone; no other requirement or rule is renumbered. The CHANGELOG lists what was
 removed. ([#151](https://github.com/OpaqAI/crypto-dotnet/issues/151))
 

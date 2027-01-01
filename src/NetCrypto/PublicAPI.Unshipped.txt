@@ -192,7 +192,6 @@
 *REMOVED*NetCrypto.KeyStoreOperation.BbsBlindSign = 6 -> NetCrypto.KeyStoreOperation
 *REMOVED*NetCrypto.KeyStoreOperation.BbsPseudonymSign = 7 -> NetCrypto.KeyStoreOperation
 *REMOVED*NetCrypto.KeyStoreOperation.BbsSign = 4 -> NetCrypto.KeyStoreOperation
-*REMOVED*NetCrypto.KeyStoreOperation.SignDigest = 5 -> NetCrypto.KeyStoreOperation
 *REMOVED*NetCrypto.KeyType.Bls12381G1 = 5 -> NetCrypto.KeyType
 *REMOVED*NetCrypto.KeyType.Bls12381G2 = 6 -> NetCrypto.KeyType
 *REMOVED*NetCrypto.KeyType.P521 = 7 -> NetCrypto.KeyType
@@ -207,5 +206,4 @@
 *REMOVED*static NetCrypto.KeyStoreAlgorithms.Bls12381G2Basic.get -> NetCrypto.KeyStoreAlgorithmId
 NetCrypto.CapableInMemoryKeyStore.CapableInMemoryKeyStore(NetCrypto.IKeyGenerator! keyGenerator, NetCrypto.ICryptoProvider! cryptoProvider) -> void
 NetCrypto.CapableInMemoryKeyStore.CapableInMemoryKeyStore(NetCrypto.InMemoryKeyStoreBackend! backend, NetCrypto.KeyStoreNamespaceId namespaceId, NetCrypto.IKeyGenerator! keyGenerator, NetCrypto.ICryptoProvider! cryptoProvider, System.TimeProvider? timeProvider = null) -> void
-NetCrypto.KeyStoreOperation.SignDigest = 4 -> NetCrypto.KeyStoreOperation
 NetCrypto.KeyType.P521 = 5 -> NetCrypto.KeyType
