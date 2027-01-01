@@ -56,13 +56,20 @@ A new interface with two methods, a default implementation, and a result class. 
 `AddNetCrypto()` with `TryAddSingleton`, so an earlier consumer registration wins (FR-9).
 
 - **Parameters** follow `ICryptoProvider`: key type, key, input. The key type is checked first.
-- **Result.** `KemEncapsulation` is a sealed class with two `required` properties. A tuple, `out` parameters or
-  a positional record would let a caller or an implementer swap two `byte[]` values without a compile error,
-  and the swap sends the secret to the peer. Named initializers remove that.
-- **Who owns the secret.** The caller. `SharedSecret` returns the same array on every read, so clearing it clears
+- **Result.** `KemEncapsulation` is a sealed class. The ciphertext is a property and the secret is a method.
+  - A tuple or `out` parameters would let a caller swap two `byte[]` values without a compile error, and the swap sends
+    the secret to the peer.
+  - With two properties, the natural "send the result" code, `JsonSerializer.Serialize(encapsulation)`, writes the
+    secret next to the ciphertext, and so does a logger that expands objects. This was run: two public properties leak
+    the secret. Serializers and loggers do not call methods. `[JsonIgnore]` was rejected because it covers only
+    System.Text.Json, and together with `required` it makes the serializer throw.
+  - Its constructor takes the two arrays in order. Only provider authors call it. If they swap them, the first
+    `Decapsulate` refuses the 32-byte ciphertext.
+- **Who owns the secret.** The caller. `GetSharedSecret()` returns the same array on every call, so clearing it clears
   the only copy the object holds. `Decapsulate` returns a new array that the caller clears.
-- **Not `IDisposable`.** `using var e = …; return new Cipher(e.SharedSecret);` would leave the cipher with an
+- **Not `IDisposable`.** `using var e = …; return new Cipher(e.GetSharedSecret());` would leave the cipher with an
   all-zero key and no error. An explicit clear does not hide that.
+- **A public key passed as the ciphertext** is not detected: both are 1568 bytes. The parameter docs say so.
 - **No way to supply randomness.** FIPS 203 §6 says the internal interfaces should not be available to
   applications except for testing. Whoever knows the message `m` knows the secret. FR-23 rule 1 applies.
 - **A wrong ciphertext.** `Decapsulate` returns 32 bytes for every 1568-byte ciphertext. If the ciphertext was
@@ -87,19 +94,20 @@ signatures often has no KEM. Also rejected: reusing `DeriveSharedSecret`, which 
   `KeyStoreAlgorithms.MlKem1024` (`ml-kem-1024`).
 - There is no store operation for encapsulation: it uses only a public key.
 - **Bound.** The reference store advertises `MaxInputBytes` 1568 and refuses any other length, shorter ones
-  included, with `ArgumentException(request)`. `KeyStoreCapability` refuses an `MlKem1024` + `Decapsulate`
-  capability with any bound but 1568, as it does for `SignDigest` and 32. Other key types are not restricted, so
-  a store may define its own KEM over an existing type.
+  included, with `ArgumentException(request)`. `KeyStoreCapability` gets no new rule beyond requiring an algorithm id:
+  it does not check the bound of a `Sign` or `KeyAgreement` id either, and a store may define its own id.
 - **Order of checks** is `DeriveSharedSecretAsync`'s: null, alias, instance id, store disposed, algorithm,
   capability, length, cancellation, copy, lock, key lookup, key type matches the algorithm, work.
-- **Faults.** The only request fault that depends on the ciphertext is its length, and the store checks that
-  before the key is read. So whatever goes wrong afterwards is `KeyStoreError.Unavailable`. This is #110's split,
-  and simpler, because no ciphertext of the right length can be refused.
+- **Faults.** The only fault in the ciphertext is its length, and the store checks that before the key is read. So
+  when the decapsulation itself fails, the error is `KeyStoreError.Unavailable`, never an argument fault. This is
+  #110's split, and simpler, because no ciphertext of the right length can be refused. A missing or stale key, a key of
+  another type, cancellation and disposal keep the answers they have in `DeriveSharedSecretAsync`.
 - **What a store can check.** Only that the secret is 32 bytes. There is no verifier: with implicit rejection, a
   wrong secret from a broken backend looks like a right one. NFR-6.2 cannot be met for this operation, as for key
   agreement, and the contract says so. A store must not report that a ciphertext "did not match".
 - **The reference store uses the library's own ML-KEM code**, not an injected `IKemProvider`, as it does for
-  `SignDigest`. Its constructors do not change, and there is no foreign result to distrust. A replaced
+  `SignDigest`. Its constructors do not change, and there is no foreign result to distrust. An internal test hook,
+  like `RecoverableSignOverride`, lets a test make the decapsulation fail. A replaced
   `IKemProvider` registration therefore does not reach `CapableInMemoryKeyStore`; the docs say so. It is the
   store for tests and development, and an application with its own KEM module writes a store over it.
 - **Stores that predate the member.** With no default body (the recommendation), they do not compile against
@@ -124,8 +132,11 @@ signatures often has no KEM. Also rejected: reusing `DeriveSharedSecret`, which 
     signatures of the same message differ.
   - HashML-DSA is left out. RFC 9964 §7.2 does not support it, and its signatures do not verify as ML-DSA.
 - **Verify** returns `false` for a signature that is not 4627 bytes and throws `ArgumentException(publicKey)` for a
-  key that is not 2592. FIPS 204 §3.6.2 asks for `false` only of an implementation that *accepts* other lengths, and
-  this is what Ed25519 does here today.
+  key that is not 2592, as Ed25519 does here. FIPS 204 §3.6.2 says to return `false` for both. Throwing for the key is a
+  deliberate difference: it never reports a signature as valid, and FR-26 records it.
+- **A backend failure** is `CryptographicException` from `Sign` and from `Verify`. `Verify` must not turn it into
+  `false`: that would report a broken backend as a forged signature. The ECDSA path does return `false` for a
+  `CryptographicException`, so the docs on `ICryptoProvider` have to state the ML-DSA rule.
 - **Store bound:** the existing 1 MiB. The signature length is exactly 4627 in the algorithm table.
 
 Rejected: `MlDsaSignatureOptions` now (issue item 7). It would add overloads to `ICryptoProvider`, `ISigner` and
@@ -148,7 +159,18 @@ the store request for values nobody passes, and a context that is set on one sid
 `IsValidEcPoint` and `FromPublicKey` run the FIPS 203 modulus check for ML-KEM-1024. For ML-DSA-87 they check the
 length, and every 2592-byte string decodes (FIPS 204 Algorithm 23). `NormalizeToCompressed` returns the array it was
 given, and `ToUncompressed` names `keyType`, as for Ed25519. The name `IsValidEcPoint` does not fit these types, but
-callers use it as "is this a usable key of this type", and net-did does so for every type it reads.
+callers use it as "is this a usable key of this type", and net-did does so for every type it reads. A `null` key throws
+`ArgumentNullException`, as for Ed25519.
+
+The other dispatchers:
+
+| Member | Answer for the new types |
+|---|---|
+| `EcPointValidator.EnsureOnCurve` | A documented no-op, as for Ed25519: it takes coordinates, not a key. Its docs point to `FromPublicKey`. |
+| `KeyStoreCapability` | `Decapsulate` requires an algorithm id |
+| The store's bound per operation | `Decapsulate` is 1568 |
+| `RawKeyGuard.UnsupportedOperation` | Its own message for a KEM key asked to sign, and for another key asked to decapsulate |
+| `KeyInstanceSigner` | Checks the ML-DSA-87 key length, and refuses an ML-KEM-1024 key |
 
 ### 3.7 Multikey
 
@@ -209,7 +231,7 @@ public enum KeyType
 public interface IKemProvider
 {
     /// <summary>Makes a fresh shared secret and its ciphertext for the holder of a public key.</summary>
-    /// <remarks>Send Ciphertext. Keep SharedSecret, and clear it after use. This does not prove whose key
+    /// <remarks>Send the ciphertext. Keep the shared secret, and clear it after use. This does not prove whose key
     /// <paramref name="publicKey"/> is: check that first.</remarks>
     /// <exception cref="ArgumentException">keyType is not a KEM key type, or publicKey is not a valid
     /// encapsulation key for it. Names the parameter.</exception>
@@ -229,15 +251,20 @@ public interface IKemProvider
 /// <summary>The default <see cref="IKemProvider"/>: ML-KEM-1024 (FIPS 203).</summary>
 public sealed class DefaultKemProvider : IKemProvider { /* the two methods */ }
 
-/// <summary>What <see cref="IKemProvider.Encapsulate"/> returns.</summary>
+/// <summary>What <see cref="IKemProvider.Encapsulate"/> returns: a ciphertext to send and a secret to keep.</summary>
 public sealed class KemEncapsulation
 {
-    /// <summary>The ciphertext to send to the recipient. Public.</summary>
-    public required byte[] Ciphertext { get; init; }
+    /// <summary>Holds the two arrays, without copying them. For provider authors.</summary>
+    /// <exception cref="ArgumentNullException">Either array is null.</exception>
+    public KemEncapsulation(byte[] ciphertext, byte[] sharedSecret);
 
-    /// <summary>The shared secret. Never send it. Returns the same array on every read: clear it with
-    /// CryptographicOperations.ZeroMemory when you have used it.</summary>
-    public required byte[] SharedSecret { get; init; }
+    /// <summary>The ciphertext to send to the recipient. Public.</summary>
+    public byte[] Ciphertext { get; }
+
+    /// <summary>The shared secret. Never send it. Returns the same array on every call: clear it with
+    /// CryptographicOperations.ZeroMemory when you have used it. A method, so that serializing this object
+    /// does not write the secret.</summary>
+    public byte[] GetSharedSecret();
 }
 
 public enum KeyStoreOperation
@@ -257,7 +284,8 @@ public static class KeyStoreAlgorithms
 }
 
 /// <summary>A request to recover the shared secret from a KEM ciphertext with a stored key.</summary>
-/// <param name="Ciphertext">The ciphertext, exactly the length the algorithm fixes: 1568 bytes for ML-KEM-1024.</param>
+/// <param name="Ciphertext">The ciphertext, exactly the length the algorithm fixes: 1568 bytes for ML-KEM-1024. A
+/// public key has the same length and is not detected.</param>
 public sealed record KeyDecapsulateRequest(
     string Alias, KeyInstanceId InstanceId, KeyStoreAlgorithmId Algorithm, ReadOnlyMemory<byte> Ciphertext);
 
@@ -266,13 +294,21 @@ public interface ICapableKeyStore
     /// <summary>Recovers the shared secret from a KEM ciphertext with a stored key. The caller owns the array and
     /// clears it.</summary>
     /// <remarks>A wrong ciphertext is not an error, as for <see cref="IKemProvider.Decapsulate"/>. A store cannot
-    /// tell, and must not report that a ciphertext did not match. It checks the ciphertext's length itself, so a later
-    /// failure is Unavailable and never a fault in the request.</remarks>
+    /// tell, and must not report that a ciphertext did not match. It checks the ciphertext's length before it uses the
+    /// key, so a failure of the decapsulation itself is Unavailable and never a fault in the request.</remarks>
+    /// <exception cref="ArgumentNullException">request is null.</exception>
+    /// <exception cref="ArgumentException">The alias, instance id or algorithm id is invalid, or the ciphertext does not
+    /// have the length the algorithm fixes.</exception>
+    /// <exception cref="KeyNotFoundException">The alias holds no key in this namespace, or holds a different
+    /// instance.</exception>
+    /// <exception cref="KeyStoreException">The algorithm is not advertised or does not match the key (Unsupported), or
+    /// the backend refused the caller or failed.</exception>
     Task<byte[]> DecapsulateAsync(KeyDecapsulateRequest request, CancellationToken ct = default);
 }
 ```
 
-`CapableInMemoryKeyStore` implements the new member. No other public signature changes.
+`CapableInMemoryKeyStore` implements the new member. No other public signature changes. The docs of
+`ICryptoProvider.Sign` and `Verify` gain the ML-DSA-87 rules in section 3.4.
 
 ## 5. Draft requirements
 
@@ -294,8 +330,10 @@ backend. Private keys are 64-byte seeds.
 - [ ] A ciphertext with one bit changed gives a 32-byte secret that differs from the sender's, with no exception,
   and the same one each time. The store behaves the same.
 - [ ] `DecapsulateAsync`: the advertised bound is 1568; 1567 and 1569 bytes are `ArgumentException(request)` before the
-  key is read; an unadvertised id, or a key of another type, is `Unsupported`; a backend failure is `Unavailable`.
-- [ ] `KeyStoreCapability` for `MlKem1024` and `Decapsulate` refuses any bound but 1568, by constructor and by `with`.
+  key is read; an unadvertised id, or a key of another type, is `Unsupported`; a missing or stale key is
+  `KeyNotFoundException`; a backend failure is `Unavailable`.
+- [ ] A `Decapsulate` capability without an algorithm id is refused, by constructor and by `with`.
+- [ ] `JsonSerializer.Serialize` of a `KemEncapsulation` contains the ciphertext and not the secret.
 - [ ] `MultibasePublicKey` is 2145 characters starting with `z`, and `Multikey.TryDecode` reads it.
 - [ ] Every JWK conversion refuses the type, naming `keyType`.
 
@@ -308,7 +346,8 @@ Private keys are 32-byte seeds.
 - [ ] Signatures are 4627 bytes and verify through `DefaultCryptoProvider`, `KeyPairSigner`, the store and
   `KeyInstanceSigner`, with both `EcdsaSignatureFormat` values. Two signatures of one message differ.
 - [ ] `Verify` returns `false` for a signature of 0, 4626 or 4628 bytes, a changed signature, message or key, and a
-  signature made with a non-empty context. It throws `ArgumentException(publicKey)` for a key of 2591 or 2593 bytes.
+  signature made with a non-empty context. It throws `ArgumentException(publicKey)` for a key of 2591 or 2593 bytes
+  (FIPS 204 §3.6.2 would return `false`), and `CryptographicException`, never `false`, when the backend fails.
 - [ ] Private keys of 0, 31, 33, 64 and 4896 bytes are `ArgumentException(privateKey)`.
 - [ ] A store result of 4626 or 4628 bytes, or one that does not verify, is refused (NFR-6).
 - [ ] `MultibasePublicKey` is 3460 characters starting with `u`. `Multikey.TryDecode` reads it and refuses the same key
@@ -323,9 +362,9 @@ Private keys are 32-byte seeds.
 
 | Where | Change |
 |---|---|
-| FR-1 | Eight key types, values 8 and 9, 6 and 7 retired for good; `MultibasePublicKey` is `z` or `u`; NetCid 1.8.0 |
+| FR-1 | Eight key types (also in its criteria), values 8 and 9, 6 and 7 retired for good; `MultibasePublicKey` is `z` or `u`; NetCid 1.8.0 |
 | FR-3, FR-6, FR-8, FR-9 | ML-DSA arms; generation and import; `AKP`; the `IKemProvider` registration |
-| FR-7b | The operation, the two ids, rule 1's key-type list, the finite-bounds and cancellation rules; rule 11 says a decapsulated secret is checked for length only |
+| FR-7b | The operation, the two ids, the "six key types" list, the finite-bounds and cancellation rules; rule 11 says a decapsulated secret is checked for length only |
 | FR-18 | Which copies the library clears, and what stays in BouncyCastle's memory (#71 documents it) |
 | FR-23 rule 1 | Three managed draws, two of them new seeds |
 | NFR-3, NFR-6.3 | One string per key, in the base its type requires; the lengths 64 and 32; 66 tied to the length table |
@@ -337,18 +376,24 @@ Private keys are 32-byte seeds.
 - **Vectors through the public API.** NIST's ML-KEM-1024 decapsulation and ML-DSA-87 signing files publish the expanded
   private key, not the seed, and 14 of the 15 NIST verification cases use a context. So most NIST files can run only on
   #71's internal classes. Through the public API: NIST key generation (seeds are published), RFC 9964's example, and
-  Wycheproof at `cb2308fa39a7451e03405ef4796d62dc9924d82d` (Apache-2.0), which has 202 ML-KEM-1024 cases with seed,
-  ciphertext and secret, and 241 ML-DSA-87 verification cases, 234 of them with no context.
+  Wycheproof at `cb2308fa39a7451e03405ef4796d62dc9924d82d` (Apache-2.0). Its `mlkem_1024_test.json` has 162 valid cases
+  with seed, ciphertext and secret, and 40 with a seed or ciphertext of the wrong length. Its `mldsa_87_verify_test.json`
+  has 234 cases without a context (69 valid, 165 invalid); 4 of the invalid ones have a 2591- or 2593-byte key, where the
+  expected answer here is `ArgumentException(publicKey)`.
 - **Boundary sizes** in FR-25 and FR-26, and one byte each side in `TransferableKeyMaterial`, the provider-key copy and
   the store.
 - **Buffer size:** 66 equals the largest `PrivateKeyLength`.
 - **Multikey:** for every member, the four properties equal `NetCid.Multikey.Encode` for the same key.
 - **Registration:** `AddNetCrypto()` before and after a consumer's `IKemProvider`.
 - **Store:** order of checks, cancellation, disposal, wrong instance, a stale instance, and a failing backend.
-  `CapabilityHonestyTests` exercises `Decapsulate`. The advertised set grows from 25 entries to 31.
+  `CapabilityHonestyTests` exercises `Decapsulate`. The advertised set grows from 25 entries to 28 in the first pull request and 31 in the second.
 - **Secrets cleared:** the store's ciphertext copy needs none; the private JWK's byte copy and both seed draws do.
 - **External store project:** `WrappingExternalKeyStore` implements the member, without access to internals.
 - **Messages** carry no input bytes and no JWK text.
+- **Existing tests that change:** `KeyModelParityTests` expects 6 key types. `JwkConverterMessageTests` converts every key
+  type to a JWK, and expects `OKP, EC` in the message that will also name `AKP`.
+- **Existing docs that become false:** "32 for the other supported types" in `KeyPairSigner` and
+  `CapableInMemoryKeyStore` (ML-KEM-1024 is 64), and "the other key types ignore format" lists on `ICryptoProvider`.
 - **Each new test fails** with the code it guards undone.
 - **Samples:** an ML-KEM exchange with an AEAD, ML-DSA signing, and the store operation (`ApiCoverageCheck` requires it).
 
@@ -369,13 +414,18 @@ Breaking in 3.0.0:
 
 Found by reading the sibling repositories. All of them pin NetCrypto 2.0.0 or older, so nothing changes until they upgrade:
 
-- **net-did**: `DidKeyMethod.ResolveCoreAsync` has no list of allowed types; it accepts what `FromMulticodec` and
-  `IsValidEcPoint` accept. On upgrade it would resolve an ML-KEM `did:key:z…` and list the key under `authentication` and
-  `assertionMethod`, and would accept ML-DSA-87 in the forbidden `z` form. `BuildMultibasePublicKey` always writes `z`.
-  Its resolver, and its did:peer handlers, refuse `u`.
-- **opaqai-wallet-platform**: two production stores implement the interface directly (`EnvelopeKeyStore`,
-  `EnvelopeKeyAgreementStore`), others wrap them, and about seven test doubles do too. `NetCryptoCapableSurfaceGate` pins
-  the 2.0.0 surface.
+- **net-did** needs changes before it can upgrade:
+  - did:key resolution (`DidKeyMethod`), did:peer (`Numalgo0Handler`, `Numalgo2Handler`) and
+    `DefaultVerificationMethodResolver` have no list of allowed types. They accept what `FromMulticodec` and
+    `IsValidEcPoint` accept. They would take an ML-KEM key, which did:key would list under all four signing
+    relationships, and ML-DSA-87 in the forbidden `z` form. They refuse the correct `u` form.
+  - `DidDocumentSerializer.WriteJwk` writes a fixed list of members without `pub`, so an ML-DSA-87 JWK would be
+    published without its key and without an error. It never writes `priv`.
+  - `BuildMultibasePublicKey` always writes `z`.
+- **opaqai-wallet-platform**: six production stores must add the member (`EnvelopeKeyStore`,
+  `EnvelopeKeyAgreementStore`, `RoutedCustodyKeyStore`, `HybridCustodyKeyStore`, `LocalCustodyProvider`,
+  `VaultCustodyProvider`), with a sample base class and eleven test doubles. `NetCryptoCapableSurfaceGate` pins the
+  2.0.0 surface.
 - **dataproofs-dotnet**: `KeyTypeMapper` and `JwsSigner` throw for unknown types. Two test stores.
 - **didcomm-dotnet**: uses the key id as the alias by default, and already documents the 512-byte limit and the
   `kidToAlias` mapping. One test store.
@@ -416,16 +466,39 @@ type that needs it. It goes in its own commits.
 1. **Must every store implement `DecapsulateAsync`?** Recommended: yes, no default body.
 2. **Offer an ML-DSA context now?** Recommended: no.
 3. **Raise the 512-byte alias limit?** Recommended: no. An ML-DSA-87 key id (3471 characters) does not fit, but the limit
-   is the reference store's own, the alias is a storage name, and didcomm-dotnet already maps long ids to short ones.
+   is the reference store's own, the alias is a storage name, and didcomm-dotnet already offers a map from ids to aliases.
    Raising it to 4096 would put 3.5 KB names in every request, log line and error.
 
-## 11. Not confirmed
+## 11. Needed from #71
+
+Read at `1b4ee34`. The seam covers everything else this design needs.
+
+1. `MlKem1024`'s modulus check callable without encapsulating (`HasReducedCoefficients` is private). `FromPublicKey` and
+   `IsValidEcPoint` need it.
+2. Parameter names `privateKey` and `publicKey` instead of `seed` and `encapsulationKey` in `MlKem1024` and `MlDsa87`, so
+   their exceptions name what the public caller passed. The store also recognizes a bad imported key by the name
+   `privateKey`. Otherwise the public layer checks everything a second time.
+3. Minor: when a backend returns a ciphertext of the wrong length, the secret returned with it is not cleared.
+
+If #71 does not change these, the first pull request here does.
+
+## 12. Not confirmed
 
 - The timing behavior and validation status of the backend: #71's review.
 - Which form the W3C will choose for an ML-KEM Multikey.
-- That #71's seam stays as read. It was read at `1fba094` plus uncommitted edits in that worktree.
+- That #71's seam stays as read. Its pull request is not open yet.
 - Whether any consumer outside the sibling repositories stores key types by number.
 
 ## Review
 
-(Filled in at the end of phase 2.)
+**Design review, 1 January 2027.** An independent agent checked the draft at `741a8d1` against the code, the standards and
+the sibling repositories. It reported eleven findings. Each was checked against the source, and all were accepted:
+
+- The result type leaked the secret when serialized, and the `DecapsulateAsync` contract called every later failure
+  `Unavailable`. Both are fixed above.
+- Added: the ML-DSA backend-failure rule, the store's test hook, the needs in section 11, the dispatcher table in 3.6, the
+  tests and docs that change, and the missing consumers.
+- The draft's rule on `KeyStoreCapability` bounds was dropped rather than repaired.
+- Corrected: the FIPS 204 §3.6.2 reading and the Wycheproof counts.
+
+(Phase 2 is filled in at the end.)
