@@ -3,7 +3,9 @@
 #
 # These are the hashes of the PyPI wheels for Python 3.12, 3.13, 3.14 and 3.15, in that order. Each group
 # of six is Linux x64, Linux Arm64, macOS Intel, macOS Arm64, Windows x64 and Windows Arm64. On anything
-# else the install fails. A new version needs every hash replaced. Reviewers: compare them with the files
+# else the install fails. A new version needs every hash replaced. Dependabot does that, with the hash of
+# every file PyPI has for the version, so correct this comment in its pull request. The source archive is
+# then listed too, but `--only-binary :all:` still refuses it. Reviewers: compare the hashes with the files
 # at https://pypi.org/project/PyYAML/#files.
 PyYAML==6.0.5 \
     --hash=sha256:16aa9de7f6e3f71936a4bd131b00fe968a35c5964ae7a2af6395c69686860426 \
