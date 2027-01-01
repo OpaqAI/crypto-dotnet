@@ -123,7 +123,7 @@ internal sealed class BouncyCastlePostQuantumBackend : IPostQuantumBackend
     /// Hands BouncyCastle the bytes an operation was given, once and in one piece. Anything else it might
     /// ask for is refused, so a release that drew differently fails instead of reusing or padding them.
     /// </summary>
-    private sealed class SingleDraw(ReadOnlySpan<byte> randomness) : IRandomGenerator, IDisposable
+    internal sealed class SingleDraw(ReadOnlySpan<byte> randomness) : IRandomGenerator, IDisposable
     {
         private readonly byte[] _bytes = randomness.ToArray();
         private bool _drawn;
