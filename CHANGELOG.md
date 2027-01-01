@@ -97,8 +97,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   used to have its good signature refused; that signature is now returned. (#155)
 - `KeyPairSigner.SignAsync` gave the injected provider the caller's own buffer and returned the provider's own
   array. A provider could change the caller's data, and could change the signature after the caller had it.
-  Both are now copies. The signer still does not verify the signature, so it does not detect a provider that
-  signs other data; `KeyInstanceSigner` does. (#155)
+  Both are now copies. The signer still checks neither the shape of the result nor the signature, so it does
+  not detect a provider that returns a malformed result or signs other data; `KeyInstanceSigner` does. (#155)
 
   Neither is a breaking change. With a provider that only reads its input, as `DefaultCryptoProvider` does and
   `ReadOnlySpan<byte>` asks for, every signature and exception is the same as before. Each call makes one more

@@ -47,15 +47,15 @@ separate approval. It stops and goes back to the owner only if the work has to l
 - [x] Table again on the fixed code, and the cost of the extra copy, small and at the store's bound
 - [x] Release build with warnings as errors, full suite, ten samples, ApiCoverageCheck
 - [x] Each regression case fails with its part of the fix undone, in a copy of the tree
-- [ ] `adversarial-pass` by an independent agent, finished before the pull request opens
-- [ ] Pull request on `fix/peer-key-rejection-issue-110`: `Refs #155`, no closing reference, checks green
+- [ ] `adversarial-pass` by an independent agent: not done, waived by the owner on 1 January 2027
+- [x] Pull request #160, on `main` since #157 landed: `Refs #155`, no closing reference
 
 ## Acceptance evidence
 
 | Criterion | Evidence |
 | --- | --- |
 | A provider that overwrites its input cannot get a signature past the store's check | Theory over the eight signing algorithms |
-| The same holds when another thread writes to the provider's array during the check | Theory over the eight signing algorithms, with the write made inside the check (see "External review") |
+| The same holds when another thread writes to the provider's array during the check | Theory over the eight signing algorithms, with the write finished just before the store verifies (see "Second external review") |
 | A provider cannot change the caller's buffer through either member | Tests on both members, all algorithms |
 | Each regression case fails with the fix reverted | 35 of the 49 new cases. Altered copies of the tree |
 | A wrong way to make the copies is caught | The other 14 cases, the controls. They pass on the original source, so the criterion above does not apply to them |
@@ -69,8 +69,8 @@ The five older behaviours in #110's Review, a signature check in `KeyPairSigner`
 
 All runs are from 1 January 2027, local time, on macOS arm64.
 
-**The adversarial pass is not done.** On 1 January 2027 the owner decided to open the pull request without
-it, to say so there, and to ask the external reviewer to run one before the merge. See below.
+**The adversarial pass was not done. The owner waived it on 1 January 2027.** The owner had first decided to
+open the pull request without it and to ask the external reviewer for one. See below.
 
 ### The issue's table, for all eight signing algorithms
 
@@ -95,22 +95,22 @@ The provider writes other data over the span it receives and signs it. The resul
 | `dotnet run --project <sample> --configuration Release --no-build`, ten samples | Each exits 0 |
 | `dotnet run --project tools/ApiCoverageCheck --configuration Release --no-build -- samples` | OK |
 | `PublicAPI.*.txt`, `.github`, project and version files | Not changed |
-| `adversarial-pass` | **Not done** |
+| `adversarial-pass` | **Not done**, waived by the owner on 1 January 2027 |
 
 Run again after the external review, on the source of `70c9725`: the build has 0 warnings and 0 errors, 2,784 +
 49 tests pass with 0 skipped, the ten samples exit 0, and ApiCoverageCheck passes. The README's script checks
-pass too: 12 action references pinned, 22 tests. The adversarial pass is still not done.
+pass too: 12 action references pinned, 22 tests. The gates after the second review are listed there.
 
 ### Adversarial pass: started, not finished
 
 One independent agent was started on `8aa2b35`. The model's safeguards stopped it partway (`[cyber]`, request
 `req_011Cic2hJyNvywz24viQA4F7`), and it delivered no report. It was not started again with other wording, and
-its work was not taken over here. Whatever it left in its scratch folder is not a result. Someone independent
-has to run the pass before the merge.
+its work was not taken over here. Whatever it left in its scratch folder is not a result. The owner waived the
+pass on 1 January 2027, so this change has had no independent adversarial test.
 
 ### Regression tests shown to be genuine
 
-The counts are at `70c9725`, after the external review. There are 49 new cases, of two kinds.
+The counts are at `d9ddd70`, after the second external review. There are 49 new cases, of two kinds.
 
 - **35 regression cases.** With both members put back as they were before the fix, and only the test hook
   kept, all 35 fail. Each group fails at its own assertion.
@@ -121,7 +121,7 @@ The counts are at `70c9725`, after the external review. There are 49 new cases, 
 | --- | --- |
 | Store: the provider overwrites its input and signs that | 8 |
 | Store: the provider signs, then overwrites its input | 8 |
-| Store: another thread overwrites the provider's array during the check | 8 |
+| Store: another thread has overwritten the provider's array when the store verifies | 8 |
 | `KeyPairSigner`: the provider overwrites its input | 5 |
 | `KeyPairSigner`: the provider rewrites the signature it returned | 5 |
 | `KeyPairSigner`: the provider overwrites its input and throws | 1 |
@@ -132,21 +132,22 @@ The counts are at `70c9725`, after the external review. There are 49 new cases, 
 | Store: the caller's data is read once | 1 |
 | Store: an earlier fault is reported before the data is read | 4 |
 | `KeyPairSigner`: an earlier fault is reported before the data is read | 5 |
-| `KeyPairSigner`: still no check on what the provider returns | 1 |
+| `KeyPairSigner`: still checks neither the shape nor the signature | 1 |
 | Store: the provider overwrites its input and throws (the store never lent the caller's array) | 1 |
-| The test hook gets the array the provider wrote to | 1 |
+| The test hook gets the array the provider wrote to, runs before the check and cannot skip it | 1 |
 
-18 altered versions of the source were each built in a clone.
+23 altered versions of the source were each built in a clone.
 
 | Altered version | Failing cases |
 | --- | --- |
 | Store: one array again | 24 |
 | Store: two copies, but the check reads the provider's | 24 |
 | Store: one array, and the check uses a clone made after signing | 24 |
-| Store: one array, compared with a copy before the check | 17 |
-| Store: one array, restored before the check | 9: the cross-thread case on all eight algorithms, and the hook control |
-| Store: one array, restored inside the check | 8, all the cross-thread case |
-| Store: the hook hands over some other array | 1 |
+| Store: one array, compared with a copy before the check | 16 |
+| Store: one array, restored before the hook | 9: the cross-thread case on all eight algorithms, and the hook control |
+| Store: one array, restored after the hook | 8, all the cross-thread case |
+| Hook: gets some other array / called after the check / replaces the check | 1 / 1 / 1, the hook control |
+| Hook: called twice | 9 |
 | Store: second copy read from the caller's memory | 1 |
 | Store: provider gets the caller's memory | 19 |
 | Store: check reads the caller's memory again | 1 |
@@ -154,19 +155,21 @@ The counts are at `70c9725`, after the external review. There are 49 new cases, 
 | Signer: caller's buffer again | 6 |
 | Signer: provider's array returned | 5 |
 | Signer: `null` result dereferenced | 1 |
+| Signer: checks the shape only (Ed25519) / the signature only | 1 / 1 |
 | Signer: copy before the key checks / before every check | 3 / 5 |
 
 ### External review of `0395345`
 
 The [review](https://github.com/OpaqAI/crypto-dotnet/pull/160#pullrequestreview-6584838188) found no fault in
 `SignAsync` and asked for a hold on the merge. Points 1, 2 and the clarification were checked against the code
-and accepted. Point 3 is open.
+and accepted. Point 3 was open until the owner waived the assessment. The hook this section describes was
+replaced after the second review, below.
 
 | Point | What was done |
 | --- | --- |
 | 1. The cross-thread test could pass without a write during the check, and ran on Ed25519 only | Replaced. The store hands the test the provider's array and its own check to run. Another thread overwrites every byte, the test waits for it (30 seconds, then it fails), and only then runs the verification. The array is still overwritten afterwards. It runs on all eight algorithms |
 | 2. `ArrayBehind` rebuilt an array reference from an address | Removed, with the racing writer. An internal hook, `AroundSignatureCheck`, hands over the real array. The store runs the same check with and without it |
-| 3. No independent adversarial assessment | **Still open.** It is with the owner |
+| 3. No independent adversarial assessment | Not done. Waived by the owner on 1 January 2027, after the second review |
 | Clarification: 28 of 41 | The regression cases and the controls are counted separately above, and the PRD criterion says the same |
 
 - **Why no race.** Every byte of the provider's array differs from the requested data for the whole
@@ -178,6 +181,48 @@ and accepted. Point 3 is open.
   finishes and a one-second limit, all eight cases fail at the wait.
 - **Cost:** the hook adds 24 bytes of allocation to a store call (Ed25519, 32 bytes: 832 to 856). The table
   below is from `8aa2b35`.
+
+### Second external review, of `df8c841`
+
+The [review](https://github.com/OpaqAI/crypto-dotnet/pull/160#pullrequestreview-6585199874) found the concurrency and array handling resolved.
+It left two items and one simplification.
+
+| Point | What was done |
+| --- | --- |
+| 1. No independent assessment | Not done. Waived by the owner on 1 January 2027 |
+| 2. NFR-6 rule 1 and its first criterion against `KeyPairSigner_StillDoesNotCheckWhatTheProviderReturns` | Valid. Rule 1 and the criterion name `KeyPairSigner.SignAsync` as the exception, and keep the shape of the result apart from the signature. FR-7, FR-12b, rule 3, the last criterion, the XML docs and the test say the same. No check was added |
+| Simplification: the hook made the test run the check | Accepted. `BeforeSignatureCheck` gets the provider's array only, and the store always makes the check itself |
+
+- **The cross-thread case now.** The store calls the hook, a second thread overwrites every byte of the provider's
+  array, and the test waits for it (30 seconds, then it fails). Then the store verifies. The test checks that the
+  hook ran once and that the array is still overwritten after `SignAsync` returns.
+- **The hook control now** has a provider that signs other data, so the store must still refuse the signature after
+  the hook has run. It therefore also catches a hook that runs after the check or replaces it. The limit above
+  stays: it would not notice a later clone.
+- **The `KeyPairSigner` control** has one more result, 64 bytes that do not verify, so it covers the signature
+  apart from the shape.
+- **Cost:** the unset hook no longer allocates. A store call is back to 832 bytes (Ed25519, 32 bytes).
+- **Stable:** 80 of 80 runs pass, 40 of them with the server garbage collector. A writer that never finishes, with
+  a one-second limit, fails all eight cases at the wait.
+
+Does any other member fall short of the first criterion? Each one was given bad results by a scratch program.
+
+| Member | Malformed result | Wrong result of the right shape |
+| --- | --- | --- |
+| `KeyPairSigner.SignAsync` | **Returned** (`null`, empty, 2 bytes) | **Returned** |
+| `CapableInMemoryKeyStore.SignAsync` | Refused | Refused |
+| `CapableInMemoryKeyStore.DeriveSharedSecretAsync` | Refused | **Returned**, 32 zero bytes included (X25519 and P-256) |
+| `CapableInMemoryKeyStore.GenerateAsync` | Refused | Refused when the halves do not match or the type is another |
+| `CapableInMemoryKeyStore.ImportAsync` | Refused | Refused. A valid pair of another key blames the caller (see the observation below) |
+
+Not run again here: existing hostile-store and hostile-producer tests show that `KeyInstanceSigner` and the store's
+`SignDigestAsync` refuse both kinds. `KeyPairSigner.SignDigestAsync` has no injected component.
+`RandomSourceExtensions.GetBytes` has no result to check, since the source fills the library's own array. FR-7b rule 11 already says that key agreement is checked for length only. The first criterion
+did not, so it now names that member too.
+
+Gates on the source of `d9ddd70`, with the documents as committed after it: the Release build has 0 warnings and 0
+errors, 2,784 + 49 tests pass with 0 skipped, the ten samples exit 0, ApiCoverageCheck passes, and the script checks
+pass (13 action references pinned, 42 tests).
 
 ### Sweep: every place in `src/` that hands bytes to an injected component
 
@@ -230,6 +275,5 @@ difference.
 
 ### Not checked
 
-- Linux and Windows. The branch has not been pushed, so CI has not run.
-- `origin/main` is not merged in. #68 is on `main` and #157 is still open, so that step waits until the pull
-  request can open.
+- No independent adversarial test was made (waived, see above).
+- The cost on the NIST curves.
