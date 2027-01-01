@@ -71,7 +71,11 @@ Nothing authenticates the file, and the line cannot match the package nuget.org 
 - [x] PRD FR-20 to FR-22, README, changelog, concept question 4
 - [x] Pull request against `main`: [#159](https://github.com/OpaqAI/crypto-dotnet/pull/159)
 - [x] The two points of its external review, see "External review"
-- [ ] Re-review, and an independent adversarial test of the README steps
+- [x] Re-review: an [independent functional review](https://github.com/OpaqAI/crypto-dotnet/pull/159#issuecomment-8287337163)
+  of `95a5245` found no open fault. It did not test adversarial inputs
+- [x] #159 merged as `4b4d841`, identical to `95a5245`
+- [ ] Independent adversarial test of the README steps. Not done: **waived by the owner** on 1 January 2027, after the
+  merge. README says that the steps have not had one
 
 ## Acceptance evidence
 
@@ -83,7 +87,8 @@ Nothing authenticates the file, and the line cannot match the package nuget.org 
   project's attestation
 - [ ] Independent adversarial pass, with each finding checked. Two rounds are done. The third, on the
   final README steps, did not run. On 1 January 2027 the owner decided to open the pull request
-  without it and to ask the external reviewer to test those steps
+  without it and to ask the external reviewer to test those steps. The reviewer did not, and the owner then
+  **waived** the third round
 
 Not run from this branch: the attestation itself. It would be a permanent public record that vouches
 for a test package. It first runs at a real release.
@@ -146,7 +151,7 @@ the same name between the checks. The run is red because the last three cases mu
 | 1 | A zip made by hand can show NuGet other entries than Python sees | Limit stated. It needs control of the `pack` job, which also controls the digests |
 | 2 | The rewritten steps read the hash from the packages folder, where a package has put its own files. A false match was possible | Reproduced, steps rewritten to hash the downloaded file |
 | 2 | The stand-in for `gh` in the tests ignored its arguments | The test compares every command in full |
-| 3 | None: the agent was stopped by the model provider's safeguards before it reported | **Not done** |
+| 3 | None: the agent was stopped by the model provider's safeguards before it reported | **Not done**, waived by the owner |
 
 Neither round got a changed, extra, renamed or missing file through to `publish`, or another workflow,
 tag or branch past the verify command. The hostile packages from both rounds do not match the final
