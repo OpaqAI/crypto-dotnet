@@ -195,8 +195,17 @@ If you are writing a backend adapter, these rules are the contract — the shape
     `IdempotencyConflict`, `AccessDenied`, `Throttled`, `Unavailable`, `OutcomeUnknown`) plus
     `RetryAfter` where the backend gives one, and let no vendor SDK exception type escape. Keep
     argument faults as parameter-named `ArgumentException` — a caller's own mistake must not be
-    retried as a backend condition. Use the outer `Error` and `RetryAfter` for retry policy.
-    `Unavailable` can represent a permanent condition, such as an unusable stored key.
+    retried as a backend condition. An unusable peer public key is an argument fault. For the ids in
+    `KeyStoreAlgorithms`, that is one with the wrong length or prefix, a NIST point that is out of
+    range, off the curve or at infinity, or a low-order X25519 point. Do not test an X25519 key for
+    curve membership: RFC 7748 X25519 ignores the top bit, reduces a coordinate at or above p, and
+    also works on the curve's twist, so none of these makes a key unusable. For an id of your own,
+    make the checks its curve needs. Check the key yourself before you call the backend, because a
+    `CryptographicException` from the backend does not say whether the peer key or the backend is at
+    fault. If the backend says clearly that it cannot process a usable key, for example in an encoding
+    it does not support, that is an argument fault too. A policy denial is `AccessDenied`. Callers use
+    the outer `Error` and `RetryAfter` for retry policy. `Unavailable` can represent a permanent
+    condition, such as an unusable stored key.
 
 The last four are integrity obligations rather than shape rules. Each was found by an
 adversarial pass against an implementation that already looked correct, so none of them is
@@ -228,9 +237,32 @@ optional (PRD FR-7b, obligations 11-14):
 For request-based signing and key agreement, `CapableInMemoryKeyStore`
 reports stored-key length failures, provider argument faults naming `privateKey`, and
 provider-thrown `KeyStoreException` instances as `Unavailable`. The outer exception
-has no retry hint. Its inner exception is for diagnosis. Its request-based digest signing uses the
-library's own `Secp256k1Recoverable.Sign` (RFC 6979, so deterministic) and still checks the result
-as rule 11 requires.
+has no retry hint. Its inner exception is for diagnosis.
+
+On key agreement, `CapableInMemoryKeyStore` checks the peer public key with the library's own code
+before it calls your `ICryptoProvider`, and refuses exactly the keys `DefaultCryptoProvider` refuses.
+Two failures of this store tell a caller different things:
+
+- `ArgumentException` naming `request`: the request is at fault, and the same request will be refused
+  again. If the alias and ids are valid, the peer key was refused for the algorithm you named. First check
+  that the algorithm is the peer's. Then check the encoding: the store takes 32 raw bytes for X25519 and
+  SEC1 `0x02`, `0x03` or `0x04` for the NIST curves, and your provider may support fewer. Another encoding
+  of the same key may work. If both are right, reject the key.
+- `KeyStoreException(Unavailable)`: the store or its provider failed. This is not a verdict on the peer
+  key, so do not reject the peer. Consider a bounded retry for a transient failure. The error does not
+  say whether it is one, so when you reach the bound, look at the provider and the stored key.
+
+This store never raises `AccessDenied` or `Throttled`, but a store with a remote backend can. Code that
+works with any `ICapableKeyStore` branches on `Error`: it stops on `AccessDenied`, and waits before it
+retries on `Throttled`. When `RetryAfter` is set, it waits at least that long.
+
+If your provider cannot use a peer key the store accepted, throw `ArgumentException` naming
+`publicKey`, and the store reports it against the request. It reports any other exception as
+`Unavailable`, `CryptographicException` included, apart from a cancellation the caller asked for and a
+disposal of the store or its backend.
+
+Request-based digest signing in this store uses the library's own `Secp256k1Recoverable.Sign`
+(RFC 6979, so deterministic) and still checks the result as rule 11 requires.
 
 ### Algorithm identifiers
 

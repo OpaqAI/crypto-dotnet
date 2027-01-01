@@ -473,12 +473,25 @@ precisely so that it can — but must never reuse one of these for different obs
     above (plus `RetryAfter` where the backend communicated one); **no vendor SDK, native, or
     platform exception type leaks**, and the original is preserved as `InnerException`. Argument
     faults remain parameter-named `ArgumentException`/`ArgumentNullException` per NFR-3 — a
-    caller's own mistake must not be retried as a backend condition, so a `CryptographicException`
-    raised over **caller-supplied key material** (an off-curve or low-order peer point) is a
-    parameter fault, not `Unavailable`; on a path whose only caller input is opaque bytes the same
-    exception really is a backend failure. A cancellation claim is honored only when the caller's
-    token was actually cancelled. `Unavailable` may describe a permanent failure. Apply retry
-    policy to the outer error code and retry hint. Treat the inner exception as diagnostic only.
+    caller's own mistake must not be retried as a backend condition, so an unusable peer public key
+    is a parameter fault, not `Unavailable`. For the ids in `KeyStoreAlgorithms`, unusable means the
+    wrong length or prefix; on a NIST curve, a point that is out of range, off the curve or the
+    identity; on X25519, a low-order point. X25519 ignores the top bit, reduces a coordinate at or
+    above p and also works on the curve's twist (RFC 7748), so none of these makes an X25519 key
+    unusable. A store that advertises an agreement id of its own makes the checks that id's curve
+    needs. The store decides **from the key itself, before it calls its provider**. A
+    `CryptographicException` does not say which side is at fault, so once the peer key has passed,
+    that exception is a backend failure, `Unavailable`, as it is on a path whose only caller input is
+    opaque bytes (issue #110). A backend that says unambiguously that it cannot process a usable key,
+    for example in an encoding it does not support, still gives a parameter fault. A policy denial is
+    `AccessDenied`. A cancellation claim is honored only when the caller's token was actually
+    cancelled.
+    Callers apply retry policy to the outer error code and retry hint, and treat the inner exception
+    as diagnostic only. They stop on `AccessDenied`, wait before they retry on `Throttled`, and
+    consider a bounded retry of `Unavailable` for a transient failure. The code does not say whether
+    the failure is transient, and it can be permanent, as an unusable stored key is, so the bound
+    matters. When `RetryAfter` is set, they wait at least that long. On agreement, a backend failure is
+    not a verdict on the peer key, so the caller does not reject the peer because of it.
 
 **Integrity obligations the FR-7b gates added** (each is NFR-6 applied to this surface; all four
 were found by the adversarial pass or the NFR-3 sweep against a first implementation that looked
@@ -606,10 +619,24 @@ stored-key length failures, provider argument faults naming `privateKey`, and pr
 `InnerException` and a null outer `RetryAfter`. Signing data
 is bounded by the store before delegation. A provider argument fault naming it also
 surfaces as `Unavailable`. A provider argument fault naming the agreement peer (`publicKey`)
-surfaces as `ArgumentException(request)`. The reference store currently applies that same
-classification to any provider `CryptographicException` during agreement, since providers also
-use that exception for off-curve and low-order peer points. The ambiguity when the provider fails
-internally with a valid peer is tracked in [#110](https://github.com/OpaqAI/crypto-dotnet/issues/110).
+surfaces as `ArgumentException(request)`, so a provider whose device accepts fewer encodings than
+the store can still refuse one.
+
+**Peer public keys in the reference store (issue #110, 3.0.0).** `DeriveSharedSecretAsync` decides
+whether the peer key is usable before it calls the injected provider, with the library's own code. It
+refuses exactly the keys `DefaultCryptoProvider.DeriveSharedSecret` refuses, whatever provider is
+injected, as `ArgumentException(request)`, and the provider never sees them. On P-256, P-384 and
+P-521 the check reads the SEC1 point and validates it; the curves have cofactor 1, so a point on the
+curve is usable with every valid private key. On X25519 it runs the library's own agreement with a
+fixed public scalar: RFC 7748 clamps every scalar to 8m with 0 < m < 2^252, below the large prime
+order on the curve and on its twist, so whether the result is zero depends on the peer key alone. The
+store checks its own copy of the bytes before the provider receives them, so nothing the provider
+writes to them affects the check. A provider `CryptographicException` after that is `Unavailable` with
+the original as `InnerException` and a null `RetryAfter`, and so is a failure of the check itself. The
+check runs once the key has been read and its type matched to the algorithm, before the private key is
+copied for the provider. So an invalid request, a disposal, a cancellation, a missing key and a key of
+another type are each reported ahead of an unusable peer key, and a stored private key of the wrong
+length after it.
 
 **Generator output in the reference store (issue #39, 2.0.0).** The request-based
 `GenerateAsync(KeyGenerateRequest)` and `ImportAsync(KeyImportRequest)` never keep the instance
@@ -731,10 +758,10 @@ mutation before the replay lookup. Most lock-taking members then check the token
 so a token cancelled while the call waited is honored. The three request-based mutations take
 that token check differently: after the replay lookup. A cancelled token throws
 `OperationCanceledException`, and the call has no effect. Transferred import material stays
-unread. So the store's own checks take precedence over cancellation. Faults that only the stored key or the provider can
-reveal are not reached: an unknown alias or stale instance, a stored key that cannot perform
-the operation (for `SignDigestAsync`, a key that is not secp256k1; for `CreateSignerAsync`, a key
-whose type does not match an advertised algorithm), or a peer key that is not a valid point. An
+unread. So the store's checks on the call itself take precedence over cancellation. Faults found
+only once the key has been looked up are not reached: an unknown alias or stale instance, a stored
+key that cannot perform the operation (for `SignDigestAsync`, a key that is not secp256k1; for `CreateSignerAsync`, a key
+whose type does not match an advertised algorithm), or an unusable peer public key. An
 algorithm `CreateSignerAsync` does not advertise at all is the store's own check and is reported
 ahead of the cancellation. Providers, and the digest producer, take no token. Once one is
 invoked, the store does not stop the call for cancellation. On the request-based members,
@@ -1023,7 +1050,33 @@ composition. A paged `ListKeysAsync` is out of scope and tracked separately.
     the entry in the backend.
   - Each test fails under an isolating mutant.
 - [ ] `MaxInputBytes + 1` on sign and agreement fails before the provider is called
-  (asserted with a counting provider); exactly `MaxInputBytes` is accepted.
+  (asserted with a counting provider). On sign, exactly `MaxInputBytes` is accepted. On agreement, a
+  peer key of exactly `MaxInputBytes` passes the size check, and is then refused for its length as
+  `ArgumentException(request)` without a provider call: the bound is larger than every valid encoding.
+- [ ] Peer public keys on `DeriveSharedSecretAsync(KeyAgreementRequest)` (issue #110):
+  - Over usable, malformed and edge inputs on X25519, P-256, P-384 and P-521, the store accepts
+    exactly the peer keys `DefaultCryptoProvider.DeriveSharedSecret` accepts. The comparison uses a
+    provider that never reads the peer key, so the verdict is the store's. Each refusal of a key within
+    the size bound is `ArgumentException(request)` with the default provider's exception type inside, and
+    the provider is not called. Its message is the same for every key refused under one algorithm.
+    Every input except the pseudo-random ones also states the expected verdict. The inputs cover
+    coordinates at and above p and lengths one byte off on all four algorithms; on X25519, points on
+    the twist; and on the NIST curves, compressed and uncompressed points, X = 0, points off the curve,
+    the identity, hybrid and unknown prefixes, and points of the other curves.
+  - All 14 encodings of a low-order X25519 point (five values, two of them also as u + p, each with
+    and without bit 255) are refused. The verdict on each 32-byte X25519 input is the same for every
+    private key tried, unclamped edge values included.
+  - With a usable peer key, a provider's `CryptographicException`, or any subclass of it, is `Unavailable`
+    on every agreement algorithm, with the same exception inside and a null `RetryAfter`. A failure of the
+    store's own check is `Unavailable` in the same way, for any exception other than the two it refuses a
+    key with (`CryptographicException`, and `ArgumentException` naming `publicKey`), and the provider is
+    not called.
+  - A provider that overwrites the peer key it was handed and then throws `CryptographicException` gets
+    `Unavailable`, and the caller's array is unchanged. The store reads the request's peer key once.
+  - With an unusable peer key in every call, an invalid alias or instance id, an oversize peer key, a
+    disposed store or backend, a cancelled token, an unknown alias, a stale instance, a key of another
+    type and an unknown algorithm each report their own fault, and the peer key is not checked. A stored
+    private key of the wrong length is reported after the peer key.
 - [ ] Adversarial wrap: no `NBitcoin`/NSec/native/platform exception type escapes any
   `ICapableKeyStore` member; a wrongly-sized or retained-and-later-mutated provider result cannot
   reach the caller (NFR-6).
@@ -2056,6 +2109,12 @@ operations and native libraries, with no replacement, gate or deprecation window
 The removal renumbers `KeyType.P521` (FR-1). `KeyStoreOperation.SignDigest` keeps 5 (FR-7b). FR-5, FR-7b rule 8
 and FR-18 item 7 are gone; no other requirement or rule is renumbered. The CHANGELOG lists what was
 removed. ([#151](https://github.com/OpaqAI/crypto-dotnet/issues/151))
+
+The label rule makes #110 breaking too, because a caller whose injected provider can fail observes it.
+Key agreement in `CapableInMemoryKeyStore` reports a provider's `CryptographicException` as
+`KeyStoreException(Unavailable)` instead of `ArgumentException(request)`, and refuses an unusable peer
+public key itself, so a custom provider that accepted more peer keys than `DefaultCryptoProvider` no
+longer receives them (FR-7b). ([#110](https://github.com/OpaqAI/crypto-dotnet/issues/110))
 
 `2.0.0` is a major release, so its breaking changes need no exception. Those that still apply are:
 

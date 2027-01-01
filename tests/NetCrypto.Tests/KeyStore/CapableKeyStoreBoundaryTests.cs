@@ -217,6 +217,8 @@ public class CapableKeyStoreBoundaryTests
     [Theory]
     [MemberData(nameof(BackendFailures))]
     [InlineData(ProviderFailure.Data)]
+    // The store has already accepted the peer key, so this is the provider's failure (issue #110).
+    [InlineData(ProviderFailure.Cryptographic)]
     public async Task ProviderFailuresAreWrappedAsUnavailableDuringAgreement(ProviderFailure failure)
     {
         var original = CreateProviderException(failure);
@@ -234,26 +236,6 @@ public class CapableKeyStoreBoundaryTests
         thrown.InnerException.Should().BeSameAs(original);
         thrown.RetryAfter.Should().BeNull();
         crypto.AgreeCalls.Should().Be(1);
-    }
-
-    [Fact]
-    public async Task ACryptographicFailureDuringAgreement_IsACallerFault_NotARetryableOutage()
-    {
-        // The peer public key is caller-supplied key material, and an off-curve or low-order
-        // point arrives as a CryptographicException. Reporting Unavailable would tell the caller
-        // to retry bytes that can never work, and would read as a backend outage in monitoring.
-        var crypto = new HostileCryptoProvider
-        {
-            AgreeThrows = () => new CryptographicException("point is not on the curve"),
-        };
-        using var backend = new InMemoryKeyStoreBackend();
-        using var store = CapableStoreTestSupport.NewStore(backend, "ns", crypto);
-        var (alias, instanceId) = await store.SeedAsync("k", KeyType.X25519);
-
-        var act = () => store.DeriveSharedSecretAsync(
-            new KeyAgreementRequest(alias, instanceId, KeyStoreAlgorithms.EcdhX25519, new byte[32]));
-
-        await act.Should().ThrowAsync<ArgumentException>().WithParameterName("request");
     }
 
     public static TheoryData<KeyType, byte[]> UnusablePeerKeys() => new()
@@ -287,12 +269,14 @@ public class CapableKeyStoreBoundaryTests
         using var backend = new InMemoryKeyStoreBackend();
         using var store = CapableStoreTestSupport.NewStore(backend, "ns", crypto);
         var (alias, instanceId) = await store.SeedAsync("k", KeyType.X25519);
+        using var peer = CapableStoreTestSupport.KeyGenerator.Generate(KeyType.X25519);
 
         var act = () => store.DeriveSharedSecretAsync(
-            new KeyAgreementRequest(alias, instanceId, KeyStoreAlgorithms.EcdhX25519, new byte[32]));
+            new KeyAgreementRequest(alias, instanceId, KeyStoreAlgorithms.EcdhX25519, peer.PublicKey));
 
         var thrown = (await act.Should().ThrowAsync<ArgumentException>().WithParameterName("request")).Which;
         thrown.InnerException.Should().BeSameAs(original);
+        crypto.AgreeCalls.Should().Be(1);
     }
 
     [Fact]
@@ -559,11 +543,13 @@ public class CapableKeyStoreBoundaryTests
         using var backend = new InMemoryKeyStoreBackend();
         using var store = CapableStoreTestSupport.NewStore(backend, "ns", crypto);
         var (alias, instanceId) = await store.SeedAsync("k", KeyType.X25519);
+        using var peer = CapableStoreTestSupport.KeyGenerator.Generate(KeyType.X25519);
 
         var act = () => store.DeriveSharedSecretAsync(
-            new KeyAgreementRequest(alias, instanceId, KeyStoreAlgorithms.EcdhX25519, new byte[32]));
+            new KeyAgreementRequest(alias, instanceId, KeyStoreAlgorithms.EcdhX25519, peer.PublicKey));
 
         (await act.Should().ThrowAsync<KeyStoreException>()).Which.Error.Should().Be(KeyStoreError.Unavailable);
+        crypto.AgreeCalls.Should().Be(1);
     }
 
     public static TheoryData<KeyType, string, int> AgreementAlgorithms() => new()

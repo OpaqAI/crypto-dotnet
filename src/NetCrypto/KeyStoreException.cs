@@ -62,8 +62,9 @@ public enum KeyStoreError
 /// <para>
 /// This does <em>not</em> replace argument validation. Null, wrong-shape, and oversize inputs
 /// still surface as parameter-named <see cref="ArgumentException"/> /
-/// <see cref="ArgumentNullException"/> before any backend work (NFR-3): a caller's own mistake
-/// is not a backend condition and must not be retried as one.
+/// <see cref="ArgumentNullException"/> (NFR-3): a caller's own mistake is not a backend condition
+/// and must not be retried as one. Most are found before any backend work. A peer public key can be
+/// refused later, once the store has looked up the stored key.
 /// </para>
 /// <para>
 /// No backend exception type escapes a capable-store member. A wrapped exception is retained
