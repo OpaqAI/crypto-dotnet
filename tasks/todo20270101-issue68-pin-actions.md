@@ -94,7 +94,8 @@ issue's table describes 1.9.1, before #151 removed the native jobs and `rust-aud
 - [x] `.github/dependabot.yml`
 - [x] PRD FR-20 and FR-21, changelog
 - [x] Gates below
-- [ ] Pull request open and its checks green
+- [x] [Pull request #156](https://github.com/OpaqAI/crypto-dotnet/pull/156) open; its checks passed at
+  `9773bd9` ([run 53156465484](https://github.com/OpaqAI/crypto-dotnet/actions/runs/53156465484))
 
 ## Acceptance evidence
 
