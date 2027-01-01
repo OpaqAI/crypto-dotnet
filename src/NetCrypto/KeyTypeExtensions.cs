@@ -156,7 +156,8 @@ public static class KeyTypeExtensions
     /// verifies.</description></item>
     /// <item><description>ML-KEM-1024, which has no point: returns <c>true</c> for a 1568-byte
     /// encapsulation key whose coefficients are all below 3329 (FIPS 203 §7.2), and <c>false</c> for
-    /// anything else. It does not show that anyone holds the private key.</description></item>
+    /// anything else. It does not show that anyone holds the private key, and for some valid keys, such as 1568
+    /// zero bytes, anyone who sees a ciphertext can compute its secret.</description></item>
     /// </list>
     /// A <c>null</c> key returns <c>false</c> for the EC types.
     /// <para>

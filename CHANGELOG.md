@@ -35,14 +35,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     with the library's own code, so an `IKemProvider` you register does not reach that store.
   - **A wrong ciphertext is not an error.** One that was changed, or made for another key, gives a different secret of
     the same length, as FIPS 203 requires. Use the secret in an authenticated step, such as an AEAD, before you trust it.
+  - **Check whose public key it is before you encapsulate to it.** FIPS 203 allows some keys, such as 1568 zero bytes,
+    for which anyone who sees the ciphertext can compute the secret. NetCrypto does not refuse them.
   - Do not store `MultibasePublicKey` of an ML-KEM key as its identity. The W3C has not chosen a text form, so the string
     may change in a later version. Compare `PublicKey`. did:key does not define ML-KEM.
 - NetCrypto now depends on `BouncyCastle.Cryptography` 2.7.0, which computes ML-KEM-1024 and ML-DSA-87.
   The package adds one managed assembly of 5.2 MB to a
-  consumer's output. A project that references an older `BouncyCastle.Cryptography` directly gets NuGet's
-  downgrade error NU1605 and must move to 2.7.0 or later. If only your other packages need an older
-  version, NuGet moves them to 2.7.0 without a warning. The regular BouncyCastle build is not FIPS
-  validated. (#71)
+  consumer's output. The regular BouncyCastle build is not FIPS validated. (#71)
+
+  **If your application already uses BouncyCastle, also through another package, check the restore:**
+  - A direct reference to an older version is NuGet's downgrade error NU1605. Move to 2.7.0 or later.
+  - With central package management and transitive pinning, an older central version is error NU1109. **If you
+    also reference the package directly, there is no error and no warning, and your application runs on the
+    older version**, which NetCrypto is not tested with. Set the central version to 2.7.0 or later.
+  - If another package needs an older version and its range includes 2.7.0, as a plain minimum such as `2.6.2`
+    does, NuGet gives it 2.7.0 without a warning.
+  - If its range excludes 2.7.0, such as `[2.6.2]` or `[2.6.2,2.7.0)`, the restore fails with error NU1107
+    or gives warning NU1608. A direct reference to `BouncyCastle.Cryptography` 2.7.0 turns the error into the
+    warning, which still fails the restore where warnings are errors. The other package then runs on a
+    version its author did not allow, so check the range it supports first.
 
 ### Removed
 

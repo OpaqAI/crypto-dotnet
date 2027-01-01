@@ -104,10 +104,22 @@ public class PostQuantumSeamTests
     }
 
     [Fact]
-    public void TheSharedInstances_CannotBeReplaced()
+    public void TheSharedInstances_CannotBeReplacedAndKeepNothing()
     {
         foreach (var front in new[] { typeof(MlKem1024), typeof(MlDsa87) })
-            front.GetFields(AllDeclared).Should().OnlyContain(field => field.IsInitOnly || field.IsLiteral, front.Name);
+        {
+            var fields = front.GetFields(AllDeclared).Where(field => !field.IsLiteral).ToList();
+            fields.Should().OnlyContain(field => field.IsInitOnly, front.Name);
+
+            // No field that could hold a key, a secret or a result from an earlier call.
+            fields.Select(field => field.FieldType).Should()
+                .BeEquivalentTo([typeof(DefaultRandomSource), front, typeof(IPostQuantumBackend)], front.Name);
+        }
+
+        typeof(BouncyCastlePostQuantumBackend).GetFields(AllDeclared).Should().BeEmpty();
+        typeof(PostQuantumBackendFault).GetFields(AllDeclared).Should().BeEmpty();
+        typeof(BouncyCastlePostQuantumBackend.SingleDraw).GetFields(AllDeclared)
+            .Should().OnlyContain(field => !field.IsStatic);
     }
 
     [Fact]
@@ -129,7 +141,7 @@ public class PostQuantumSeamTests
         Cleared(nameof(BouncyCastlePostQuantumBackend.ImportMlKemSeed), nameof(CryptographicOperations.ZeroMemory), copies: 1);
 
         // The ML-DSA seed is copied to a pinned array, so the garbage collector cannot leave an older copy behind.
-        Cleared(nameof(BouncyCastlePostQuantumBackend.ImportMlDsaSeed), nameof(CryptographicOperations.ZeroMemory), copies: 0);
+        Cleared(nameof(BouncyCastlePostQuantumBackend.ImportMlDsaSeed), nameof(CryptographicOperations.ZeroMemory), copies: 1);
         var import = RandomSourceWiringTests.Instructions(typeof(BouncyCastlePostQuantumBackend)
             .GetMethod(nameof(BouncyCastlePostQuantumBackend.ImportMlDsaSeed), AllDeclared)!).ToList();
         var allocation = import.FindIndex(instruction => instruction.Member is { Name: nameof(GC.AllocateArray) });
@@ -143,14 +155,71 @@ public class PostQuantumSeamTests
         {
             var method = typeof(BouncyCastlePostQuantumBackend).GetMethod(name, AllDeclared)!;
             var instructions = RandomSourceWiringTests.Instructions(method).ToList();
-            var cleanup = method.GetMethodBody()!.ExceptionHandlingClauses.Should().ContainSingle().Subject;
+            var cleanup = method.GetMethodBody()!.ExceptionHandlingClauses
+                .Should().ContainSingle(clause => clause.Flags == ExceptionHandlingClauseOptions.Finally).Subject;
 
-            cleanup.Flags.Should().Be(ExceptionHandlingClauseOptions.Finally);
             instructions.Should().Contain(instruction =>
                 instruction.Member != null && instruction.Member.Name == clearing
                 && instruction.Offset >= cleanup.HandlerOffset
                 && instruction.Offset < cleanup.HandlerOffset + cleanup.HandlerLength, name);
             instructions.Count(CopiesASpan).Should().Be(copies, name);
+        }
+    }
+
+    [Fact]
+    public void TheFronts_CopyNothingButThePublicKeyTheyCheck()
+    {
+        // A copy of a seed, a secret or the random bytes made here would be one that nobody clears.
+        new[] { typeof(MlKem1024), typeof(MlDsa87) }
+            .SelectMany(front => front.GetMethods(AllDeclared))
+            .SelectMany(method => RandomSourceWiringTests.Instructions(method).Where(CopiesASpan).Select(_ => method.Name))
+            .Should().Equal(nameof(MlKem1024.EncapsulateWithRandomness));
+    }
+
+    [Fact]
+    public void EveryResultMadeWithRandomness_IsCheckedForTheDraw()
+    {
+        // If BouncyCastle stopped drawing, anyone could compute the secrets made here. The one call to the
+        // check comes after the one call that makes the result, and no branch can skip it.
+        foreach (var (name, operation) in new[]
+                 {
+                     (nameof(BouncyCastlePostQuantumBackend.EncapsulateMlKem1024), "Encapsulate"),
+                     (nameof(BouncyCastlePostQuantumBackend.Sign), "GenerateSignature"),
+                 })
+        {
+            var method = typeof(BouncyCastlePostQuantumBackend).GetMethod(name, AllDeclared)!;
+            var instructions = RandomSourceWiringTests.Instructions(method).ToList();
+            var made = instructions.Should().ContainSingle(instruction =>
+                instruction.Member != null && instruction.Member.Name == operation, name).Subject;
+            var check = instructions.Should().ContainSingle(instruction => instruction.Member != null
+                && instruction.Member.Name == nameof(BouncyCastlePostQuantumBackend.SingleDraw.RequireHandedOut), name).Subject;
+
+            check.Offset.Should().BeGreaterThan(made.Offset, name);
+            instructions.Where(instruction => instruction.OpCode.FlowControl == FlowControl.Cond_Branch)
+                .Should().OnlyContain(instruction => instruction.Offset > check.Offset, name);
+        }
+    }
+
+    [Fact]
+    public void ASharedSecretTheBackendMade_IsClearedWhenTheOperationFails()
+    {
+        foreach (var name in new[]
+                 {
+                     nameof(BouncyCastlePostQuantumBackend.EncapsulateMlKem1024),
+                     nameof(BouncyCastlePostQuantumBackend.Decapsulate),
+                 })
+        {
+            var method = typeof(BouncyCastlePostQuantumBackend).GetMethod(name, AllDeclared)!;
+            var failure = method.GetMethodBody()!.ExceptionHandlingClauses
+                .Should().ContainSingle(clause => clause.Flags == ExceptionHandlingClauseOptions.Clause, name).Subject;
+
+            failure.CatchType.Should().Be<object>("it must run for every exception");
+            RandomSourceWiringTests.Instructions(method)
+                .Where(instruction => instruction.Offset >= failure.HandlerOffset
+                                      && instruction.Offset < failure.HandlerOffset + failure.HandlerLength)
+                .Should().Contain(instruction => instruction.Member != null
+                                                 && instruction.Member.Name == nameof(CryptographicOperations.ZeroMemory), name)
+                .And.Contain(instruction => instruction.OpCode == OpCodes.Rethrow, name);
         }
     }
 
@@ -165,8 +234,8 @@ public class PostQuantumSeamTests
     }
 
     private static bool CopiesASpan(RandomSourceWiringTests.Instruction instruction) =>
-        instruction.Member is MethodBase { Name: nameof(ReadOnlySpan<byte>.ToArray) } method
-        && method.DeclaringType == typeof(ReadOnlySpan<byte>);
+        instruction.Member is MethodBase { Name: "ToArray" or "CopyTo" or "TryCopyTo" } method
+        && (method.DeclaringType == typeof(ReadOnlySpan<byte>) || method.DeclaringType == typeof(Span<byte>));
 
     private static bool IsSeam(MethodBase method) =>
         Outermost(method.DeclaringType!) is var type

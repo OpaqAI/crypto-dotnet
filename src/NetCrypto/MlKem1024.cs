@@ -40,8 +40,9 @@ internal sealed class MlKem1024
 
     /// <summary>
     /// The FIPS 203 §7.2 check of an encapsulation key: 1568 bytes, and every coefficient below 3329.
-    /// <see cref="Encapsulate"/> makes the same check. A key that passes may still be one nobody can
-    /// decapsulate for.
+    /// <see cref="Encapsulate"/> makes the same check. It says nothing about who can decapsulate: for a key
+    /// that passes it may be nobody, or everybody. With 1568 zero bytes, which pass, the ciphertext alone
+    /// gives the shared secret.
     /// </summary>
     internal static bool IsValidPublicKey(ReadOnlySpan<byte> publicKey) =>
         publicKey.Length == EncapsulationKeySize && HasReducedCoefficients(publicKey);

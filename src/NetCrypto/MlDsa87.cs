@@ -108,6 +108,10 @@ internal sealed class MlDsa87
     /// Whether <paramref name="signature"/> is valid for the message, the context and the key. A
     /// signature of any other length than 4627 bytes is <c>false</c>, as FIPS 204 requires.
     /// </summary>
+    /// <remarks>
+    /// The answer is only as good as the key. FIPS 204 has no check of a public key beyond its length, and
+    /// for some, such as 2592 zero bytes, anyone can sign any message.
+    /// </remarks>
     /// <exception cref="ArgumentException"><paramref name="publicKey"/> is not 2592 bytes, or
     /// <paramref name="context"/> is longer than 255.</exception>
     /// <exception cref="CryptographicException">The backend failed, so there is no answer.</exception>

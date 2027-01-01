@@ -118,8 +118,8 @@ keeps 244,224 bytes of BouncyCastle.
 
 An independent agent attacked commit `1b4ee34` and ran its attacks. It could not break the cryptography or
 the input handling. The changes below, and the three that issue #72 asked for (the public-key check by
-itself, the parameter names, clearing a secret nobody receives), **came after that commit and have not had a
-second adversarial pass**. They are covered by the tests and the mutation runs above.
+itself, the parameter names, clearing a secret nobody receives), came after that commit. The second pass,
+further down, covers them.
 
 | Finding | Answer |
 |---|---|
@@ -131,7 +131,7 @@ second adversarial pass**. They are covered by the tests and the mutation runs a
 | L4. The missing-assembly test covered two of six operations | Covers all six |
 | L5. Three inaccurate statements in the timing review | Corrected |
 | L6. Windows support was out of date | Confirmed on Microsoft's pages and corrected. Issue #71 has the old statement. The decision does not change, because macOS has no support |
-| L7. The hidden compile assets were untested; a silent upgrade was undocumented | Test added, and both documents say it |
+| L7. The hidden compile assets were untested; a silent upgrade was undocumented | Test added. What the documents then said was too broad; the external review below corrected it |
 
 What it tried without success is listed in the pull request.
 
@@ -146,6 +146,85 @@ What it tried without success is listed in the pull request.
 Linux, which is now two legs. One test of #86 read the operating systems from the old matrix, and now reads
 them from the legs. The package with the new dependency passes #86's contents check. Nothing under `src/` or
 `tests/` changed in the merge. The pull request has the run on the merged revision.
+
+### External review at `aea051a` (2027-01-01)
+
+The reviewer asked to hold the merge, with three points. All three were right.
+
+| Point | Answer |
+|---|---|
+| 1. The adversarial pass covers `1b4ee34`, and `201e40e` changed product code after it | A second pass on the whole seam, recorded below |
+| 2. "NuGet moves them to 2.7.0 without a warning" is only true if the other package's range allows 2.7.0 | Corrected in the CHANGELOG and FR-24, after restoring sample consumers with SDK 10.0.405. PRD §8 limits "not breaking" to the public API. An older central version with transitive pinning gives NU1109, which is now mentioned too |
+| 3. `continue-on-error` on the RID step passed every test | The step's exact keys are pinned. The same gap existed for the samples and the API coverage check, and both are covered now |
+
+### Second adversarial pass
+
+A new independent agent attacked the whole seam at `55845bdbb3967322c810347d324f004aca8e818e`, on macOS arm64
+with SDK 10.0.405, and read this record only after its own attacks. It looked first at what `201e40e` changed
+and at the code of #155 beside it. **It could not break the cryptography, the input handling or the clearing
+of secrets.** It found one thing to harden in `src/`, one wrong statement and gaps in the tests:
+
+| Finding | Answer |
+|---|---|
+| A later BouncyCastle that never asked for the random bytes would go unnoticed: every encapsulation to one key would give the same shared secret, which anyone could compute, and signing would stop being hedged. Shown with a copy of 2.7.0 with the draw removed. 2.7.0 itself does draw. FR-24 rule 7 said such a release fails | Such a result is refused. With the changed copy, both operations now throw. Rule 7 corrected |
+| A range that excludes 2.7.0 often gives error NU1107, not NU1608: when NetCrypto comes through another library, or is listed second | Reproduced, and both documents corrected |
+| 8 of its 29 changes to `src/` passed the tests: the modulus check on the caller's memory, uncleared copies made by a front, the refused bytes in the message, a static list of secrets, a cancellation let through, the wrong order of two checks | Tests added. All 29 now fail, and so do six more on the new check |
+| The workflow tests missed a job-level `env` that filters out every test, a step that sets it, `needs`, another `ref` in the checkout, a narrower sample pattern, and a project missing from the solution | The job's keys, the steps and the checkout are pinned, the sample test uses the real names, and the solution must have every project. 39 changes all fail; the second look found more |
+| With an all-zero public key, anyone can compute the shared secret (ML-KEM) or sign (ML-DSA). FIPS 203 and 204 allow such keys, and OpenSSL does too | Said on `IsValidPublicKey` and `Verify`. No extra refusal: there are more weak keys than one check could name, and a caller has to know whose key it is. The documentation of the public API will say the same |
+
+What it tried without success:
+
+- **Modulus check:** every 3-byte group at three offsets against a direct comparison with 3329; 14 values at
+  each of the 1,024 positions and 20,000 random changes, also against OpenSSL 3.6.4; every length up to 5,000.
+- **Published vectors** that are not in the repository: 891 Wycheproof cases, and the CCTV sets for the
+  modulus, unlucky sampling and accumulated ML-DSA-87 signing.
+- **OpenSSL 3.6.4:** 10,000 ML-KEM and 3,000 ML-DSA cases. 84,418 hostile signatures and public
+  keys, with no second valid signature.
+- **Races** on the caller's memory: 60,000 calls, each result matching one of the two values, and 15,000
+  verifications without an exception.
+- **Hostile backend:** 64 combinations of result lengths, and 15 exception types on three operations.
+- **Random bytes and memory:** 200,000 concurrent draws, all different. One search of the process memory
+  for six secret values found only the copies that FR-24 rule 8 names.
+- **Deployment:** the assembly missing, trimmed and Native AOT builds.
+- **Beside #155:** no shared helper except the unchanged `RawKeyGuard`; 400 mixed parallel runs; 963 tests.
+
+It could not test an abort in the middle of a call, because the runtime itself failed, also without NetCrypto.
+It did not test Windows, Linux or x64, or the timing of signing.
+
+### Second look, at the fixes
+
+The same agent then attacked the fixes at `c5e4f367e8f1a546207e09c94153cf17b28c4675`, and repeated its vectors,
+OpenSSL comparison, modulus check, hostile signatures and backend faults on that build without a failure. It
+did find a case the fix had missed:
+
+| Finding | Answer |
+|---|---|
+| A generator that BouncyCastle disposed of without drawing counted as used, so the result was accepted. Shown with a changed copy; 2.7.0 does not do this | Handed out and disposed are separate states now, and only the first lets a result through |
+| If BouncyCastle failed after writing the shared secret, one copy stayed in memory. 2.7.0 writes it last | The secret is cleared on every failing path of encapsulation and decapsulation |
+| With transitive pinning and a direct reference, NuGet keeps an older version without a warning. The order rule for NU1107 was incomplete | Reproduced. The CHANGELOG and FR-24 give both |
+| `shell: "true {0}"` on a step, and a project left out of the Release build, passed the workflow tests | Both fail now. A change in a project file that makes fewer tests run is still not noticed, and FR-20 says so |
+| 10 of 15 new changes to `src/` passed the tests: a conditional check of the draw, a refused request that counts as a draw, copies made with `CopyTo`, secrets kept in two other types | Tests extended. All 45 source changes tried here now fail, and all 47 workflow changes |
+| Six statements in this record, the lesson and FR-24 rule 7 said more than was done | Corrected above and in both documents |
+
+### Third look, at the last change to `src/`: clean
+
+**The adversarial pass covers the final product code: `8693bdb8167bd45ea1d98231e75c5d0bdb766c4c`.** After that
+commit only documents changed. This round was limited to `git diff c5e4f36 8693bdb -- src`, and the same agent
+found no defect in it.
+
+- **Twelve changed copies of BouncyCastle.** Without a draw, with the generator disposed, with a second request,
+  or with a failure after the secret was written, the operation is refused. Two that draw and ignore the bytes
+  are accepted, as FR-24 rule 7 says.
+- **Memory after a late failure**, in four cases of 6 runs each: one copy of the secret outside the stack in
+  every run at `c5e4f36`, none at `8693bdb`.
+- **`SingleDraw`:** 13 sequences of calls. Only a real draw lets a result through.
+- **Exceptions:** the original keeps its type, message and stack trace.
+- **Results:** the vectors, the OpenSSL comparison, the modulus check, 84,426 hostile signatures and keys, and
+  the backend faults again gave no failure.
+- **The refused signature is not cleared.** It contains no secret.
+- **Four sentences in the PRD** were wrong or incomplete, and are corrected.
+
+Not tested: Windows, Linux and x64, and an abort in the middle of a call. CI runs the suite on all five RIDs.
 
 ### Not done
 

@@ -36,9 +36,10 @@ public interface IKeyGenerator
     /// <see cref="ArgumentException"/> with parameter name <c>publicKey</c> on invalid input.
     /// </summary>
     /// <remarks>
-    /// A valid key is not a trusted one: nothing here shows that anyone holds the private key. For some ML-DSA-87
-    /// keys, such as 2592 zero bytes, anyone can make a signature that verifies, and FIPS 204 accepts both the key and
-    /// the signature. Accept a key because of where it came from.
+    /// A valid key is not a trusted one: nothing here shows that anyone holds the private key. For some ML-KEM-1024
+    /// keys, such as 1568 zero bytes, anyone who sees a ciphertext can compute its secret, and FIPS 203 accepts the
+    /// key. For some ML-DSA-87 keys, such as 2592 zero bytes, anyone can make a signature that verifies, and FIPS 204
+    /// accepts both the key and the signature. Accept a key because of where it came from.
     /// </remarks>
     PublicKeyReference FromPublicKey(KeyType keyType, ReadOnlySpan<byte> publicKey);
 
