@@ -382,6 +382,8 @@ What a match means, and what it does not:
   the publishing job.
 - It is **not post-quantum**. SHA-512 covers the files, but the attestation itself is an ECDSA P-256 signature
   over a SHA-256 digest, with ECDSA certificates.
+- The steps have had an independent functional review, but no independent attack test: nobody outside the
+  project has tried to fool the current version with a package built for that.
 
 2.0.0 and earlier have no attestation. Their `SHA256SUMS.txt` is unsigned, and its package line is the hash
 before nuget.org signs the file, so it does not match a download from nuget.org.
