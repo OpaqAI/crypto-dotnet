@@ -11,26 +11,25 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install and check
+      - name: README's first three commands
         run: |
           python --version
-          python -m venv --clear .venv-ci
-          .venv-ci\Scripts\python -m pip install --require-hashes --only-binary :all: -r .github/requirements.txt
-          .venv-ci\Scripts\python .github/check-pinned-actions.py
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-      - name: Test
-        run: .venv-ci\Scripts\python -m unittest discover -s .github -p 'test_check_*.py'
+          python -I -m venv --clear .venv-ci
+          .venv-ci\Scripts\python -I -m pip install --require-hashes --only-binary :all: -r .github/requirements.txt
+          .venv-ci\Scripts\python -I .github/check-pinned-actions.py
+          exit $LASTEXITCODE
   macos:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: README commands
+      - name: README's commands
         run: |
           python3 --version
-          python3 -m venv --clear .venv-ci
-          .venv-ci/bin/python -m pip install --require-hashes --only-binary :all: -r .github/requirements.txt
-          .venv-ci/bin/python .github/check-pinned-actions.py
-          .venv-ci/bin/python -m unittest discover -s .github -p 'test_check_*.py'
+          python3 -I -m venv --clear .venv-ci
+          .venv-ci/bin/python -I -m pip install --require-hashes --only-binary :all: -r .github/requirements.txt
+          .venv-ci/bin/python -I .github/check-pinned-actions.py
+          .venv-ci/bin/python -I -m unittest discover -s .github -p 'test_check_*.py'
+          git status --porcelain
   wrong-hash:
     runs-on: ubuntu-latest
     steps:
@@ -39,6 +38,6 @@ jobs:
         run: |
           python3 -c 'import yaml; print("system copy:", yaml.__version__, yaml.__file__)'
           sed -i -E 's/(--hash=sha256:)[0-9a-f]{8}/\100000000/' .github/requirements.txt
-          python3 -m venv --clear .venv-ci
-          if .venv-ci/bin/python -m pip install --require-hashes --only-binary :all: -r .github/requirements.txt; then exit 1; fi
-          if .venv-ci/bin/python .github/check-pinned-actions.py; then exit 1; fi
+          python3 -I -m venv --clear .venv-ci
+          if .venv-ci/bin/python -I -m pip install --require-hashes --only-binary :all: -r .github/requirements.txt; then exit 1; fi
+          if .venv-ci/bin/python -I .github/check-pinned-actions.py; then exit 1; fi

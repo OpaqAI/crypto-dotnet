@@ -61,15 +61,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # A virtual environment does not see the runner image's own packages, so a requirement that is
-      # missing or does not match its hash fails here. README has the same commands for a local run.
+      # A virtual environment does not see the runner image's own packages, so this job fails if a
+      # requirement is missing or does not match its hash. `-I` makes Python ignore PYTHONPATH and the
+      # files beside the script. README has the same commands for a local run.
       - name: Install the hash-checked requirements
         run: |
-          python3 -m venv --clear .venv-ci
-          .venv-ci/bin/python -m pip install --require-hashes --only-binary :all: -r .github/requirements.txt
+          python3 -I -m venv --clear .venv-ci
+          .venv-ci/bin/python -I -m pip install --require-hashes --only-binary :all: -r .github/requirements.txt
 
       - name: Require actions pinned to a full commit SHA
-        run: .venv-ci/bin/python .github/check-pinned-actions.py
+        run: .venv-ci/bin/python -I .github/check-pinned-actions.py
 
       - name: Test the release and pinning checks
-        run: .venv-ci/bin/python -m unittest discover -s .github -p 'test_check_*.py'
+        run: .venv-ci/bin/python -I -m unittest discover -s .github -p 'test_check_*.py'

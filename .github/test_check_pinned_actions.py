@@ -183,16 +183,17 @@ class PinnedActionsTests(unittest.TestCase):
         self.assertEqual(set(job), {"name", "runs-on", "steps"})
         checkout, *steps = job["steps"]
         self.assertEqual(set(checkout), {"uses"})
+        self.assertRegex(checkout["uses"], "^actions/checkout@")
         for step in steps:
             self.assertEqual(set(step), {"name", "run"})
-        # The checks use only the hash-checked packages: every command runs in the environment that
-        # the first two lines build, and nothing else is installed into it.
+        # Every command runs in the environment that the first two lines build, and nothing installs
+        # into it without a hash.
         commands = "".join(step["run"].rstrip("\n") + "\n" for step in steps)
         self.assertEqual(commands, """\
-python3 -m venv --clear .venv-ci
-.venv-ci/bin/python -m pip install --require-hashes --only-binary :all: -r .github/requirements.txt
-.venv-ci/bin/python .github/check-pinned-actions.py
-.venv-ci/bin/python -m unittest discover -s .github -p 'test_check_*.py'
+python3 -I -m venv --clear .venv-ci
+.venv-ci/bin/python -I -m pip install --require-hashes --only-binary :all: -r .github/requirements.txt
+.venv-ci/bin/python -I .github/check-pinned-actions.py
+.venv-ci/bin/python -I -m unittest discover -s .github -p 'test_check_*.py'
 """)
         self.assertIn(f"```bash\n{commands}```", README.read_text(encoding="utf-8"))
 
