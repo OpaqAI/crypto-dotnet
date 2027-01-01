@@ -1901,7 +1901,8 @@ FR-20, which runs the vectors on each of the five RIDs.
 8. **Memory.** NetCrypto clears the seed copies and random bytes it makes, and a shared secret when the
    operation that made it fails. **BouncyCastle's own copies stay
    in memory, and it offers no way to clear them:** the expanded private key, its copies of an ML-KEM seed
-   and of the random bytes, and the secret polynomials and hashes computed on the way. They remain on the
+   and of the random bytes, and the secret polynomials and hashes computed on the way, among them the shared
+   secret. They remain on the
    heap until the garbage collector reuses the memory, and some remain on the stack until it is overwritten.
    An expanded private key is as good as the seed. Each decapsulation and signature expands the key again and leaves another
    copy. FR-18's guarantees do not extend to these.
@@ -1926,9 +1927,9 @@ version (tried with SDK 10.0.405):
 In the first three cases the consumer must move to 2.7.0 or later. In the second, NuGet does not say so, and
 NetCrypto was not reviewed or tested with an older version.
 
-In the last two, the consumer has to check the range the other package supports. NuGet takes the reference
-nearest to the application and, at equal depth, the one listed first. If that is the range that excludes 2.7.0,
-the result is NU1107; otherwise it is NU1608. A direct `PackageReference` to 2.7.0 turns NU1107 into NU1608; a
+In the last two, the consumer has to check the range the other package supports. If that range excludes 2.7.0,
+the reference nearest to the application decides and, at equal depth, the one listed first: the result is
+NU1107 if that is the excluding range, and NU1608 otherwise. A direct `PackageReference` to 2.7.0 turns NU1107 into NU1608; a
 central version alone does not. NU1608 is an error with `TreatWarningsAsErrors`, and it means that the other
 package runs on a version its author did not allow.
 
@@ -2159,7 +2160,7 @@ The check catches mistakes. It does not stop someone who also edits the check or
 Dependabot proposes updates to the pinned actions, and to PyYAML in `.github/requirements.txt`, as weekly pull requests (`.github/dependabot.yml`). It does not cover NuGet packages.
 
 **Acceptance criteria:**
-- [ ] All five legs green, each with the expected RID in its log. A unit test fails if the matrix loses a RID, if a step is added, removed, made conditional or allowed to fail, or if the solution's Release build leaves out a project. It does not notice a change in a project or in `Directory.Build.props` that makes fewer tests run.
+- [ ] All five legs green, each with the expected RID in its log. A unit test fails if the matrix loses a RID, if a step is added, removed, made conditional or allowed to fail, or if the solution's Release build leaves out a project. It does not notice a change in a project or in `Directory.Build.props` that makes fewer tests run, or one inside the script of the RID or samples step that has an effect only on GitHub Actions.
 - [ ] All ten `samples/` projects are built and executed in each leg; each exits 0 (FR-17).
 - [ ] The release-script unit tests run on every PR and push to `main`.
 - [ ] The action-pinning check runs on every PR and push to `main`, passes, and fails on a reference to a tag, a branch or a short SHA.
@@ -2297,8 +2298,9 @@ public key itself, so a custom provider that accepted more peer keys than `Defau
 longer receives them (FR-7b). ([#110](https://github.com/OpaqAI/crypto-dotnet/issues/110))
 
 FR-24 adds no public API and changes none. Its dependency can still make the restore of an application that
-already uses BouncyCastle fail (FR-24, "What a consumer gets"). Nothing public uses the backend until #70,
-so a 3.0.0 released before #70 would carry a dependency no consumer can reach.
+already uses BouncyCastle fail, or leave it on an older version without a warning (FR-24, "What a consumer
+gets"). Nothing public uses the backend until #70, so a 3.0.0 released before #70 would carry a dependency no
+consumer can reach.
 ([#71](https://github.com/OpaqAI/crypto-dotnet/issues/71))
 
 `2.0.0` is a major release, so its breaking changes need no exception. Those that still apply are:
