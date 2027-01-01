@@ -3,6 +3,7 @@ bin/
 obj/
 artifacts/
 *.user
+__pycache__/
 
 # OS noise
 .DS_Store
