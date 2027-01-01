@@ -69,10 +69,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking change.** `CapableInMemoryKeyStore.DeriveSharedSecretAsync` no longer reports a
   `CryptographicException` from the injected `ICryptoProvider` as a fault in the request. It now checks the
   peer public key itself, with the library's own code, before it calls the provider.
-  - That exception is now `KeyStoreException(Unavailable)` with the original inside. It was `ArgumentException` naming `request`, which told callers to discard a good peer key. If
-    you catch `ArgumentException` to detect a provider failure, catch `KeyStoreException` too. `Unavailable`
-    here is not a verdict on the peer key, and it can be permanent: retry a bounded number of times, then
-    look at the provider and the stored key.
+  - That exception is now `KeyStoreException(Unavailable)` with the original inside. It was
+    `ArgumentException` naming `request`, which told callers to discard a good peer key. If you catch
+    `ArgumentException` to detect a provider failure, catch `KeyStoreException` too. `Unavailable` here is
+    not a verdict on the peer key, and it can be permanent: retry a bounded number of times, then look at
+    the provider and the stored key.
   - An unusable peer key is still `ArgumentException` naming `request`: one with the wrong length or prefix,
     a NIST point that is out of range, off the curve or at infinity, or a low-order X25519 point.
   - The store refuses exactly the peer keys `DefaultCryptoProvider` refuses, whatever provider is injected. A

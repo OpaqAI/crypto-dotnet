@@ -734,7 +734,7 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
     }
 
     /// <inheritdoc />
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled before the store read the key, including while the call waited for the store's lock; or the provider threw it after <paramref name="ct"/> was cancelled. An invalid request, a store or backend disposed before the store read the key, including while the call waited for the lock, reports its own fault first. An unusable peer public key does not: it is checked only once the key has been read.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled before the store read the key, including while the call waited for the store's lock; or the provider threw it after <paramref name="ct"/> was cancelled. An invalid request, a store or backend disposed before the store read the key, including while the call waited for the lock, reports its own fault first. An unusable peer public key within the size bound does not: it is checked only once the key has been read.</exception>
     public Task<byte[]> DeriveSharedSecretAsync(KeyAgreementRequest request, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);

@@ -81,7 +81,7 @@ public class PeerKeyRejectionTests
 
             actual.Should().BeOfType<ArgumentException>($"DefaultCryptoProvider refuses {keyType} peer '{name}'")
                 .Which.ParamName.Should().Be("request");
-            actual?.InnerException?.GetType().Should().Be(expected.GetType(), $"{keyType} peer '{name}'");
+            actual?.InnerException.Should().BeOfType(expected.GetType(), $"{keyType} peer '{name}' keeps its reason");
             (actual?.InnerException as ArgumentException)?.ParamName.Should().Be("publicKey", $"{keyType} peer '{name}'");
             providerCalls.Should().Be(0, $"{keyType} peer '{name}' is refused before the provider");
         }
@@ -200,7 +200,7 @@ public class PeerKeyRejectionTests
     [MemberData(nameof(AgreementAlgorithms))]
     public async Task ARefusedPeerKey_IsTheRequestsFault_HoweverTheProviderWouldAnswer(KeyType keyType, string id)
     {
-        // A provider that accepts anything, and one that fails on everything: neither is asked.
+        // Two providers that fail in different ways: neither is asked.
         var unusable = keyType == KeyType.X25519 ? new byte[32] : OffCurve(keyType);
         foreach (var crypto in new[]
                  {
@@ -274,30 +274,26 @@ public class PeerKeyRejectionTests
         }
     }
 
-    [Fact]
-    public async Task TheRefusalMessage_DoesNotDependOnTheRefusedKey()
+    [Theory]
+    [MemberData(nameof(AgreementAlgorithms))]
+    public async Task TheStoresRefusalMessage_IsTheSameForEveryRefusedKey(KeyType keyType, string id)
     {
-        // The peer key often comes from another party. Equal messages for keys that differ in every
-        // byte and in length rule out any echo of one (NFR-3, lesson L61).
+        // The peer key often comes from another party, so the message must not repeat it (NFR-3). One
+        // message for every refused key shows that (lesson L61).
         using var store = CapableStoreTestSupport.NewStore();
-        var (alias, instanceId) = await store.SeedAsync("k", KeyType.P256);
-        byte[][] refused =
-        [
-            [0x04, .. Enumerable.Repeat((byte)0x11, 64)],
-            [0x04, .. Enumerable.Repeat((byte)0x77, 64)],
-            Enumerable.Repeat((byte)0x5A, 33).ToArray(),
-            Enumerable.Repeat((byte)0x41, 200).ToArray(),
-            [],
-        ];
+        var (alias, instanceId) = await store.SeedAsync("k", keyType);
+        var refused = (keyType == KeyType.X25519 ? X25519PeerKeys() : NistPeerKeys(keyType))
+            .Where(input => input.Is is Is.NotUsable or Is.WrongShape);
 
         var messages = new List<string>();
-        foreach (var peer in refused)
+        foreach (var (_, _, peer) in refused)
         {
             var thrown = await Record(() => store.DeriveSharedSecretAsync(
-                new KeyAgreementRequest(alias, instanceId, KeyStoreAlgorithms.EcdhP256, peer)));
+                new KeyAgreementRequest(alias, instanceId, new KeyStoreAlgorithmId(id), peer)));
             messages.Add(thrown.Should().BeOfType<ArgumentException>().Which.Message);
         }
 
+        messages.Should().HaveCountGreaterThan(20);
         messages.Distinct().Should().ContainSingle();
     }
 
@@ -354,7 +350,7 @@ public class PeerKeyRejectionTests
 
     [Theory]
     [MemberData(nameof(EarlierFaults))]
-    public async Task AnUnusablePeerKey_IsReportedLast(EarlierFault fault)
+    public async Task AnUnusablePeerKey_IsReportedAfterEveryFaultInTheCall(EarlierFault fault)
     {
         // Every call carries an unusable peer key as well, so reporting it first would be visible.
         var checks = 0;
@@ -416,7 +412,7 @@ public class PeerKeyRejectionTests
                 throw new ArgumentOutOfRangeException(nameof(fault), fault, "No expectation for this fault.");
         }
 
-        checks.Should().Be(0, "the peer key is checked only once nothing else is wrong with the call");
+        checks.Should().Be(0, "the peer key is checked only once the rest of the call has passed");
         crypto.AgreeCalls.Should().Be(0);
     }
 

@@ -143,10 +143,11 @@ public interface ICryptoProvider
     /// before using the output as keying material. See RFC 7518 §4.6 for the JOSE ECDH-ES binding.
     /// <para>
     /// For implementers: <see cref="CapableInMemoryKeyStore"/> checks the peer key itself before it
-    /// calls this method, so it reports a <see cref="CryptographicException"/> from here as
-    /// <see cref="KeyStoreError.Unavailable"/>, a failure of the provider. A provider that cannot use
-    /// the peer key throws <see cref="ArgumentException"/> naming <paramref name="publicKey"/>, which
-    /// the store reports as a fault in the request.
+    /// calls this method, so it never passes an invalid point, and it reports a
+    /// <see cref="CryptographicException"/> from here as <see cref="KeyStoreError.Unavailable"/>, a
+    /// failure of the provider. A provider that cannot use a valid peer key, because it does not support
+    /// the encoding for example, throws <see cref="ArgumentException"/> naming
+    /// <paramref name="publicKey"/>, which the store reports as a fault in the request.
     /// </para>
     /// </remarks>
     byte[] DeriveSharedSecret(KeyType keyType, ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> publicKey);

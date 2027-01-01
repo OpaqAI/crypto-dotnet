@@ -417,7 +417,8 @@ public interface ICapableKeyStore : IKeyStoreCapabilityProvider
     /// exceeds the advertised <see cref="KeyStoreCapability.MaxInputBytes"/>, or the peer public
     /// key is not usable with the requested algorithm: it has the wrong length or prefix; on a NIST
     /// curve, it is out of range, off the curve or the point at infinity; on X25519, it is a
-    /// low-order point. The same request will be refused again, so do not retry it.
+    /// low-order point. A backend may refuse a key for reasons of its own, such as an encoding it does
+    /// not support. The same request will be refused again, so do not retry it.
     /// </exception>
     /// <exception cref="KeyNotFoundException">
     /// The alias holds no key in this namespace, or holds a different key instance.

@@ -620,12 +620,13 @@ P-521 the check reads the SEC1 point and validates it; the curves have cofactor 
 curve is usable with every valid private key. On X25519 it runs the library's own agreement with a
 fixed public scalar: RFC 7748 clamps every scalar to 8m with 0 < m < 2^252, below the large prime
 order on the curve and on its twist, so whether the result is zero depends on the peer key alone. The
-verdict is taken on the store's own copy of the bytes and is final before the provider receives
-them. A provider `CryptographicException` after that is `Unavailable` with the original as
-`InnerException` and a null `RetryAfter`, and so is a failure of the check itself. The check runs once
-the key has been read and its type matched to the algorithm, before the private key is copied for the
-provider. So an invalid request, a disposal, a cancellation, a missing key and a key of another type
-are each reported ahead of an unusable peer key, and a stored private key of the wrong length after it.
+store checks its own copy of the bytes before the provider receives them, so nothing the provider
+writes to them affects the check. A provider `CryptographicException` after that is `Unavailable` with
+the original as `InnerException` and a null `RetryAfter`, and so is a failure of the check itself. The
+check runs once the key has been read and its type matched to the algorithm, before the private key is
+copied for the provider. So an invalid request, a disposal, a cancellation, a missing key and a key of
+another type are each reported ahead of an unusable peer key, and a stored private key of the wrong
+length after it.
 
 **Generator output in the reference store (issue #39, 2.0.0).** The request-based
 `GenerateAsync(KeyGenerateRequest)` and `ImportAsync(KeyImportRequest)` never keep the instance
@@ -1045,15 +1046,18 @@ composition. A paged `ListKeysAsync` is out of scope and tracked separately.
     exactly the peer keys `DefaultCryptoProvider.DeriveSharedSecret` accepts. The comparison uses a
     provider that never reads the peer key, so the verdict is the store's. Each refusal of a key within
     the size bound is `ArgumentException(request)` with the default provider's exception type inside, and
-    the provider is not called. The message does not depend on the refused key. Every input except the pseudo-random ones also states the expected verdict. The inputs
-    cover compressed and uncompressed points, X = 0, coordinates at and above p, off-curve points, the
+    the provider is not called. Its message is the same for every key refused under one algorithm.
+    Every input except the pseudo-random ones also states the expected verdict. The inputs cover
+    compressed and uncompressed points, X = 0, coordinates at and above p, off-curve points, the
     identity, hybrid and unknown prefixes, lengths one byte off, and points of the other curves.
   - All 14 encodings of a low-order X25519 point (five values, two of them also as u + p, each with
     and without bit 255) are refused. The verdict on each X25519 input is the same for every private
     key tried, unclamped edge values included.
   - With a usable peer key, a provider's `CryptographicException`, or any subclass of it, is `Unavailable`
     on every agreement algorithm, with the same exception inside and a null `RetryAfter`. A failure of the
-    store's own check is `Unavailable` in the same way, whatever its type, and the provider is not called.
+    store's own check is `Unavailable` in the same way, for any exception other than the two it refuses a
+    key with (`CryptographicException`, and `ArgumentException` naming `publicKey`), and the provider is
+    not called.
   - A provider that overwrites the peer key it was handed and then throws `CryptographicException` gets
     `Unavailable`, and the caller's array is unchanged. The store reads the request's peer key once.
   - With an unusable peer key in every call, an invalid alias or instance id, an oversize peer key, a
