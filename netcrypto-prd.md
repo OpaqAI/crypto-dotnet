@@ -2011,7 +2011,7 @@ Run `dotnet pack`; publish the `.nupkg`, the `.snupkg` and `SHA512SUMS.txt` as r
 - [ ] A changed, missing, extra or renamed file in the artifact fails `smoke` and `publish` before they use it.
 - [ ] `SHA512SUMS.txt` has the SHA-512 of both packages and the NuGet `contentHash`. Its attestation verifies with the README's command, which names the workflow and the tag.
 - [ ] The README's program prints the content hash of the package `build.yml` packed. A package name or version that does not exist, or another hash, fails the build.
-- [ ] `publish` creates the GitHub release only if nuget.org took the package, or already has one with the same content hash. A retry after any partial failure completes the release.
+- [ ] `publish` creates the GitHub release only if nuget.org took the package, or already has one with the same content hash. "Re-run failed jobs" completes a release whose package went up before the symbols failed, the GitHub release failed, or the client lost the answer. This holds for prerelease versions too.
 - [ ] The `attest` job has only `id-token: write` and `attestations: write`, and no environment. `publish` needs it.
 - [ ] Repo after release contains no new binaries (`git status` clean).
 

@@ -266,7 +266,8 @@ class HandOffTests(unittest.TestCase):
         nuget = "--source https://api.nuget.org/v3/index.json"
         package = f"nuget push artifacts/{self.NUPKG} {nuget} --api-key EXPRESSION --no-symbols"
         symbols = f"nuget push artifacts/{self.SNUPKG} {nuget} --api-key EXPRESSION --skip-duplicate"
-        download = f"package download NetCrypto@3.0.0 {nuget}"
+        # Without --prerelease, `dotnet` does not find an exact version such as 3.0.0-rc.1.
+        download = f"package download NetCrypto@3.0.0 --prerelease {nuget}"
         release = "gh release create"
         same = f'{{"contentHash": "{self.CONTENT_HASH}"}}'
         other = f'{{"contentHash": "{base64.b64encode(hashlib.sha512(b"other").digest()).decode()}"}}'

@@ -228,16 +228,17 @@ jobs:
             dotnet nuget push "artifacts/NetCrypto.${version}.$1" --source "${source}" \
               --api-key "${{ steps.nuget-login.outputs.NUGET_API_KEY }}" "$2"
           }
-          stop() { echo "::error::$1 No GitHub release was created."; exit 1; }
+          stop() { echo "::error::$1 This run did not create a GitHub release."; exit 1; }
 
           if ! push nupkg --no-symbols; then
             packages=$(mktemp -d)
             content_hash=$(
-              dotnet package download "NetCrypto@${version}" --source "${source}" --output "${packages}" >&2 &&
+              dotnet package download "NetCrypto@${version}" --prerelease --source "${source}" \
+                --output "${packages}" >&2 &&
                 jq -er .contentHash "${packages}"/netcrypto/*/.nupkg.metadata
             ) || stop "The push failed, and NetCrypto ${version} could not be read from nuget.org. If the push error above is a 409 conflict or a lost connection, nuget.org may still be processing the package: wait, then choose Re-run failed jobs. Otherwise fix that error first."
             grep -Fx "# NuGet contentHash of NetCrypto ${version}: ${content_hash}" artifacts/SHA512SUMS.txt ||
-              stop "nuget.org already has a different NetCrypto ${version}, with content hash ${content_hash}. Running this again cannot help: release a new version."
+              stop "nuget.org already has a different NetCrypto ${version}, with content hash ${content_hash}. Running this again cannot help. If that version has no GitHub release, release a new version."
           fi
           push snupkg --skip-duplicate
 
