@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using FluentAssertions;
 using Microsoft.IdentityModel.Tokens;
 using NetCid;
@@ -255,10 +257,59 @@ public class RemovedPairingSchemesTests
         Multikey.TryDecode(encoded[0], out _, out _).Should().BeFalse();
     }
 
-    // ------------------------------------------------------------------ the key store
+    // What the published 2.0.0 package writes, with System.Text.Json's defaults, for a request to
+    // generate a G1 key.
+    private const string G1GenerateRequestFrom2x = """{"OperationId":{"Value":"test"},"Alias":"test","KeyType":5}""";
 
     [Theory]
-    [InlineData(5)] // was SignDigest, which is 4 now
+    [InlineData(false)]
+    [InlineData(true)] // the default string converter writes names and still accepts numbers
+    public async Task AG1GenerateRequestFrom2x_ReadWithALenientReader_CreatesAP521Key(bool stringConverter)
+    {
+        // A generate request holds no key, so there is no length to refuse: the one place where the
+        // number 5 turns into a working key of another type. The changelog warns about it. If this
+        // test starts to fail, that warning has to change too.
+        var options = new JsonSerializerOptions();
+        if (stringConverter)
+            options.Converters.Add(new JsonStringEnumConverter());
+
+        var request = JsonSerializer.Deserialize<KeyGenerateRequest>(G1GenerateRequestFrom2x, options)!;
+
+        request.KeyType.Should().Be(KeyType.P521);
+        using var store = CapableStoreTestSupport.NewStore();
+        (await store.GenerateAsync(request)).Info.KeyType.Should().Be(KeyType.P521);
+    }
+
+    [Fact]
+    public void AG1GenerateRequestFrom2x_IsRefusedByTheReaderTheChangelogRecommends()
+    {
+        var options = new JsonSerializerOptions { Converters = { new JsonStringEnumConverter(allowIntegerValues: false) } };
+
+        FluentActions.Invoking(() => JsonSerializer.Deserialize<KeyGenerateRequest>(G1GenerateRequestFrom2x, options))
+            .Should().ThrowExactly<JsonException>().Which.Path.Should().Be("$.KeyType");
+
+        // The same reader takes a request that names its key type, so it is usable after migration.
+        var named = JsonSerializer.Serialize(
+            new KeyGenerateRequest(new KeyOperationId("test"), "test", KeyType.P521), options);
+        named.Should().Contain("\"KeyType\":\"P521\"");
+        JsonSerializer.Deserialize<KeyGenerateRequest>(named, options)!.KeyType.Should().Be(KeyType.P521);
+    }
+
+    // ------------------------------------------------------------------ the key store
+
+    [Fact]
+    public void ASignDigestCapabilityFrom2x_KeepsItsMeaning()
+    {
+        // What the published 2.0.0 package writes. secp256k1 users never touched the removed
+        // operations, so their stored capabilities must still load.
+        const string from2x = """{"KeyType":4,"Operation":5,"Algorithm":null,"MaxInputBytes":32}""";
+
+        JsonSerializer.Deserialize<KeyStoreCapability>(from2x).Should().Be(
+            new KeyStoreCapability(KeyType.Secp256k1, KeyStoreOperation.SignDigest, null, 32));
+    }
+
+    [Theory]
+    [InlineData(4)] // was the plain multi-message signing operation
     [InlineData(6)] // was the blind-signing operation
     [InlineData(7)] // was the pseudonym-signing operation
     public void ARetiredOperationNumber_GetsTheErrorOfAnyUndefinedOperation(int number)

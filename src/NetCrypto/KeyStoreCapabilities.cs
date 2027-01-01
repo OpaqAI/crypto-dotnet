@@ -27,7 +27,9 @@ public enum KeyStoreOperation
     /// the encoding is <see cref="RecoverableSignature"/>'s. See
     /// <see cref="ICapableKeyStore.SignDigestAsync(KeySignDigestRequest, CancellationToken)"/>.
     /// </summary>
-    SignDigest,
+    // Explicit, so a capability serialized by 2.x keeps its meaning. 4, 6 and 7 belonged to
+    // operations removed in 3.0.0 (#151). Do not reuse them: a new operation starts at 8.
+    SignDigest = 5,
 }
 
 /// <summary>
