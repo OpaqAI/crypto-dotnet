@@ -7,7 +7,8 @@ using FluentAssertions;
 namespace NetCrypto.Tests.Crypto;
 
 /// <summary>
-/// FR-26 — the Wycheproof verification vectors for ML-DSA-87, run through the public provider.
+/// FR-26 — the Wycheproof verification vectors for ML-DSA-87. All 241 run through the public provider. None
+/// reaches a key store, which only signs.
 /// Vectors/wycheproof-ml-dsa-87-verify.md records the source.
 /// </summary>
 public class WycheproofMlDsa87Tests

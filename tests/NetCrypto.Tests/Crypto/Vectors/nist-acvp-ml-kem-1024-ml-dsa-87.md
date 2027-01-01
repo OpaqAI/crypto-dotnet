@@ -53,6 +53,11 @@ The decapsulation and signing cases carry the expanded private key and no seed. 
 seeds, so the tests import those keys with BouncyCastle and then call the same code production calls. The
 decapsulation-key check (group 11) likewise covers BouncyCastle's import, which production does not use.
 
+Three groups also run through the public API: both key-generation groups, and the encapsulation-key check
+(group 12). The others run only below it: the public API takes no expanded private key and no random bytes from
+the caller, and its context is always empty, as in only one of the 15 verification cases. No case reaches a key
+store.
+
 ## License
 
 NIST-developed software is provided by NIST as a public service. You may use, copy, and distribute copies of the software in any medium, provided that you keep intact this entire notice. You may improve, modify, and create derivative works of the software or any portion of the software, and you may copy and distribute such modifications or works. Modified works should carry a notice stating that you changed the software and should note the date and nature of any such change. Please explicitly acknowledge the National Institute of Standards and Technology as the source of the software.

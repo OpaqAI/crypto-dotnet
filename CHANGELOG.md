@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     key of the wrong length. If the post-quantum backend fails, it throws `CryptographicException` and never returns
     `false`.
   - The JWK has `kty` `AKP`, `alg` `ML-DSA-87` and `pub` (RFC 9964), and the private JWK adds the seed as `priv`.
+    `priv` is a string, which nobody can clear from memory, as `d` is for the other key types.
     `ToPrivateJwk` refuses a pair whose public key does not belong to its private key.
   - `MultibasePublicKey` of these keys is base64url and starts with `u`, as did:key requires for them.
 - **ML-KEM-1024 key encapsulation (FIPS 203), for post-quantum key exchange.** (#72)

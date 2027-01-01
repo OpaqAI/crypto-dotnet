@@ -22,10 +22,10 @@ Console.WriteLine("=== 1. KeyType — generate one key per supported type ===");
 
 foreach (var keyType in Enum.GetValues<KeyType>())
 {
-    var pair = keyGenerator.Generate(keyType);
+    using var pair = keyGenerator.Generate(keyType); // `using` clears the private key
     var codec = keyType.GetMulticodec();
 
-    Console.WriteLine($"  {keyType,-10} pub {pair.PublicKey.Length,4} B  priv {pair.PrivateKey.Length,2} B  " +
+    Console.WriteLine($"  {keyType,-10} pub {pair.PublicKey.Length,4} B  priv {pair.WithPrivateKey(key => key.Length),2} B  " +
                       $"multicodec 0x{codec:X4}  {pair.MultibasePublicKey[..14]}...");
 
     // The codec mapping must round-trip, otherwise encoded keys could not be decoded back.

@@ -2151,6 +2151,7 @@ signing API, with no interface of its own. Other parameter sets, HashML-DSA and 
 - [ ] All 241 cases of Wycheproof's ML-DSA-87 verification file (commit, hash and license in the fixture's record) run
   through the provider. The 234 without a context get the published answer, where a refusal is an exception for the
   four with a key of the wrong length (rule 4). The seven with a context are refused, the two valid ones included.
+  No case reaches a key store: a store only signs, and the file has no private keys.
 - [ ] The reference store signs messages of 0 bytes, 1 byte and 1 MiB, its bound.
 - [ ] A provider's or store's result that is `null`, of 0, 4626 or 4628 bytes, or that does not verify, is `Unavailable`
   from the reference store and `CryptographicException` from `KeyInstanceSigner`.

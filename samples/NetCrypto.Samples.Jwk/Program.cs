@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Microsoft.IdentityModel.Tokens;
 using NetCrypto;
 
@@ -51,7 +52,10 @@ Check(!string.IsNullOrEmpty(p256PublicJwk.X) && !string.IsNullOrEmpty(p256Public
 // -------------------------------------------------------
 // Only for export to a place you trust with the private key
 // (a vault, a sealed config). The single difference from the
-// public form is the added 'd' member.
+// public form is the added 'd' member. 'd' is a string, and nobody
+// can clear a string: the secret stays in memory until the runtime
+// reuses that memory. So make a private JWK only when you must, and
+// never log one. Section 7 has the same problem with 'priv'.
 Console.WriteLine("=== 3. Private JWK — the 'd' member ===");
 
 var edPrivateJwk = JwkConverter.ToPrivateJwk(ed);
@@ -117,7 +121,7 @@ yBytes[0] ^= 0x01; // flip one bit: still 32 bytes, but no longer a point on P-2
 var offCurve = new JsonWebKey { Kty = p256PublicJwk.Kty, Crv = p256PublicJwk.Crv, X = p256PublicJwk.X, Y = Base64Url.Encode(yBytes) };
 var invalidCurve = Refusal(() => JwkConverter.ExtractPublicKey(offCurve));
 Console.WriteLine($"  flipped 'y' bit: {Describe(invalidCurve)}");
-Check(invalidCurve is System.Security.Cryptography.CryptographicException,
+Check(invalidCurve is CryptographicException,
     "off-curve point -> CryptographicException");
 
 // A curve the converter does not support is ArgumentException
@@ -144,7 +148,7 @@ Check(unsupported is ArgumentException { ParamName: "jwk" } && unsupported.GetTy
 // 'pub' and 'priv' instead of 'x' and 'd'. There is no 'crv'.
 Console.WriteLine("=== 7. ML-DSA-87: kty AKP, alg, pub and priv ===");
 
-var mlDsa = keyGen.Generate(KeyType.MlDsa87);
+using var mlDsa = keyGen.Generate(KeyType.MlDsa87);
 var mlDsaPublicJwk = mlDsa.ToPublicJwk();
 Console.WriteLine($"  public:  kty={mlDsaPublicJwk.Kty}, alg={mlDsaPublicJwk.Alg}, pub={mlDsaPublicJwk.Pub[..12]}... ({mlDsaPublicJwk.Pub.Length} characters)");
 Check(mlDsaPublicJwk.Kty == "AKP" && mlDsaPublicJwk.Alg == "ML-DSA-87" && mlDsaPublicJwk.Priv == null, "ML-DSA-87 maps to AKP/ML-DSA-87, without 'priv'");
@@ -157,8 +161,17 @@ Check(mlDsaType == KeyType.MlDsa87 && mlDsaBytes.AsSpan().SequenceEqual(mlDsa.Pu
 // take the public key from 'pub' and the private key from 'priv'
 // without checking that they belong together (RFC 9964 §7.4).
 var mlDsaPrivateJwk = mlDsa.ToPrivateJwk();
-var mlDsaImported = keyGen.FromPrivateKey(KeyType.MlDsa87, Base64Url.Decode(mlDsaPrivateJwk.Priv));
-Check(mlDsaPrivateJwk.D == null && mlDsaImported.PublicKey.AsSpan().SequenceEqual(mlDsaBytes), "the seed in 'priv' gives the key in 'pub'");
+byte[] seed = Base64Url.Decode(mlDsaPrivateJwk.Priv);
+try
+{
+    using var mlDsaImported = keyGen.FromPrivateKey(KeyType.MlDsa87, seed);
+    Check(mlDsaPrivateJwk.D == null && mlDsaImported.PublicKey.AsSpan().SequenceEqual(mlDsaBytes), "the seed in 'priv' gives the key in 'pub'");
+}
+finally
+{
+    // The key pair has its own copy, so clear the decoded bytes. The string in 'priv' stays.
+    CryptographicOperations.ZeroMemory(seed);
+}
 
 // Another 'alg' is refused. ML-KEM-1024 keys have no JWK form here yet:
 // that registration is still a draft.

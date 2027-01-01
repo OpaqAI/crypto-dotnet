@@ -399,8 +399,9 @@ This aligned secp256k1 with the NIST curves' long-standing behavior rather than 
 one. `Secp256k1Recoverable` is likewise high-S tolerant and documents that recovery hands the
 canonicality decision to the caller.
 
-**ML-DSA-87 signatures are not unique either.** Each one includes fresh random bytes, so the signer can make any
-number of valid signatures of one message. FIPS 204 designed it so that nobody else can. The advice is the same:
+**ML-DSA-87 signatures are not unique either.** `DefaultCryptoProvider` puts fresh random bytes into each one, and
+whoever holds the private key can make any number of valid signatures of one message. FIPS 204 designed it so that nobody
+else can. The advice is the same:
 bind replay protection to the message.
 
 **Compare decoded values, not spellings.** Deny lists, key pinning, replay caches, deduplication and
