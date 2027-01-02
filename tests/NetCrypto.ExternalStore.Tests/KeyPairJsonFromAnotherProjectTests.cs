@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using System.Text.RegularExpressions;
 using FluentAssertions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -152,21 +153,67 @@ namespace NetCrypto.ExternalStore.Tests
                     WrittenBefore3[0].Replace("\"KeyType\":0", $"\"KeyType\":{JsonSerializer.Serialize(number)}")))
                 .Should().ThrowExactly<NotSupportedException>();
 
-        [Fact]
-        public void TheChangelogProgram_RefusesAPublicKeyThatDoesNotBelongToThePrivateKey()
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        [InlineData(4)]
+        [InlineData(7)]
+        public void TheChangelogProgram_RefusesAnotherPublicKey(int number)
         {
-            // P-256 and secp256k1 keys have the same lengths, so only the public key shows a wrong number.
-            Refused(WrittenBefore3[2].Replace("\"KeyType\":2", "\"KeyType\":4"));
+            using var stored = ReadAsTheChangelogSays(WrittenBefore3[number]);
+            using var other = Generator.Generate(stored.KeyType);
+            Refused(other.PublicKey);
 
-            // The same X with the other Y: only the first byte differs.
-            using var stored = ReadAsTheChangelogSays(WrittenBefore3[2]);
-            var otherY = stored.PublicKey;
-            otherY[0] ^= 1;
-            Refused(WithPublicKey(2, otherY));
+            // Only one bit differs. In the first byte of an EC key it says which of two Y values belongs to X.
+            foreach (var index in new[] { 0, stored.PublicKey.Length / 2, stored.PublicKey.Length - 1 })
+            {
+                var changed = stored.PublicKey;
+                changed[index] ^= 1;
+                Refused(changed);
+            }
 
-            static void Refused(string json) =>
-                FluentActions.Invoking(() => ReadAsTheChangelogSays(json)).Should().ThrowExactly<InvalidOperationException>()
-                    .Which.Message.Should().Be("The stored public key does not belong to the stored private key.");
+            void Refused(byte[] publicKey) =>
+                FluentActions.Invoking(() => ReadAsTheChangelogSays(WithPublicKey(number, publicKey)))
+                    .Should().ThrowExactly<InvalidOperationException>()
+                    .Which.Message.Should().Be("The stored public key does not match the private key, or has another form.");
+        }
+
+        [Fact]
+        public void TheChangelogProgram_RefusesAWrongNumber_WhenTheKeyLengthsAreTheSame()
+        {
+            // P-256 and secp256k1 keys have the same lengths, so only the public key shows that the number is wrong.
+            FluentActions.Invoking(() => ReadAsTheChangelogSays(WrittenBefore3[2].Replace("\"KeyType\":2", "\"KeyType\":4")))
+                .Should().ThrowExactly<InvalidOperationException>();
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(4)]
+        [InlineData(7)]
+        public void TheChangelogProgram_RefusesAPrivateKeyOfAnotherLength_WithoutRepeatingIt(int number)
+        {
+            var json = JsonNode.Parse(WrittenBefore3[number])!;
+            byte[] tooLong = [.. Convert.FromBase64String((string)json["PrivateKey"]!), 0xA5];
+            json["PrivateKey"] = Convert.ToBase64String(tooLong);
+
+            var error = FluentActions.Invoking(() => ReadAsTheChangelogSays(json.ToJsonString()))
+                .Should().ThrowExactly<ArgumentException>().WithParameterName("privateKey").Which;
+
+            error.ToString().Should().NotContain(Convert.ToBase64String(tooLong))
+                .And.NotContainEquivalentOf(Convert.ToHexString(tooLong));
+        }
+
+        [Fact]
+        public void TheChangelogProgram_ClearsItsCopiesOfThePrivateKey()
+        {
+            // Nothing outside the program can see these, so the test reads its text.
+            var source = TheChangelogProgram().ReplaceLineEndings(" ");
+
+            source.Should().Contain("using var document = JsonDocument.Parse(json);"); // clears its buffer when disposed
+            Regex.IsMatch(source, @"finally\s*\{\s*CryptographicOperations\.ZeroMemory\(privateKey\);").Should().BeTrue();
+            Regex.IsMatch(source, @"keyPair\.Dispose\(\);\s*throw new InvalidOperationException").Should().BeTrue();
         }
 
         private static string WithPublicKey(int number, byte[] publicKey)
@@ -176,18 +223,21 @@ namespace NetCrypto.ExternalStore.Tests
             return json.ToJsonString();
         }
 
+        private static string TheChangelogProgram() =>
+            File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "CHANGELOG.md")).ReplaceLineEndings("\n")
+                .Split("```csharp\n").Skip(1).Select(rest => rest.Split("```")[0])
+                .Single(block => block.Contains("class StoredKeyPair"));
+
         private static Func<string, KeyPair> CompileTheChangelogProgram()
         {
-            var changelog = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "CHANGELOG.md")).ReplaceLineEndings("\n");
-            var source = changelog.Split("```csharp\n").Skip(1).Select(rest => rest.Split("```")[0])
-                .Single(block => block.Contains("class StoredKeyPair"));
             var compilation = CSharpCompilation.Create(
                 "StoredKeyPair",
-                [CSharpSyntaxTree.ParseText(source)],
+                [CSharpSyntaxTree.ParseText(TheChangelogProgram())],
                 ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
                     .Append(typeof(KeyPair).Assembly.Location).Distinct()
                     .Select(path => MetadataReference.CreateFromFile(path)),
-                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+                new CSharpCompilationOptions(
+                    OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
             using var assembly = new MemoryStream();
             var result = compilation.Emit(assembly);
             result.Diagnostics.Where(d => d.Severity >= DiagnosticSeverity.Warning).Should().BeEmpty();

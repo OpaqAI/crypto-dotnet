@@ -154,12 +154,16 @@ stores keys this way would then lose the private key without noticing.
 2. The converter is public, sealed and hidden from editor completion. System.Text.Json's source generator has to create
    it from the consumer's project. With an internal converter a generated context does not compile for a list of pairs,
    and in two configurations it leaves the pair out of the JSON without an error.
-3. System.Text.Json decides when it asks the converter. It does not ask for `null`, which it handles as for any type. It goes
-   by the declared type, so a pair declared as `IDisposable` is written as `{}`, and a pair in a field or
-   a tuple is left out unless the options include fields. None of these writes the key, and NetCrypto cannot turn them into
-   errors. A pair as a dictionary key is refused by System.Text.Json itself, with its own message.
-4. An application's own converter, in the serializer options or on its own property, comes first. That is the
-   application's decision, and NetCrypto does not prevent it.
+3. System.Text.Json decides when it asks the converter. It handles `null` itself, as for any type. It goes by the declared
+   type, so a pair declared as `IDisposable` is written as `{}`. It leaves out a pair in a field or a tuple unless it is told
+   to include fields, and when it reads, it skips a property without a setter. None of these writes the key, and
+   NetCrypto cannot turn them into errors. A pair as a dictionary key is refused by System.Text.Json itself, with its own
+   message.
+   **A source-generated context compiled against 2.x still writes the private key, and still reads a pair.** The
+   generator copied the contract of `KeyPair` into that assembly, and the copy does not ask the converter. NetCrypto
+   cannot prevent it while `PrivateKey` is public. The docs say to recompile.
+4. An application's own converter, in the serializer options or on its own property, or its own contract for `KeyPair`
+   comes first. That is the application's decision, and NetCrypto does not prevent it.
 5. Newtonsoft.Json, `XmlSerializer`, `DataContractSerializer`, loggers that write an object's properties, and the
    debugger still get the private key from `PrivateKey`. The docs say so.
 6. `PrivateKey` is the only public property of NetCrypto that returns a private key or a shared secret. Every other
@@ -171,8 +175,8 @@ stores keys this way would then lose the private key without noticing.
   an anonymous type, a tuple with fields included and a `JsonNode`. So it is with a resolver modifier, and with
   source-generated contexts in a project that sees only the public API. Two different pairs give the same message, and no
   output contains the private key.
-- [ ] Called directly, the converter writes no bytes and throws exactly its message, with no inner exception and no
-  data. This includes pairs that are empty, disposed, of the wrong length or of a key type outside the enum.
+- [ ] The compiled `Read` and `Write` do nothing but throw `NotSupportedException` with a fixed text (read from the
+  assembly).
 - [ ] No other public type that holds the key writes it, and a test lists every public property that returns bytes.
 - [ ] The changelog has a program that reads the JSON of earlier versions. A test compiles and runs it as published, on
   what 2.0.0 wrote for each of its eight key types. It restores the six that still exist with the right key type,

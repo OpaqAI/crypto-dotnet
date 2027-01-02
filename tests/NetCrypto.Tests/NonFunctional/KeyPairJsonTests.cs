@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.ComponentModel;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -13,8 +14,8 @@ using NetCrypto.Tests.KeyStore;
 namespace NetCrypto.Tests.NonFunctional;
 
 /// <summary>
-/// FR-1, issue #165: System.Text.Json refuses a <see cref="KeyPair"/> in both directions, wherever it is in the
-/// object being written or read. Before 3.0.0 it wrote the private key in base64. The source generator is covered in
+/// FR-1, issue #165: System.Text.Json refuses a <see cref="KeyPair"/> in both directions, also inside another object.
+/// Before 3.0.0 it wrote the private key in base64. The source generator is covered in
 /// NetCrypto.ExternalStore.Tests, which sees only the public API, as a consumer does.
 /// </summary>
 public class KeyPairJsonTests
@@ -91,6 +92,26 @@ public class KeyPairJsonTests
 
     // ------------------------------------------------------------------ the converter itself
 
+    [Theory]
+    [InlineData(nameof(KeyPairJsonConverter.Read), ReadRefusal)]
+    [InlineData(nameof(KeyPairJsonConverter.Write), WriteRefusal)]
+    public void TheCompiledConverter_DoesNothingButThrowAFixedText(string method, string text)
+    {
+        // Read from the assembly, so it holds for every key pair, every option and every JSON value. The
+        // converter does not touch the pair, the writer, the reader or the exception it throws.
+        var body = typeof(KeyPairJsonConverter).GetMethod(method)!;
+        var instructions = RandomSourceWiringTests.Instructions(body).Where(i => i.OpCode != OpCodes.Nop).ToList();
+
+        instructions.Select(i => i.OpCode).Should().Equal(OpCodes.Ldstr, OpCodes.Newobj, OpCodes.Throw);
+        instructions[1].Member.Should().Be(typeof(NotSupportedException).GetConstructor([typeof(string)]));
+        var token = BitConverter.ToInt32(body.GetMethodBody()!.GetILAsByteArray()!, instructions[0].Offset + 1);
+        body.Module.ResolveString(token).Should().Be(text);
+
+        typeof(KeyPairJsonConverter).GetMembers(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance
+                | BindingFlags.Static | BindingFlags.DeclaredOnly).Select(member => member.Name)
+            .Should().BeEquivalentTo("Read", "Write", ".ctor");
+    }
+
     // Pairs that no generator makes, which an object initializer allows.
     private static readonly Dictionary<string, Func<KeyPair>> OddPairs = new()
     {
@@ -111,7 +132,7 @@ public class KeyPairJsonTests
 
     [Theory]
     [MemberData(nameof(EveryPair))]
-    public void TheConverter_WritesNothing_AndItsExceptionHoldsOnlyItsMessage(string name)
+    public void AnyKeyPair_IsRefusedWithOnlyTheMessage_AndNothingIsWritten(string name)
     {
         using var pair = OddPairs.TryGetValue(name, out var create) ? create() : Generator.Generate(Enum.Parse<KeyType>(name));
         using var writer = new Utf8JsonWriter(new ArrayBufferWriter<byte>());
@@ -131,7 +152,7 @@ public class KeyPairJsonTests
     [InlineData("[]")]
     [InlineData("1")]
     [InlineData("\"some text\"")]
-    public void TheConverter_ReadsNothing_AndItsExceptionHoldsOnlyItsMessage(string json)
+    public void AnyJsonButNull_IsRefusedWithOnlyTheMessage(string json)
     {
         HoldsOnly(ReadRefusal, () =>
         {
@@ -265,10 +286,10 @@ public class KeyPairJsonTests
     }
 
     [Fact]
-    public void WhereTheDeclaredTypeIsNotKeyPair_TheKeyIsLeftOut_AsTheDocsSay()
+    public void DeclaredAsIDisposable_OrInAFieldThatIsNotIncluded_TheKeyPairIsLeftOut()
     {
-        // System.Text.Json goes by the declared type, and by default ignores fields, so it never calls the
-        // converter here. There is no error, and no key either.
+        // System.Text.Json goes by the declared type, and by default ignores fields, which a tuple has too. So it
+        // never calls the converter here. There is no error, and no key either.
         using var pair = Generator.Generate(KeyType.Ed25519);
 
         JsonSerializer.Serialize<IDisposable>(pair).Should().Be("{}");

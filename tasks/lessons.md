@@ -1367,3 +1367,21 @@ Before writing advice for implementers, take the contract rule and ask what a st
 
 → Rule: none new. Related: [[L65]], [[L67]]. See
 [the review](https://github.com/OpaqAI/crypto-dotnet/pull/163#pullrequestreview-6586698489).
+
+## L72 — "The serializer refuses this type" depends on who compiled the code and how the value is declared
+
+For #165 an attribute makes System.Text.Json refuse a `KeyPair`. I thought that settled it, and was wrong three times.
+
+- The converter was going to be internal. Trying it from a separate project with a source-generated context showed that the
+  generator cannot create it, and that in two configurations it then leaves the key pair out without an error.
+- I wrote "refused at any depth". System.Text.Json goes by the declared type, so a pair in a `List<IDisposable>` is `{}`.
+- The second adversarial pass ran a library compiled against 2.0.0 with the new NetCrypto. Its generated context has its
+  own copy of the contract from that time, and still wrote the private key. My text told callers that they were now safe.
+
+A test for what the output must not contain has the same gap. It searched for five encodings of the key, and a converter that
+wrote the key backwards passed. Reading the compiled method and requiring that it only throws closed all such cases at once.
+
+When a protection hangs on an attribute, try it from a project that sees only the public API, with the source generator, and
+with a library compiled against the last release. Say in the docs which code has to be recompiled.
+
+→ Rule: none new. Related: [[L14]], [[L62]], [[L64]].

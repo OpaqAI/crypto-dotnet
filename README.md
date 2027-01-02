@@ -45,7 +45,8 @@ inside another object, because the JSON would contain the private key. Write `To
 export the private key on purpose, use `ToPrivateJwk()` or `WithPrivateKey`, and restore a pair with
 `IKeyGenerator.FromPrivateKey`. ML-KEM-1024 keys have no JWK form. Only System.Text.Json refuses. Newtonsoft.Json,
 `XmlSerializer`, `DataContractSerializer`, loggers that write an object's properties, and the debugger still get the
-private key, so never hand them a `KeyPair`. The [CHANGELOG](CHANGELOG.md) shows how to read a pair that an earlier
+private key, so never hand them a `KeyPair`. Code with a source-generated JSON context that was compiled
+against 2.x also still writes the private key: recompile it. The [CHANGELOG](CHANGELOG.md) shows how to read a pair that an earlier
 version wrote as JSON.
 
 To read a `MultibasePublicKey` back, use `NetCid.Multikey.TryDecode(value, out var codec, out var key)`.

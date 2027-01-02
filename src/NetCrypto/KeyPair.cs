@@ -34,8 +34,13 @@ namespace NetCrypto;
 /// <see cref="ToPrivateJwk"/> or <see cref="WithPrivateKey{T}"/> to export the private key on purpose, and
 /// <see cref="IKeyGenerator.FromPrivateKey"/> to restore a pair. A converter that you add to
 /// <see cref="System.Text.Json.JsonSerializerOptions.Converters"/>, or put on your own property, comes first and
-/// can still write the key. Where your code declares a pair as another type, such as <see cref="IDisposable"/>,
-/// System.Text.Json goes by that type: it writes <c>{}</c>, without the key and without an error.
+/// can still write the key. System.Text.Json writes a pair that your code declares as <see cref="IDisposable"/> as
+/// <c>{}</c>, without the key and without an error.
+/// </para>
+/// <para>
+/// <b>Recompile code that has a source-generated JSON context.</b> System.Text.Json's source generator copies what it
+/// knows of a type into the project it runs in. So a library compiled against an earlier version still writes
+/// the private key, until it is compiled against this one.
 /// </para>
 /// <para>
 /// <b>Everything else that reads public properties still gets the private key.</b> That includes Newtonsoft.Json,

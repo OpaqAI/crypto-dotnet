@@ -112,15 +112,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Why:** every earlier version wrote the private key in base64, also when the pair was inside another object, such as
     a response or a log entry. Look for key pairs in the JSON your application has written. Where others could read
     it, replace the keys.
+  - **Recompile everything that has a source-generated JSON context, packages you use included.** The source generator of
+    System.Text.Json copies what it knows of a type into the project it runs in. A context compiled against 2.x still
+    writes the private key when it runs with 3.0.0, without an error or a warning. It also still reads a pair, and then the
+    old key type numbers are taken for the new ones.
   - It throws `NotSupportedException`, and the message names what to use instead. For the public key use `ToPublicJwk()`
     or `PublicKey`. To export the private key on purpose, use `ToPrivateJwk()` or `WithPrivateKey`, and to restore a
-    pair use `IKeyGenerator.FromPrivateKey`. ML-KEM-1024 keys have no JWK form.
+    pair use `IKeyGenerator.FromPrivateKey`. ML-KEM-1024 keys have no JWK form. In some cases, such as a pair used as
+    a dictionary key, System.Text.Json refuses by itself, with its own message.
   - **This covers System.Text.Json only.** Newtonsoft.Json, `XmlSerializer`, `DataContractSerializer`, loggers that write an
     object's properties, and the debugger still get the private key, as before. Do not hand a `KeyPair` to them.
-  - Your own converter for `KeyPair`, in the serializer options or on your property, still comes first. Where your code
-    declares the pair as another type, such as `IDisposable`, it is still written as `{}`, without the key and without an error.
-  - A source-generated context that lists `KeyPair` no longer covers `KeyType` and `byte[]` too. If you use them from
-    that context, list them in it.
+  - Your own converter for `KeyPair`, in the serializer options or on your property, still comes first. A pair that your
+    code declares as `IDisposable` is still written as `{}`, without the key and without an error.
+  - A source-generated context that lists `KeyPair` no longer covers the types of its properties too: `KeyType`, `byte[]` and
+    `string`. If you use them from that context, list them in it. Otherwise your project may not compile, or may fail
+    when it runs.
   - **To read a `KeyPair` that an earlier version wrote,** use this program. Do not cast the stored number to
     `KeyType`, because some numbers have changed: 5 was `Bls12381G1` and is P-521 now, and P-521 was 7. The program
     refuses 5 and 6, which were BLS12-381 keys. 3.0.0 has no such keys, so they stay with 2.x.
@@ -160,7 +166,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
                     return keyPair;
 
                 keyPair.Dispose();
-                throw new InvalidOperationException("The stored public key does not belong to the stored private key.");
+                throw new InvalidOperationException("The stored public key does not match the private key, or has another form.");
             }
             finally
             {
