@@ -109,6 +109,7 @@ try
     try
     {
         await store.GenerateAsync(new KeyGenerateRequest(signingOperation, "other-key", KeyType.P256));
+        throw new InvalidOperationException("an operation id was accepted for a second request");
     }
     catch (KeyStoreException ex) when (ex.Error == KeyStoreError.IdempotencyConflict)
     {
@@ -137,8 +138,8 @@ try
     // (null if the alias has since been rebound to a different key).
     KeyInstanceId signingInstance = (await store.GetInfoAsync("signing-key"))!.InstanceId;
     StoredKeyInfo? info = await store.GetInfoAsync("signing-key", signingInstance);
-    Console.WriteLine($"  GetInfoAsync(alias) → instance={signingInstance} " +
-        $"(the one GenerateAsync minted: {signingInstance == created.Info.InstanceId})");
+    Console.WriteLine($"  GetInfoAsync(alias) → instance={signingInstance}");
+    Check(signingInstance == created.Info.InstanceId, "it is the instance GenerateAsync minted");
 
     byte[] joseSignature = await store.SignAsync(
         new KeySignRequest("signing-key", signingInstance, KeyStoreAlgorithms.Es256P1363, payload));
@@ -147,18 +148,19 @@ try
 
     Console.WriteLine($"  es256-p1363 → {joseSignature.Length} bytes (JOSE / COSE / WebAuthn)");
     Console.WriteLine($"  es256-der   → {x509Signature.Length} bytes (X.509 / CMS)");
-    Console.WriteLine($"  P1363 verifies as P1363: " +
-        cryptoProvider.Verify(KeyType.P256, info!.PublicKey, payload, joseSignature, EcdsaSignatureFormat.IeeeP1363));
-    Console.WriteLine($"  P1363 verifies as DER:   " +
-        cryptoProvider.Verify(KeyType.P256, info.PublicKey, payload, joseSignature, EcdsaSignatureFormat.Der));
+    Check(cryptoProvider.Verify(KeyType.P256, info!.PublicKey, payload, joseSignature, EcdsaSignatureFormat.IeeeP1363),
+        "the P1363 signature verifies as P1363");
+    Check(!cryptoProvider.Verify(KeyType.P256, info.PublicKey, payload, joseSignature, EcdsaSignatureFormat.Der),
+        "the P1363 signature does not verify as DER");
 
     // A post-quantum key is used the same way: ask for the algorithm, then sign. Only the sizes change.
     KeyMutationResult postQuantumKey = await store.GenerateAsync(
         new KeyGenerateRequest(new KeyOperationId(Guid.NewGuid().ToString("N")), "pq-signing-key", KeyType.MlDsa87));
     byte[] postQuantumSignature = await store.SignAsync(
         new KeySignRequest("pq-signing-key", postQuantumKey.Info.InstanceId, KeyStoreAlgorithms.MlDsa87, payload));
-    Console.WriteLine($"  ml-dsa-87   → {postQuantumSignature.Length} bytes, verifies: " +
-        cryptoProvider.Verify(KeyType.MlDsa87, postQuantumKey.Info.PublicKey, payload, postQuantumSignature));
+    Console.WriteLine($"  ml-dsa-87   → {postQuantumSignature.Length} bytes");
+    Check(cryptoProvider.Verify(KeyType.MlDsa87, postQuantumKey.Info.PublicKey, payload, postQuantumSignature),
+        "the ML-DSA-87 signature verifies");
 
     // An unadvertised combination is refused before any backend work — never
     // downgraded to a "close enough" curve, hash, or encoding.
@@ -166,6 +168,7 @@ try
     {
         await store.SignAsync(new KeySignRequest(
             "signing-key", created.Info.InstanceId, KeyStoreAlgorithms.Es384P1363, payload));
+        throw new InvalidOperationException("a P-256 key signed with an algorithm for P-384");
     }
     catch (KeyStoreException ex)
     {
@@ -205,6 +208,7 @@ try
     try
     {
         await store.DeriveSharedSecretAsync(agreement with { PeerPublicKey = new byte[32] });
+        throw new InvalidOperationException("a low-order peer key was accepted");
     }
     catch (ArgumentException ex)
     {
@@ -256,6 +260,7 @@ try
     try
     {
         await store.DecapsulateAsync(decapsulate with { Ciphertext = sent.Ciphertext.AsMemory(1) });
+        throw new InvalidOperationException("a short ciphertext was accepted");
     }
     catch (ArgumentException ex)
     {
@@ -284,6 +289,7 @@ try
     try
     {
         _ = material.PublicKey;
+        throw new InvalidOperationException("the transferred material can still be read");
     }
     catch (ObjectDisposedException)
     {
@@ -348,6 +354,7 @@ try
     {
         await neighbour.SignAsync(new KeySignRequest(
             "signing-key", created.Info.InstanceId, KeyStoreAlgorithms.Es256P1363, payload));
+        throw new InvalidOperationException("the neighbouring namespace signed with the issuer's key");
     }
     catch (KeyNotFoundException)
     {
@@ -377,6 +384,7 @@ try
         // A stale reference must fail rather than silently sign under the new key.
         await store.SignAsync(new KeySignRequest(
             "signing-key", created.Info.InstanceId, KeyStoreAlgorithms.Es256P1363, payload));
+        throw new InvalidOperationException("a stale KeyInstanceId signed with the recreated key");
     }
     catch (KeyNotFoundException)
     {
@@ -413,15 +421,16 @@ try
         digestRequest.Digest32.Span, evmSignature.Signature64, evmSignature.RecoveryId, compressed: true);
     Console.WriteLine($"  Digest32: {digestRequest.Digest32.Length} bytes → {evmSignature.Signature64.Length}-byte R‖S, " +
         $"recid={evmSignature.RecoveryId}");
-    Console.WriteLine($"  Recovers to the instance's public key: {recovered.AsSpan().SequenceEqual(evmKey.Info.PublicKey)}");
+    Check(recovered.AsSpan().SequenceEqual(evmKey.Info.PublicKey), "it recovers to the instance's public key");
 
     // CreateSignerAsync binds a signer to the instance and to one Sign algorithm. The signer is a
     // KeyInstanceSigner: every call names the instance, and it verifies what the store returns
     // against its own copy of the public key before handing it back.
     ISigner boundSigner = await store.CreateSignerAsync("evm-key", evmKey.Info.InstanceId, KeyStoreAlgorithms.Es256K);
     byte[] boundSignature = await boundSigner.SignAsync(payload);
-    Console.WriteLine($"  {boundSigner.GetType().Name}: {boundSignature.Length}-byte es256k signature, " +
-        $"verifies={cryptoProvider.Verify(KeyType.Secp256k1, evmKey.Info.PublicKey, payload, boundSignature, EcdsaSignatureFormat.IeeeP1363)}");
+    Console.WriteLine($"  {boundSigner.GetType().Name}: {boundSignature.Length}-byte es256k signature");
+    Check(cryptoProvider.Verify(KeyType.Secp256k1, evmKey.Info.PublicKey, payload, boundSignature, EcdsaSignatureFormat.IeeeP1363),
+        "the signer's signature verifies");
     if (boundSigner is IRecoverableDigestSigner digestSigner)
     {
         // The contract is a valid signature, not identical bytes: an HSM or KMS may choose a random
@@ -430,10 +439,10 @@ try
         RecoverableSignature viaSigner = await digestSigner.SignDigestAsync(digestRequest.Digest32);
         byte[] recoveredViaSigner = Secp256k1Recoverable.RecoverPublicKey(
             digestRequest.Digest32.Span, viaSigner.Signature64, viaSigner.RecoveryId, compressed: true);
-        Console.WriteLine($"  Via the signer, recovers to the instance's public key: " +
-            $"{recoveredViaSigner.AsSpan().SequenceEqual(digestSigner.PublicKey.Span)}; " +
-            $"same bytes as the request path (this store is deterministic): " +
-            $"{viaSigner.Signature64.AsSpan().SequenceEqual(evmSignature.Signature64)}");
+        Check(recoveredViaSigner.AsSpan().SequenceEqual(digestSigner.PublicKey.Span),
+            "via the signer, it recovers to the instance's public key");
+        Check(viaSigner.Signature64.AsSpan().SequenceEqual(evmSignature.Signature64),
+            "the same bytes as the request path, because this store is deterministic");
     }
 
     // Delete and recreate the alias. The old signer is bound to the old instance, so it fails
@@ -466,9 +475,16 @@ try
 }
 catch (Exception failure)
 {
-    // Every failure ends here, after the `using` and `finally` blocks above have cleared their keys.
-    // Environment.Exit would skip those blocks, and C# does not promise to run them for an exception that
+    // Every failure ends here, a failed Check included, after the `using` and `finally` blocks on the way have
+    // run. Environment.Exit would skip those blocks, and C# does not promise to run them for an exception that
     // nothing catches.
     Console.Error.WriteLine(failure);
     return 1;
+}
+
+// Prints each expectation and throws on the first failure, which ends in exit code 1, so scripts/CI notice.
+static void Check(bool condition, string what)
+{
+    Console.WriteLine($"  {(condition ? "OK" : "FAILED")}: {what}");
+    if (!condition) throw new InvalidOperationException($"Failed: {what}");
 }

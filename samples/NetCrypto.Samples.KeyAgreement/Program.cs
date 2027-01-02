@@ -252,9 +252,9 @@ try
 }
 catch (Exception failure)
 {
-    // Every failure ends here, a failed Check included, after the `using` and `finally` blocks above have cleared
-    // their keys. Environment.Exit would skip those blocks, and C# does not promise to run them for an exception
-    // that nothing catches.
+    // Every failure ends here, a failed Check included, after the `using` and `finally` blocks on the way have
+    // run. Environment.Exit would skip those blocks, and C# does not promise to run them for an exception that
+    // nothing catches.
     Console.Error.WriteLine(failure);
     return 1;
 }
