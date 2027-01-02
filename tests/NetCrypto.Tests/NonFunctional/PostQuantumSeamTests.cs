@@ -80,7 +80,7 @@ public class PostQuantumSeamTests
             .Select(call => call.Caller)
             .Should().BeEquivalentTo(new MethodBase[]
             {
-                typeof(MlKem1024).GetMethod(nameof(MlKem1024.EncapsulateWithRandomness), AllDeclared)!,
+                typeof(MlKem1024).GetMethod("EncapsulateChecked", AllDeclared)!,
                 typeof(MlDsa87).GetMethod(nameof(MlDsa87.SignWithRandomness), AllDeclared)!,
             });
     }
@@ -173,7 +173,7 @@ public class PostQuantumSeamTests
         new[] { typeof(MlKem1024), typeof(MlDsa87) }
             .SelectMany(front => front.GetMethods(AllDeclared))
             .SelectMany(method => RandomSourceWiringTests.Instructions(method).Where(CopiesASpan).Select(_ => method.Name))
-            .Should().Equal(nameof(MlKem1024.EncapsulateWithRandomness));
+            .Should().Equal("CheckedCopy");
     }
 
     [Fact]

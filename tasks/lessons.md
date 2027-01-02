@@ -1367,3 +1367,25 @@ Before writing advice for implementers, take the contract rule and ask what a st
 
 → Rule: none new. Related: [[L65]], [[L67]]. See
 [the review](https://github.com/OpaqAI/crypto-dotnet/pull/163#pullrequestreview-6586698489).
+
+## L73 — "Input is checked before the backend runs" left out the generator, and the copy before the check
+
+The first external review of PR #164 found two places where input was checked too late. A third, in ML-KEM, came from
+looking for the same fault elsewhere.
+
+- `MlDsa87.Sign` and `MlKem1024.Encapsulate` drew their random bytes first and left the checks to the method that takes them. With a
+  failing generator, a wrong key was reported as `CryptographicException`, which blames the machine and not
+  the key. My rule in FR-24 said "before the backend runs", and my tests used a generator that always works, so both agreed
+  with the code.
+- `ExtractPublicKey` decoded `pub` and then checked its length. The result was right, and the sender of the JWK chose how
+  many megabytes each refusal copied. Tests that look only at the exception cannot see that.
+
+For each operation, write down everything that can fail or allocate before the last check: the generator, a decoder, a copy, a
+lock. Then make the earlier step fail in a test, or measure what a refusal allocates. If the step cannot be made to fail from
+outside, change it in a copy of the built assembly, as `PlatformGeneratorFailureTests` does.
+
+When a review names one place, search the sibling algorithm before answering. ML-KEM had the same order, and the review did not
+mention it.
+
+→ Rule: none new. Related: [[L65]], [[L67]]. See
+[the review](https://github.com/OpaqAI/crypto-dotnet/pull/164#pullrequestreview-6587180986).

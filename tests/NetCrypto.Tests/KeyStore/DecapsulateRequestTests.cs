@@ -146,6 +146,16 @@ public class DecapsulateRequestTests
             .WithMessage($"KeyDecapsulateRequest.Ciphertext must be exactly 1568 bytes for algorithm 'ml-kem-1024', got {length}.*");
     }
 
+    [Fact]
+    public void RefusingAnOversizedCiphertext_DoesNotCopyIt()
+    {
+        using var store = CapableStoreTestSupport.NewStore();
+        var request = Request("missing", new KeyInstanceId("i"), new byte[1 << 20]);
+
+        Allocated.ByRefusing(() => store.DecapsulateAsync(request))
+            .Should().BeLessThan(16 * 1024, "an exception and its message, and no copy of the ciphertext");
+    }
+
     [Theory]
     [InlineData(null, "*")]
     [InlineData("", "KeyDecapsulateRequest.Alias*")]

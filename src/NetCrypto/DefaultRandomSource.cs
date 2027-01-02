@@ -14,8 +14,8 @@ namespace NetCrypto;
 /// CommonCrypto on macOS.
 /// </para>
 /// <para>
-/// This is the only place NetCrypto's own code calls that generator: its one managed draw (the
-/// secp256k1 key generation path of <see cref="DefaultKeyGenerator"/>) comes through this type.
+/// This is the only place NetCrypto's own code calls that generator. Its managed draws come through this
+/// type: secp256k1, ML-KEM and ML-DSA key generation, ML-KEM encapsulation and hedged ML-DSA signing.
 /// </para>
 /// <para>
 /// Stateless and thread-safe; one instance may be shared by any number of callers.
