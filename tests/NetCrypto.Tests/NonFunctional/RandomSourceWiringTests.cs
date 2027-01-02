@@ -31,12 +31,14 @@ public class RandomSourceWiringTests
 
     /// <summary>
     /// The methods through which NetCrypto draws random bytes, each with the one method it hands the
-    /// drawn bytes to: a secp256k1 key, an ML-KEM encapsulation and a hedged ML-DSA signature.
+    /// drawn bytes to: a secp256k1 key, an ML-KEM key, an ML-KEM encapsulation and a hedged ML-DSA signature.
     /// </summary>
     private static readonly (MethodBase Draw, MethodBase Sink)[] Draws =
     [
         (typeof(DefaultKeyGenerator).GetMethod("GenerateSecp256k1", AllDeclared)!,
             typeof(DefaultKeyGenerator).GetMethod("CreateSecp256k1FromCandidates", AllDeclared)!),
+        (typeof(DefaultKeyGenerator).GetMethod("GenerateMlKem1024", AllDeclared)!,
+            typeof(DefaultKeyGenerator).GetMethod("RestoreMlKem1024", AllDeclared)!),
         (typeof(MlKem1024).GetMethod(nameof(MlKem1024.Encapsulate), AllDeclared)!,
             typeof(MlKem1024).GetMethod(nameof(MlKem1024.EncapsulateWithRandomness), AllDeclared)!),
         (typeof(MlDsa87).GetMethod(nameof(MlDsa87.Sign), AllDeclared)!,
@@ -195,7 +197,7 @@ public class RandomSourceWiringTests
                 site.Offset.Should().BeInRange(cleanup.TryOffset, cleanup.TryOffset + cleanup.TryLength - 1,
                     $"{Describe(draw)} draws and uses the bytes under the finally that clears them");
 
-            if (draw.DeclaringType != typeof(DefaultKeyGenerator))
+            if (draw.Name != "GenerateSecp256k1")
                 instructions.Should().Contain(instruction =>
                     instruction.Member != null && instruction.Member.Name == nameof(CryptographicOperations.ZeroMemory)
                     && instruction.Offset >= cleanup.HandlerOffset
@@ -248,6 +250,23 @@ public class RandomSourceWiringTests
         // overridable NetCrypto method, or reads a static field that can be reassigned.
         // Every Generate* method on the generator is a starting point, so an added overload is
         // walked too rather than skipped.
+        //
+        // One interface call is allowed: MlKem1024 calls IPostQuantumBackend, which its tests replace.
+        // For the instance key generation uses, MlKem1024.Default, the backend is fixed: the field is
+        // static readonly, and the type's static constructor is the only code in the assembly that
+        // creates an MlKem1024, over a new BouncyCastlePostQuantumBackend. So the walk goes on into that
+        // class's own method.
+        var backendConstructor = typeof(BouncyCastlePostQuantumBackend).GetConstructors(AllDeclared).Single();
+        var mlKemConstructor = typeof(MlKem1024).GetConstructors(AllDeclared).Single(constructor => !constructor.IsStatic);
+        typeof(MlKem1024).GetField(nameof(MlKem1024.Default), AllDeclared)!.IsInitOnly.Should().BeTrue();
+        typeof(MlKem1024).GetFields(AllDeclared).Where(field => !field.IsInitOnly && !field.IsLiteral).Should().BeEmpty();
+        Calls.Where(call => call.Callee == mlKemConstructor).Select(call => call.Caller)
+            .Should().Equal(typeof(MlKem1024).TypeInitializer!);
+        Calls.Where(call => call.Caller == typeof(MlKem1024).TypeInitializer && call.Callee.IsConstructor)
+            .Select(call => call.Callee)
+            .Should().Equal(typeof(DefaultRandomSource).GetConstructor([])!, backendConstructor, mlKemConstructor);
+        var backendMap = typeof(BouncyCastlePostQuantumBackend).GetInterfaceMap(typeof(IPostQuantumBackend));
+
         var roots = typeof(DefaultKeyGenerator).GetMethods(AllDeclared)
             .Where(method => method.Name.StartsWith(nameof(DefaultKeyGenerator.Generate), StringComparison.Ordinal))
             .ToList<MethodBase>();
@@ -262,7 +281,11 @@ public class RandomSourceWiringTests
             {
                 switch (member)
                 {
-                    case MethodBase callee:
+                    case MethodBase named:
+                        var callee = named;
+                        if (method.DeclaringType == typeof(MlKem1024) && named.DeclaringType == typeof(IPostQuantumBackend))
+                            callee = backendMap.TargetMethods[Array.IndexOf(backendMap.InterfaceMethods, named)];
+
                         if (callee.Name == "Invoke" && typeof(Delegate).IsAssignableFrom(callee.DeclaringType))
                             replaceable.Add($"{Describe(method)} invokes a delegate ({callee.DeclaringType})");
                         if (callee.DeclaringType == typeof(IRandomSource))
@@ -287,7 +310,9 @@ public class RandomSourceWiringTests
             }
         }
 
-        // Canary: the walk did follow the generator into its draws.
+        // Canary: the walk did follow the generator into its draws, and through the one allowed call.
+        reached.Should().Contain(typeof(BouncyCastlePostQuantumBackend)
+            .GetMethod(nameof(IPostQuantumBackend.DeriveMlKem1024EncapsulationKey), AllDeclared)!);
         reached.Should().Contain(typeof(DefaultRandomSource).GetMethod(nameof(DefaultRandomSource.Fill))!);
         replaceable.Should().BeEmpty(
             "everything key generation runs inside NetCrypto must be fixed at build time (FR-23 rule 1)");

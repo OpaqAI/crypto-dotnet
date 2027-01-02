@@ -8,7 +8,8 @@ public class KeyTypeExtensionsPointPredicateTests
     [Theory]
     [InlineData(KeyType.Ed25519)]
     [InlineData(KeyType.X25519)]
-    public void IsValidEcPoint_OkpNull_NamesRawKey(KeyType keyType)
+    [InlineData(KeyType.MlKem1024)]
+    public void IsValidEcPoint_NullForATypeThatIsNotEc_NamesRawKey(KeyType keyType)
     {
         FluentActions.Invoking(() => keyType.IsValidEcPoint(null!))
             .Should().ThrowExactly<ArgumentNullException>().WithParameterName("rawKey");

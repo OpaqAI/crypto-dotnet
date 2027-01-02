@@ -102,6 +102,8 @@ public class CapabilityHonestyTests
         { KeyType.P256, "ES256-P1363" },        // identifiers are case-sensitive
         { KeyType.P256, "ecdh-p256" },          // an id from a different operation
         { KeyType.P256, "rs256" },              // a plausible JOSE name this store does not do
+        { KeyType.MlKem1024, "ed25519" },       // a KEM key asked to sign
+        { KeyType.MlKem1024, "ml-kem-1024" },   // its own id on the signing path
     };
 
     [Theory]
@@ -257,6 +259,18 @@ public class CapabilityHonestyTests
                     break;
                 }
 
+                case KeyStoreOperation.Decapsulate:
+                {
+                    var (_, instanceId) = await store.SeedAsync(alias, capability.KeyType);
+                    var info = (await store.GetInfoAsync(alias, instanceId))!;
+                    var encapsulation = new DefaultKemProvider().Encapsulate(capability.KeyType, info.PublicKey);
+                    capability.MaxInputBytes.Should().Be(encapsulation.Ciphertext.Length, because);
+                    (await store.DecapsulateAsync(new KeyDecapsulateRequest(
+                            alias, instanceId, capability.Algorithm!.Value, encapsulation.Ciphertext)))
+                        .Should().Equal(encapsulation.GetSharedSecret(), because);
+                    break;
+                }
+
                 default:
                     throw new Xunit.Sdk.XunitException(
                         $"{capability.Operation} is advertised, but this test does not know how to exercise it.");
@@ -284,7 +298,10 @@ public class CapabilityHonestyTests
             .Should().OnlyContain(c => c.Algorithm == null);
 
         capabilities.Capabilities
-            .Where(c => c.Operation is KeyStoreOperation.Sign or KeyStoreOperation.KeyAgreement)
+            .Where(c => c.Operation is KeyStoreOperation.Sign or KeyStoreOperation.KeyAgreement or KeyStoreOperation.Decapsulate)
             .Should().OnlyContain(c => c.Algorithm != null);
+
+        // 7 Generate, 7 Import, 8 Sign, 4 KeyAgreement, 1 SignDigest and 1 Decapsulate.
+        capabilities.Capabilities.Should().HaveCount(28);
     }
 }

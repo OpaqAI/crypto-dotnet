@@ -26,9 +26,9 @@ public sealed class DefaultKeyGenerator : IKeyGenerator
     /// <inheritdoc />
     /// <exception cref="CryptographicException">The platform generator reported a failure; or,
     /// for <see cref="KeyType.Secp256k1"/>, none of the sixteen candidate scalars drawn from it
-    /// was valid. The second case bounds rejection and nothing more: it does not detect a
-    /// generator that has lost its entropy, which can repeat a valid value and so repeat a key
-    /// for any key type.</exception>
+    /// was valid; or, for <see cref="KeyType.MlKem1024"/>, the post-quantum backend failed. The
+    /// bound on candidate scalars does not detect a generator that has lost its entropy, which can
+    /// repeat a valid value and so repeat a key for any key type.</exception>
     public KeyPair Generate(KeyType keyType)
     {
         return keyType switch
@@ -39,6 +39,7 @@ public sealed class DefaultKeyGenerator : IKeyGenerator
             KeyType.P384 => GenerateEcDsa(ECCurve.NamedCurves.nistP384, KeyType.P384),
             KeyType.P521 => GenerateEcDsa(ECCurve.NamedCurves.nistP521, KeyType.P521),
             KeyType.Secp256k1 => GenerateSecp256k1(),
+            KeyType.MlKem1024 => GenerateMlKem1024(),
             _ => throw new ArgumentException($"Unsupported key type: {keyType}", nameof(keyType))
         };
     }
@@ -54,6 +55,7 @@ public sealed class DefaultKeyGenerator : IKeyGenerator
             KeyType.P384 => RestoreEcDsa(privateKey, ECCurve.NamedCurves.nistP384, KeyType.P384),
             KeyType.P521 => RestoreEcDsa(privateKey, ECCurve.NamedCurves.nistP521, KeyType.P521),
             KeyType.Secp256k1 => RestoreSecp256k1(privateKey),
+            KeyType.MlKem1024 => RestoreMlKem1024(privateKey),
             _ => throw new ArgumentException($"Unsupported key type: {keyType}", nameof(keyType))
         };
     }
@@ -77,10 +79,14 @@ public sealed class DefaultKeyGenerator : IKeyGenerator
                 nameof(publicKey));
 
         // Invalid-curve defense for the SEC1 types: a compressed x not on the curve must not
-        // become a PublicKeyReference handed to ECDH/verify paths. (No-op for Ed25519/X25519.)
+        // become a PublicKeyReference handed to ECDH/verify paths. (No-op for Ed25519/X25519.) For
+        // ML-KEM-1024 it is the FIPS 203 modulus check.
         if (!keyType.IsValidEcPoint(raw))
             throw new ArgumentException(
-                $"Invalid {keyType} public key: not a valid point on the curve.", nameof(publicKey));
+                keyType == KeyType.MlKem1024
+                    ? "Invalid MlKem1024 public key: a coefficient is not below 3329 (FIPS 203 modulus check)."
+                    : $"Invalid {keyType} public key: not a valid point on the curve.",
+                nameof(publicKey));
 
         return new PublicKeyReference
         {
@@ -402,4 +408,25 @@ public sealed class DefaultKeyGenerator : IKeyGenerator
 
         return new KeyPair(KeyType.Secp256k1, publicKeyBytes, privateKey);
     }
+
+    // --- ML-KEM-1024 ---
+
+    private static KeyPair GenerateMlKem1024()
+    {
+        // FIPS 203 §7.1: d and z are 32 fresh random bytes each. One draw for both, d first.
+        Span<byte> seed = stackalloc byte[MlKem1024.SeedSize];
+        try
+        {
+            PlatformRandom.Fill(seed);
+            return RestoreMlKem1024(seed);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(seed);
+        }
+    }
+
+    // Any 64 bytes are a valid seed. Deriving the public half checks the length, naming privateKey.
+    private static KeyPair RestoreMlKem1024(ReadOnlySpan<byte> privateKey) =>
+        new(KeyType.MlKem1024, MlKem1024.Default.DeriveEncapsulationKey(privateKey), privateKey);
 }

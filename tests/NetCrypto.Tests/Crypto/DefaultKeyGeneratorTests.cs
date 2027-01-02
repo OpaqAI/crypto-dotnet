@@ -138,6 +138,7 @@ public class DefaultKeyGeneratorTests
     [InlineData(KeyType.P384)]
     [InlineData(KeyType.P521)]
     [InlineData(KeyType.Secp256k1)]
+    [InlineData(KeyType.MlKem1024)]
     public void Generate_EveryPrivateKeyByteVariesAcrossKeys(KeyType keyType)
     {
         // A byte position that holds the same value in every generated key was never drawn. The

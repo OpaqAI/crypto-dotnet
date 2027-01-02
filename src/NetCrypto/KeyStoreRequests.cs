@@ -157,3 +157,20 @@ public sealed record KeySignDigestRequest(string Alias, KeyInstanceId InstanceId
 /// </param>
 public sealed record KeyAgreementRequest(
     string Alias, KeyInstanceId InstanceId, KeyStoreAlgorithmId Algorithm, ReadOnlyMemory<byte> PeerPublicKey);
+
+/// <summary>
+/// A request to recover the shared secret from a KEM ciphertext with a stored key.
+/// </summary>
+/// <remarks>
+/// A ciphertext that was changed, or made for another key, is not refused: the store returns a different
+/// secret. See <see cref="ICapableKeyStore.DecapsulateAsync(KeyDecapsulateRequest, CancellationToken)"/>.
+/// </remarks>
+/// <param name="Alias">The alias of the KEM key, within the store's namespace.</param>
+/// <param name="InstanceId">The key instance the caller believes the alias holds.</param>
+/// <param name="Algorithm">The advertised KEM algorithm identifier: see <see cref="KeyStoreAlgorithms.MlKem1024"/>.</param>
+/// <param name="Ciphertext">
+/// The ciphertext, in exactly the length the algorithm fixes: 1568 bytes for ML-KEM-1024. An ML-KEM-1024
+/// public key has the same length, so passing one here by mistake gives a secret, not an error.
+/// </param>
+public sealed record KeyDecapsulateRequest(
+    string Alias, KeyInstanceId InstanceId, KeyStoreAlgorithmId Algorithm, ReadOnlyMemory<byte> Ciphertext);

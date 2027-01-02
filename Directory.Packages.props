@@ -10,7 +10,7 @@
          FR-11, which NetCrypto implements itself. -->
     <PackageVersion Include="BouncyCastle.Cryptography" Version="2.7.0" />
     <!-- Encoding -->
-    <PackageVersion Include="NetCid" Version="1.6.0" />
+    <PackageVersion Include="NetCid" Version="1.8.0" />
     <!-- JWK -->
     <PackageVersion Include="Microsoft.IdentityModel.Tokens" Version="8.19.1" />
     <!-- Security floor (#119): Microsoft.IdentityModel.Tokens declares Microsoft.Bcl.Cryptography >= 10.0.2

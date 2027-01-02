@@ -118,6 +118,8 @@ public class NistAcvpPostQuantumTests
         byte[] seed = [.. Hex(test.D), .. Hex(test.Z)];
 
         MlKem1024.Default.DeriveEncapsulationKey(seed).Should().Equal(Hex(test.Ek));
+        using (var pair = new DefaultKeyGenerator().FromPrivateKey(KeyType.MlKem1024, seed))
+            pair.PublicKey.Should().Equal(Hex(test.Ek), "the public key generator takes the same seed, d first");
         BouncyCastlePostQuantumBackend.ImportMlKemSeed(seed).GetEncoded().Should().Equal(Hex(test.Dk));
     }
 
@@ -163,13 +165,23 @@ public class NistAcvpPostQuantumTests
     {
         var test = Case(KemKeyCheck, 12, tcId);
 
-        var encapsulate = () => MlKem1024.Default.Encapsulate(Hex(test.Ek));
+        // The seam, and the two public methods that take an encapsulation key.
+        Action[] uses =
+        [
+            () => MlKem1024.Default.Encapsulate(Hex(test.Ek)),
+            () => new DefaultKemProvider().Encapsulate(KeyType.MlKem1024, Hex(test.Ek)),
+            () => new DefaultKeyGenerator().FromPublicKey(KeyType.MlKem1024, Hex(test.Ek)),
+        ];
 
         MlKem1024.IsValidPublicKey(Hex(test.Ek)).Should().Be(test.TestPassed!.Value);
-        if (test.TestPassed!.Value)
-            encapsulate.Should().NotThrow();
-        else
-            encapsulate.Should().ThrowExactly<ArgumentException>().WithParameterName("publicKey");
+        KeyType.MlKem1024.IsValidEcPoint(Hex(test.Ek)).Should().Be(test.TestPassed!.Value);
+        foreach (var use in uses)
+        {
+            if (test.TestPassed!.Value)
+                use.Should().NotThrow();
+            else
+                use.Should().ThrowExactly<ArgumentException>().WithParameterName("publicKey");
+        }
     }
 
     public static TheoryData<int> KemDecapsulationKeyCheckCases => Cases(KemKeyCheck, 11);

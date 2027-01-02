@@ -18,6 +18,7 @@ public static class KeyTypeExtensions
         KeyType.P256 or KeyType.Secp256k1 => 32,
         KeyType.P384 => 48,
         KeyType.P521 => 66,
+        KeyType.MlKem1024 => MlKem1024.SeedSize,
         _ => throw new ArgumentException($"Unsupported key type: {keyType}", nameof(keyType)),
     };
 
@@ -29,6 +30,7 @@ public static class KeyTypeExtensions
         [KeyType.P384] = Multicodec.P384Pub,
         [KeyType.P521] = Multicodec.P521Pub,
         [KeyType.Secp256k1] = Multicodec.Secp256k1Pub,
+        [KeyType.MlKem1024] = Multicodec.MlKem1024Pub,
     };
 
     private static readonly Dictionary<ulong, KeyType> KeyTypeByCode =
@@ -63,6 +65,7 @@ public static class KeyTypeExtensions
         KeyType.P384 => length == 49,       // compressed SEC1 point
         KeyType.P521 => length == 67,       // compressed SEC1 point (1 + 66, ceil(521/8) = 66)
         KeyType.Secp256k1 => length == 33,  // compressed SEC1 point
+        KeyType.MlKem1024 => length == MlKem1024.EncapsulationKeySize,
         _ => throw new ArgumentException($"Unsupported key type: {keyType}", nameof(keyType)),
     };
 
@@ -73,8 +76,8 @@ public static class KeyTypeExtensions
     /// A recognized uncompressed input has prefix <c>0x04</c> and the curve's required length
     /// (65, 97, or 133 bytes) for P-256, P-384, P-521 or secp256k1. The method validates the point
     /// and returns a new compressed array. For any other input to a key type in the enum,
-    /// including compressed input, the SEC1 infinity encoding, and every key of type Ed25519 or
-    /// X25519, the method returns the caller's original array without validating it.
+    /// including compressed input, the SEC1 infinity encoding, and every key of type Ed25519,
+    /// X25519 or ML-KEM-1024, the method returns the caller's original array without validating it.
     /// <paramref name="publicKey"/> is checked for <c>null</c> before <paramref name="keyType"/> is
     /// checked.
     /// </remarks>
@@ -93,7 +96,7 @@ public static class KeyTypeExtensions
             KeyType.P521 => publicKey.Length == 133 ? NormalizeNistPoint(keyType, publicKey, 66) : publicKey,
             KeyType.Secp256k1 => publicKey.Length == 65 ? NormalizeSecp256k1Point(publicKey) : publicKey,
             // No SEC1 point encoding to compress: returned as given.
-            KeyType.Ed25519 or KeyType.X25519 => publicKey,
+            KeyType.Ed25519 or KeyType.X25519 or KeyType.MlKem1024 => publicKey,
             _ => throw new ArgumentException($"Unsupported key type: {keyType}", nameof(keyType)),
         };
     }
@@ -110,8 +113,8 @@ public static class KeyTypeExtensions
     /// <returns>The uncompressed SEC1 encoding, 65/97/133 bytes with a 0x04 prefix.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="publicKey"/> is null. Checked
     /// before <paramref name="keyType"/>.</exception>
-    /// <exception cref="ArgumentException"><paramref name="keyType"/> is Ed25519 or X25519, which
-    /// have no SEC1 point encoding, or is outside the enum, naming <paramref name="keyType"/>; or
+    /// <exception cref="ArgumentException"><paramref name="keyType"/> is Ed25519, X25519 or ML-KEM-1024,
+    /// which have no SEC1 point encoding, or is outside the enum, naming <paramref name="keyType"/>; or
     /// <paramref name="publicKey"/> has an invalid length/prefix or is not a point on the curve,
     /// naming <paramref name="publicKey"/>.</exception>
     public static byte[] ToUncompressed(this KeyType keyType, byte[] publicKey)
@@ -124,14 +127,15 @@ public static class KeyTypeExtensions
             KeyType.P384 => ToUncompressedNist(keyType, publicKey, ECCurve.NamedCurves.nistP384, 48),
             KeyType.P521 => ToUncompressedNist(keyType, publicKey, ECCurve.NamedCurves.nistP521, 66),
             KeyType.Secp256k1 => ToUncompressedSecp256k1(publicKey),
-            KeyType.Ed25519 or KeyType.X25519 => throw new ArgumentException(
+            KeyType.Ed25519 or KeyType.X25519 or KeyType.MlKem1024 => throw new ArgumentException(
                 $"Key type {keyType} has no SEC1 point encoding to decompress.", nameof(keyType)),
             _ => throw new ArgumentException($"Unsupported key type: {keyType}", nameof(keyType)),
         };
     }
 
     /// <summary>
-    /// Checks a public key's point or encoding length, depending on the key type.
+    /// Checks whether bytes can be a public key of the key type: the point, the FIPS 203 modulus check
+    /// or the encoding length, depending on the type.
     /// </summary>
     /// <remarks>
     /// <list type="bullet">
@@ -143,6 +147,10 @@ public static class KeyTypeExtensions
     /// curve.</description></item>
     /// <item><description>Ed25519 and X25519: returns <c>true</c> for a 32-byte encoding and
     /// <c>false</c> for other lengths. This is a length check.</description></item>
+    /// <item><description>ML-KEM-1024, which has no point: returns <c>true</c> for a 1568-byte
+    /// encapsulation key whose coefficients are all below 3329 (FIPS 203 §7.2), and <c>false</c> for
+    /// anything else. It does not show that anyone holds the private key, and for some valid keys, such as 1568
+    /// zero bytes, anyone who sees a ciphertext can compute its secret.</description></item>
     /// </list>
     /// A <c>null</c> key returns <c>false</c> for the EC types.
     /// <para>
@@ -152,7 +160,7 @@ public static class KeyTypeExtensions
     /// <paramref name="rawKey"/> too.
     /// </para>
     /// </remarks>
-    /// <exception cref="ArgumentNullException">The key type is Ed25519 or X25519 and
+    /// <exception cref="ArgumentNullException">The key type is Ed25519, X25519 or ML-KEM-1024 and
     /// <paramref name="rawKey"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException"><paramref name="keyType"/> is outside the enum, naming
     /// <paramref name="keyType"/>, whatever <paramref name="rawKey"/> is.</exception>
@@ -167,6 +175,10 @@ public static class KeyTypeExtensions
             case KeyType.X25519:
                 ArgumentNullException.ThrowIfNull(rawKey);
                 return keyType.IsValidKeyLength(rawKey.Length);
+
+            case KeyType.MlKem1024:
+                ArgumentNullException.ThrowIfNull(rawKey);
+                return MlKem1024.IsValidPublicKey(rawKey);
 
             case KeyType.P256:
                 return IsValidNistPoint(rawKey, ECCurve.NamedCurves.nistP256);

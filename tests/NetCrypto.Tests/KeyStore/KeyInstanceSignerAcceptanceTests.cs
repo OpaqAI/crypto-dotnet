@@ -277,6 +277,9 @@ public class KeyInstanceSignerAcceptanceTests
         public Task<byte[]> DeriveSharedSecretAsync(KeyAgreementRequest request, CancellationToken ct = default)
             => throw Forbidden(nameof(DeriveSharedSecretAsync));
 
+        public Task<byte[]> DecapsulateAsync(KeyDecapsulateRequest request, CancellationToken ct = default)
+            => throw Forbidden(nameof(DecapsulateAsync));
+
         private InvalidOperationException Forbidden(string member)
         {
             Calls.Add(member);

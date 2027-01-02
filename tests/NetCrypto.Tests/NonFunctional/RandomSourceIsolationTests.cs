@@ -67,8 +67,8 @@ public class RandomSourceIsolationTests
             first.PrivateKey.Should().NotEqual(second.PrivateKey,
                 $"two generated {keyType} keys must differ whatever IRandomSource is registered");
 
-            // X25519 is a key-agreement type and has no signature; every other type signs.
-            if (keyType != KeyType.X25519)
+            // X25519 is a key-agreement type and ML-KEM-1024 a KEM type; every other type signs.
+            if (keyType is not (KeyType.X25519 or KeyType.MlKem1024))
                 crypto.Sign(keyType, first.PrivateKey, message).Should().NotBeEmpty();
         }
 
@@ -78,6 +78,16 @@ public class RandomSourceIsolationTests
             using var ours = generator.Generate(keyType);
             using var theirs = generator.Generate(keyType);
             crypto.DeriveSharedSecret(keyType, ours.PrivateKey, theirs.PublicKey).Should().NotBeEmpty();
+        }
+
+        // Encapsulation. A constant source would give the same secret twice.
+        var kem = provider.GetRequiredService<IKemProvider>();
+        using (var recipient = generator.Generate(KeyType.MlKem1024))
+        {
+            var first = kem.Encapsulate(KeyType.MlKem1024, recipient.PublicKey);
+            var second = kem.Encapsulate(KeyType.MlKem1024, recipient.PublicKey);
+            first.GetSharedSecret().Should().NotEqual(second.GetSharedSecret());
+            first.Ciphertext.Should().NotEqual(second.Ciphertext);
         }
 
         // The reference key store, built from the container's services: it generates keys too.

@@ -13,7 +13,7 @@ namespace NetCrypto;
 /// <remarks>
 /// RFC 7518 §6.2.2 requires implementations to validate `epk` against the stated curve before
 /// key agreement. This validator applies to the NIST curves (P-256, P-384, P-521) and secp256k1.
-/// Ed25519 and X25519 use different encodings. All four curves checked here have
+/// Ed25519, X25519 and ML-KEM-1024 use different encodings. All four curves checked here have
 /// cofactor 1, so a point on the curve is automatically in the prime-order subgroup.
 /// <para>
 /// <see cref="EnsureOnCurve"/> is the public EC point-validation entry point; it takes
@@ -33,8 +33,9 @@ public static class EcPointValidator
     /// <summary>
     /// Throws <see cref="CryptographicException"/> if <paramref name="x"/> and <paramref name="y"/>
     /// do not represent a valid public-key point on the curve for <paramref name="keyType"/>.
-    /// For Ed25519 and X25519, which have no SEC1 point, the call is a no-op whatever the
-    /// coordinates. A <paramref name="keyType"/> outside the enum throws
+    /// For Ed25519, X25519 and ML-KEM-1024, which have no SEC1 point, the call is a no-op whatever the
+    /// coordinates: it says nothing about such a key, so check one with
+    /// <see cref="IKeyGenerator.FromPublicKey"/>. A <paramref name="keyType"/> outside the enum throws
     /// <see cref="ArgumentException"/>.
     /// </summary>
     /// <param name="keyType">An EC key type (P-256, P-384, P-521, or secp256k1).</param>
@@ -65,6 +66,7 @@ public static class EcPointValidator
                 break;
             case KeyType.Ed25519:
             case KeyType.X25519:
+            case KeyType.MlKem1024:
                 // No SEC1 point to validate: a no-op, unchanged.
                 break;
             default:

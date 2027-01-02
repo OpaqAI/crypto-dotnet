@@ -1308,3 +1308,49 @@ the same property.
 
 → Rule: none new. Related: [[L51]], [[L62]]. See
 [the review](https://github.com/OpaqAI/crypto-dotnet/pull/161#pullrequestreview-6585845344).
+
+## L68 — "The next free number" is not an undefined value
+
+Seven tests used `(KeyType)8` as a key type that does not exist. Adding `MlKem1024 = 8` (#72) gave it a meaning,
+and they failed. `KeyTypeDispatchTests` was safe, because it computes "one past the largest member" from the enum.
+
+These seven failed loudly. A test that only asked for "some refusal" would have kept passing while testing a real key
+type with a bad key.
+
+For a value outside an enum, use a number that is reserved for good (here 6 or 7, which #151 retired), or compute it from
+the enum. When you add a member, search the tests for its number first: `grep -rn "(KeyType)8" tests`.
+
+→ Rule: none new. Related: [[L64]].
+
+## L69 — A list of guards to undo leaves out what its author did not see as a guard
+
+For #72 the author undid 44 guards one at a time, and after one fix every case failed a test. The independent pass then
+made 28 changes of its own, and nine survived, eight of them in the new code: among them a `catch` narrowed to one
+exception type, two checks in the other order, an extra copy of a secret, a comparison skipped for one key type, and a
+changed message.
+
+Most of the 44 cases removed a check. These eight changed one instead, or changed what happens around it.
+
+When you undo guards, also: narrow and widen each `catch`, swap each pair of checks whose order the contract states, return
+a copy where the contract says there is none, and limit a shared check to the older types.
+
+→ Rule: none new. It sharpens AGENTS.md's "Prove the regression test is genuine". Related: [[L18]], [[L41]].
+
+## L71 — How the reference store handles a failure is not the rule for every store
+
+The first external review of PR #163 found three places where the text said more than the code does, or the sample did
+less than the text.
+
+- The reference store reports every failure of its own ML-KEM call as `Unavailable`. I wrote that into the changelog, the README
+  and FR-25 as advice for every store. A store with a remote backend would then have turned `AccessDenied`, `Throttled`
+  and a replaced key into `Unavailable`, and callers would have retried what they must not. FR-7b rule 10 already had the right
+  rule.
+- "All 202 cases run through the provider and the store" was the size of the file. 20 of them stop when the key is imported, so 182
+  reach the store. The test said so in an early `return` that the text did not follow.
+- The docs say that the caller clears the secret. The samples cleared two of eight arrays, and not after an exception.
+
+Before writing advice for implementers, take the contract rule and ask what a store over a network would do with it. For
+"all N cases reach X", count the cases at X. When the docs give the caller a duty, check that every sample does it, on every exit.
+
+→ Rule: none new. Related: [[L65]], [[L67]]. See
+[the review](https://github.com/OpaqAI/crypto-dotnet/pull/163#pullrequestreview-6586698489).

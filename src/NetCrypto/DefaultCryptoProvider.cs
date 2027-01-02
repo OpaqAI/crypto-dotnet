@@ -30,7 +30,7 @@ public sealed class DefaultCryptoProvider : ICryptoProvider
             KeyType.Secp256k1 => SignSecp256k1(privateKey, data),
             // A member that cannot sign has its own arm, so the default is reached only by a value
             // outside the enum. Both raise the same exception (#113).
-            KeyType.X25519 => throw RawKeyGuard.UnsupportedOperation(keyType, KeyStoreOperation.Sign),
+            KeyType.X25519 or KeyType.MlKem1024 => throw RawKeyGuard.UnsupportedOperation(keyType, KeyStoreOperation.Sign),
             _ => throw RawKeyGuard.UnsupportedOperation(keyType, KeyStoreOperation.Sign)
         };
     }
@@ -52,6 +52,8 @@ public sealed class DefaultCryptoProvider : ICryptoProvider
             KeyType.Secp256k1 => VerifySecp256k1(publicKey, data, signature),
             KeyType.X25519 => throw new ArgumentException(
                 "X25519 is a key agreement algorithm, not a verification algorithm.", nameof(keyType)),
+            KeyType.MlKem1024 => throw new ArgumentException(
+                "ML-KEM-1024 is a key encapsulation algorithm, not a verification algorithm.", nameof(keyType)),
             _ => throw new ArgumentException($"Unsupported key type for verification: {keyType}", nameof(keyType))
         };
     }
@@ -97,7 +99,7 @@ public sealed class DefaultCryptoProvider : ICryptoProvider
             KeyType.P384 => DeriveNistSharedSecret(privateKey, publicKey, ECCurve.NamedCurves.nistP384),
             KeyType.P521 => DeriveNistSharedSecret(privateKey, publicKey, ECCurve.NamedCurves.nistP521),
             // As in Sign: the members that cannot agree have their own arm.
-            KeyType.Ed25519 or KeyType.Secp256k1 =>
+            KeyType.Ed25519 or KeyType.Secp256k1 or KeyType.MlKem1024 =>
                 throw RawKeyGuard.UnsupportedOperation(keyType, KeyStoreOperation.KeyAgreement),
             _ => throw RawKeyGuard.UnsupportedOperation(keyType, KeyStoreOperation.KeyAgreement)
         };
@@ -154,6 +156,7 @@ public sealed class DefaultCryptoProvider : ICryptoProvider
             // As in DeriveSharedSecret: the members that cannot agree have their own arm.
             case KeyType.Ed25519:
             case KeyType.Secp256k1:
+            case KeyType.MlKem1024:
                 throw RawKeyGuard.UnsupportedOperation(keyType, KeyStoreOperation.KeyAgreement);
             default:
                 throw RawKeyGuard.UnsupportedOperation(keyType, KeyStoreOperation.KeyAgreement);

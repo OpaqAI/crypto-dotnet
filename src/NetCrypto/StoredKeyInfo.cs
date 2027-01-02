@@ -79,9 +79,14 @@ public sealed record StoredKeyInfo
     /// result is not the compressed-key multikey the multicodec table defines, not an interoperable
     /// Multikey or did:key value, and <see cref="Multikey.TryDecode(string, out ulong, out byte[])"/>
     /// refuses it.
+    /// <para>
+    /// <b>ML-KEM-1024.</b> The W3C has not chosen a text form for these keys, so this string may change in a
+    /// later version, and did:key does not define them: compare <see cref="PublicKey"/>, and do not publish
+    /// the string as a did:key. Encoding one takes milliseconds, so keep the string. Printing or serializing
+    /// this record encodes it too.
+    /// </para>
     /// </remarks>
-    public string MultibasePublicKey =>
-        Multibase.Encode(Multicodec.Prefix(KeyType.GetMulticodec(), _publicKey), MultibaseEncoding.Base58Btc);
+    public string MultibasePublicKey => MultikeyText.Encode(KeyType, _publicKey);
 
     /// <summary>
     /// Value equality over <see cref="Alias"/>, <see cref="KeyType"/>,

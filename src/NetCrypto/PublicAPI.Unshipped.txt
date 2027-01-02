@@ -206,4 +206,30 @@
 *REMOVED*static NetCrypto.KeyStoreAlgorithms.Bls12381G2Basic.get -> NetCrypto.KeyStoreAlgorithmId
 NetCrypto.CapableInMemoryKeyStore.CapableInMemoryKeyStore(NetCrypto.IKeyGenerator! keyGenerator, NetCrypto.ICryptoProvider! cryptoProvider) -> void
 NetCrypto.CapableInMemoryKeyStore.CapableInMemoryKeyStore(NetCrypto.InMemoryKeyStoreBackend! backend, NetCrypto.KeyStoreNamespaceId namespaceId, NetCrypto.IKeyGenerator! keyGenerator, NetCrypto.ICryptoProvider! cryptoProvider, System.TimeProvider? timeProvider = null) -> void
+NetCrypto.KeyType.MlKem1024 = 8 -> NetCrypto.KeyType
 NetCrypto.KeyType.P521 = 5 -> NetCrypto.KeyType
+NetCrypto.CapableInMemoryKeyStore.DecapsulateAsync(NetCrypto.KeyDecapsulateRequest! request, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<byte[]!>!
+NetCrypto.DefaultKemProvider
+NetCrypto.DefaultKemProvider.Decapsulate(NetCrypto.KeyType keyType, System.ReadOnlySpan<byte> privateKey, System.ReadOnlySpan<byte> ciphertext) -> byte[]!
+NetCrypto.DefaultKemProvider.DefaultKemProvider() -> void
+NetCrypto.DefaultKemProvider.Encapsulate(NetCrypto.KeyType keyType, System.ReadOnlySpan<byte> publicKey) -> NetCrypto.KemEncapsulation!
+NetCrypto.ICapableKeyStore.DecapsulateAsync(NetCrypto.KeyDecapsulateRequest! request, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<byte[]!>!
+NetCrypto.IKemProvider
+NetCrypto.IKemProvider.Decapsulate(NetCrypto.KeyType keyType, System.ReadOnlySpan<byte> privateKey, System.ReadOnlySpan<byte> ciphertext) -> byte[]!
+NetCrypto.IKemProvider.Encapsulate(NetCrypto.KeyType keyType, System.ReadOnlySpan<byte> publicKey) -> NetCrypto.KemEncapsulation!
+NetCrypto.KemEncapsulation
+NetCrypto.KemEncapsulation.Ciphertext.get -> byte[]!
+NetCrypto.KemEncapsulation.GetSharedSecret() -> byte[]!
+NetCrypto.KemEncapsulation.KemEncapsulation(byte[]! ciphertext, byte[]! sharedSecret) -> void
+NetCrypto.KeyStoreOperation.Decapsulate = 8 -> NetCrypto.KeyStoreOperation
+static NetCrypto.KeyStoreAlgorithms.MlKem1024.get -> NetCrypto.KeyStoreAlgorithmId
+NetCrypto.KeyDecapsulateRequest
+NetCrypto.KeyDecapsulateRequest.Algorithm.get -> NetCrypto.KeyStoreAlgorithmId
+NetCrypto.KeyDecapsulateRequest.Algorithm.init -> void
+NetCrypto.KeyDecapsulateRequest.Alias.get -> string!
+NetCrypto.KeyDecapsulateRequest.Alias.init -> void
+NetCrypto.KeyDecapsulateRequest.Ciphertext.get -> System.ReadOnlyMemory<byte>
+NetCrypto.KeyDecapsulateRequest.Ciphertext.init -> void
+NetCrypto.KeyDecapsulateRequest.InstanceId.get -> NetCrypto.KeyInstanceId
+NetCrypto.KeyDecapsulateRequest.InstanceId.init -> void
+NetCrypto.KeyDecapsulateRequest.KeyDecapsulateRequest(string! Alias, NetCrypto.KeyInstanceId InstanceId, NetCrypto.KeyStoreAlgorithmId Algorithm, System.ReadOnlyMemory<byte> Ciphertext) -> void

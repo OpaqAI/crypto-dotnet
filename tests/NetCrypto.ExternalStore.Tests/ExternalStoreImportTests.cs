@@ -282,6 +282,22 @@ public class ExternalStoreImportTests
     }
 
     [Fact]
+    public async Task AnExternalStoreWithoutDecapsulation_AdvertisesNone_AndRefusesIt_ThroughTheInterface()
+    {
+        ICapableKeyStore store = new WrappingExternalKeyStore([0x5A]);
+
+        (await store.GetCapabilitiesAsync()).Capabilities
+            .Should().NotContain(capability => capability.Operation == KeyStoreOperation.Decapsulate);
+
+        // A valid request, so only the missing operation is at fault.
+        var request = new KeyDecapsulateRequest(
+            "kem", new KeyInstanceId("instance"), KeyStoreAlgorithms.MlKem1024, new byte[1568]);
+        (await FluentActions.Awaiting(() => store.DecapsulateAsync(request))
+            .Should().ThrowExactlyAsync<KeyStoreException>())
+            .Which.Error.Should().Be(KeyStoreError.Unsupported);
+    }
+
+    [Fact]
     public async Task AnExternalStore_ImplementsTheAliasOnlyLookup_ThroughTheInterface()
     {
         // Issue #118: GetInfoAsync(alias) moved from the removed IKeyStore onto ICapableKeyStore.

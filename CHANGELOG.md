@@ -9,8 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- NetCrypto now depends on `BouncyCastle.Cryptography` 2.7.0, which will compute ML-KEM-1024 and ML-DSA-87.
-  **There is no public API for either yet.** The package adds one managed assembly of 5.2 MB to a
+- **ML-KEM-1024 key encapsulation (FIPS 203), for post-quantum key exchange.** (#72)
+  - `KeyType.MlKem1024` is a new key type. `DefaultKeyGenerator` generates and imports its keys. The public key
+    is 1568 bytes and the private key is the 64-byte seed, never the 3168-byte expanded key. It cannot sign or do ECDH,
+    and it has no JWK form here.
+  - `IKemProvider` and `DefaultKemProvider`: `Encapsulate` makes a shared secret and a ciphertext from a public
+    key, and `Decapsulate` recovers the secret. `AddNetCrypto()` registers the provider. `Encapsulate` returns a
+    `KemEncapsulation`, whose secret is behind a method so that serializing the object does not write it.
+  - `ICapableKeyStore.DecapsulateAsync` with `KeyDecapsulateRequest`, `KeyStoreOperation.Decapsulate` and
+    `KeyStoreAlgorithms.MlKem1024` does it with a key that stays in its store. `CapableInMemoryKeyStore` supports it
+    with the library's own code, so an `IKemProvider` you register does not reach that store.
+  - **A wrong ciphertext is not an error.** One that was changed, or made for another key, gives a different secret of
+    the same length, as FIPS 203 requires. Use the secret in an authenticated step, such as an AEAD, before you trust it.
+  - **Check whose public key it is before you encapsulate to it.** FIPS 203 allows some keys, such as 1568 zero bytes,
+    for which anyone who sees the ciphertext can compute the secret. NetCrypto does not refuse them.
+  - Do not store `MultibasePublicKey` of an ML-KEM key as its identity. The W3C has not chosen a text form, so the string
+    may change in a later version. Compare `PublicKey`. did:key does not define ML-KEM.
+- NetCrypto now depends on `BouncyCastle.Cryptography` 2.7.0, which computes ML-KEM-1024 and ML-DSA-87.
+  **There is no public API for ML-DSA-87 yet.** The package adds one managed assembly of 5.2 MB to a
   consumer's output. The regular BouncyCastle build is not FIPS validated. (#71)
 
   **If your application already uses BouncyCastle, also through another package, check the restore:**
@@ -41,7 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `CapableInMemoryKeyStore`, and the request types `KeyBbsSignRequest`, `KeyBbsBlindSignRequest` and
     `KeyBbsPseudonymSignRequest`. A store that implements them can delete them;
   - every type whose name starts with `Bbs`, `IBbs` or `DefaultBbs`, and `InMemoryBbsHolderStateStore`.
-    `AddNetCrypto()` registers `ICryptoProvider`, `IKeyGenerator` and `IRandomSource`, and nothing else.
+    `AddNetCrypto()` no longer registers any of them.
 
   A BLS12-381 key is now refused like any unsupported key. `KeyTypeExtensions.FromMulticodec` throws
   `ArgumentException` naming `codec` for `0xEA` and `0xEB`, `JwkConverter.ExtractPublicKey` throws
@@ -53,6 +69,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking change.** If you wrote your own key store, you must add one method before it compiles against 3.0.0.
+  `ICapableKeyStore` has a new member, `DecapsulateAsync(KeyDecapsulateRequest, CancellationToken)`, with no default
+  implementation. (#72)
+  - **Your store does not support ML-KEM:** advertise nothing for it, and throw
+    `new KeyStoreException(KeyStoreError.Unsupported, "...")` from the method. Nothing else changes.
+  - **Your store forwards to another store:** forward this method too. If you cannot, remove the
+    `KeyStoreOperation.Decapsulate` capabilities from what you advertise. Otherwise you promise an operation that fails.
+    Remove `Generate` and `Import` for `KeyType.MlKem1024` too, unless callers can use those keys some other way.
+  - **Your store supports it:** advertise `KeyStoreCapability(KeyType.MlKem1024, KeyStoreOperation.Decapsulate,
+    KeyStoreAlgorithms.MlKem1024, 1568)`. Refuse a ciphertext of another length with `ArgumentException` naming `request`.
+    Never report that a ciphertext did not match the key. Other failures keep the meaning they have for your other
+    operations: `KeyNotFoundException` for a missing or replaced key, `Unsupported` for a key of another type,
+    `AccessDenied`, and `Throttled` with its `RetryAfter`. `Unavailable` is for a backend that failed.
+- **Breaking change.** ML-KEM-1024 keys are now accepted where they used to be refused. (#72)
+  - `KeyTypeExtensions.FromMulticodec` returns `KeyType.MlKem1024` for `0x120d`. If your code relied on the exception to
+    keep unknown key types out, for example when it reads a `did:key`, check the key type yourself.
+  - A `switch` over `KeyType` or `KeyStoreOperation` can meet the new member, and a loop over `KeyType` meets a key type
+    that can neither sign nor agree. Both new members have the number 8.
+  - `CapableInMemoryKeyStore` advertises three more capabilities, so its `Revision` value changes.
+- NetCrypto now needs `NetCid` 1.8.0 or later; it was 1.6.0. (#72)
 - **Breaking change.** Removing the two key types renumbered `KeyType.P521`. **If you stored a `KeyType` as a
   number, convert the stored values before you upgrade, and store the name from now on.**
   - `KeyType.P521` is 5; it was 7. The number 5 was `Bls12381G1`, and 6 and 7 are now outside the enum, so

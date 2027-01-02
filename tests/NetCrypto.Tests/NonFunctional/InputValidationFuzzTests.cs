@@ -8,6 +8,7 @@ namespace NetCrypto.Tests.NonFunctional;
 /// NFR-3 fuzz-lite — drives the Phase-A byte-oriented entry points
 /// (<see cref="DefaultCryptoProvider"/> Sign/Verify/KeyAgreement/DeriveSharedSecret,
 /// <see cref="DefaultKeyGenerator"/> FromPrivateKey/FromPublicKey,
+/// <see cref="DefaultKemProvider"/> Encapsulate/Decapsulate,
 /// <see cref="ConcatKdf.DeriveKey"/>, the <see cref="Hkdf"/> methods, and
 /// <see cref="JwkConverter.ExtractPublicKey"/> with null) with empty, 1-byte, and oversized
 /// (10 000-byte) inputs across all <see cref="KeyType"/> values, asserting any exception
@@ -25,6 +26,7 @@ public class InputValidationFuzzTests
 {
     private static readonly DefaultCryptoProvider Provider = new();
     private static readonly DefaultKeyGenerator Generator = new();
+    private static readonly DefaultKemProvider Kem = new();
 
     /// <summary>Empty, single-byte, and oversized fuzz input lengths.</summary>
     private static readonly int[] InputSizes = [0, 1, 10_000];
@@ -126,6 +128,26 @@ public class InputValidationFuzzTests
     public void DeriveSharedSecret_BothInputsMalformed_ThrowsOnlyContractExceptions(KeyType keyType, int size)
         => AssertValidationContract("DeriveSharedSecret", keyType, $"{Shape(size)} private and public keys",
             () => Provider.DeriveSharedSecret(keyType, new byte[size], new byte[size]));
+
+    // ── DefaultKemProvider ──
+
+    [Theory]
+    [MemberData(nameof(KeyTypeAndSizeMatrix))]
+    public void Encapsulate_MalformedPublicKey_ThrowsOnlyContractExceptions(KeyType keyType, int size)
+        => AssertValidationContract("Encapsulate", keyType, $"{Shape(size)} public key",
+            () => Kem.Encapsulate(keyType, new byte[size]));
+
+    [Theory]
+    [MemberData(nameof(KeyTypeAndSizeMatrix))]
+    public void Decapsulate_MalformedPrivateKey_ThrowsOnlyContractExceptions(KeyType keyType, int size)
+        => AssertValidationContract("Decapsulate", keyType, $"{Shape(size)} private key",
+            () => Kem.Decapsulate(keyType, new byte[size], new byte[1568]));
+
+    [Theory]
+    [MemberData(nameof(KeyTypeAndSizeMatrix))]
+    public void Decapsulate_MalformedCiphertext_ThrowsOnlyContractExceptions(KeyType keyType, int size)
+        => AssertValidationContract("Decapsulate", keyType, $"{Shape(size)} ciphertext",
+            () => Kem.Decapsulate(keyType, ValidKeyPairs[keyType].PrivateKey, new byte[size]));
 
     // ── DefaultKeyGenerator ──
 
@@ -303,6 +325,19 @@ public class InputValidationFuzzTests
             await AssertKeyStoreContractAsync("DeriveSharedSecretAsync", $"{Shape(size)} peer key ({keyType})",
                 () => store.DeriveSharedSecretAsync(new KeyAgreementRequest(alias, created.Info.InstanceId, algorithm, peer)));
         }
+    }
+
+    [Theory]
+    [MemberData(nameof(SizeMatrix))]
+    public async Task CapableStore_MalformedCiphertext_ThrowsOnlyContractExceptions(int size)
+    {
+        using var store = new CapableInMemoryKeyStore(Generator, Provider);
+        var created = await store.GenerateAsync(new KeyGenerateRequest(new KeyOperationId("seed"), "k", KeyType.MlKem1024));
+        var ciphertext = Enumerable.Repeat((byte)0x5A, size).ToArray();
+
+        await AssertKeyStoreContractAsync("DecapsulateAsync", $"{Shape(size)} ciphertext",
+            () => store.DecapsulateAsync(new KeyDecapsulateRequest(
+                "k", created.Info.InstanceId, KeyStoreAlgorithms.MlKem1024, ciphertext)));
     }
 
     [Theory]

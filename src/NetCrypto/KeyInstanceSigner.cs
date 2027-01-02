@@ -241,8 +241,7 @@ public sealed class KeyInstanceSigner : ISigner, IRecoverableDigestSigner
     /// <see cref="Multikey.TryDecode(string, out ulong, out byte[])"/> refuses it. Decode any other
     /// key as <see cref="StoredKeyInfo.MultibasePublicKey"/> describes.
     /// </remarks>
-    public string MultibasePublicKey =>
-        Multibase.Encode(Multicodec.Prefix(KeyType.GetMulticodec(), _publicKey), MultibaseEncoding.Base58Btc);
+    public string MultibasePublicKey => MultikeyText.Encode(KeyType, _publicKey);
 
     /// <summary>
     /// Signs <paramref name="data"/> through the store with this signer's algorithm and key
@@ -505,8 +504,10 @@ public sealed class KeyInstanceSigner : ISigner, IRecoverableDigestSigner
 
                 return;
 
+            // X25519 and ML-KEM-1024 cannot sign: the constructor's capability check refuses them next.
             case KeyType.Ed25519:
             case KeyType.X25519:
+            case KeyType.MlKem1024:
                 if (!keyType.IsValidKeyLength(publicKey.Length))
                     throw new ArgumentException(
                         $"{nameof(StoredKeyInfo)}.{nameof(StoredKeyInfo.PublicKey)} is {publicKey.Length} bytes, " +

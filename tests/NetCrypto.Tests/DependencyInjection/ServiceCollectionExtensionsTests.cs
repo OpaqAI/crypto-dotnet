@@ -19,12 +19,13 @@ public class ServiceCollectionExtensionsTests
         [typeof(ICryptoProvider)] = typeof(DefaultCryptoProvider),
         [typeof(IKeyGenerator)] = typeof(DefaultKeyGenerator),
         [typeof(IRandomSource)] = typeof(DefaultRandomSource),
+        [typeof(IKemProvider)] = typeof(DefaultKemProvider),
     }.ToFrozenDictionary();
 
     public static TheoryData<Type> DefaultProviderServiceTypes => new(DefaultProviderTypes.Keys);
 
     // ----------------------------------------------------------------
-    // FR-9 AC: AddNetCrypto() then resolve — all three interfaces
+    // FR-9 AC: AddNetCrypto() then resolve — all four interfaces
     // yield the defaults.
     // ----------------------------------------------------------------
 
@@ -59,6 +60,17 @@ public class ServiceCollectionExtensionsTests
 
         provider.GetRequiredService<IKeyGenerator>()
             .Should().BeOfType<DefaultKeyGenerator>();
+    }
+
+    [Fact]
+    public void AddNetCrypto_Resolved_IKemProviderIsDefaultKemProvider()
+    {
+        using var provider = new ServiceCollection()
+            .AddNetCrypto()
+            .BuildServiceProvider();
+
+        provider.GetRequiredService<IKemProvider>()
+            .Should().BeOfType<DefaultKemProvider>();
     }
 
     // ----------------------------------------------------------------
@@ -101,6 +113,19 @@ public class ServiceCollectionExtensionsTests
 
         var first = provider.GetRequiredService<IRandomSource>();
         var second = provider.GetRequiredService<IRandomSource>();
+
+        second.Should().BeSameAs(first);
+    }
+
+    [Fact]
+    public void AddNetCrypto_ResolvedTwice_IKemProviderIsSameInstance()
+    {
+        using var provider = new ServiceCollection()
+            .AddNetCrypto()
+            .BuildServiceProvider();
+
+        var first = provider.GetRequiredService<IKemProvider>();
+        var second = provider.GetRequiredService<IKemProvider>();
 
         second.Should().BeSameAs(first);
     }
@@ -152,6 +177,20 @@ public class ServiceCollectionExtensionsTests
             descriptor.ImplementationType.Should().Be(implementationType);
             descriptor.Lifetime.Should().Be(ServiceLifetime.Singleton);
         }
+    }
+
+    [Fact]
+    public void AddNetCrypto_ConsumerKemProviderRegisteredAfterwards_ConsumerWins()
+    {
+        // A substitute serves as an identity token, as above.
+        var consumer = Substitute.For<IKemProvider>();
+
+        using var provider = new ServiceCollection()
+            .AddNetCrypto()
+            .AddSingleton(consumer)
+            .BuildServiceProvider();
+
+        provider.GetRequiredService<IKemProvider>().Should().BeSameAs(consumer, "the last registration wins");
     }
 
     // ----------------------------------------------------------------

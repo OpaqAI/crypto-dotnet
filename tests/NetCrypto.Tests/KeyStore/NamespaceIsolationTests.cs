@@ -56,6 +56,21 @@ public class NamespaceIsolationTests
     }
 
     [Fact]
+    public async Task ANeighbourNamespace_CannotDecapsulateWithTheKey()
+    {
+        using var tenantA = CapableStoreTestSupport.NewStore(_backend, "tenant-a");
+        using var tenantB = CapableStoreTestSupport.NewStore(_backend, "tenant-b");
+
+        var created = await tenantA.GenerateAsync(
+            new KeyGenerateRequest(CapableStoreTestSupport.NewOperationId(), "k", KeyType.MlKem1024));
+        var ciphertext = new DefaultKemProvider().Encapsulate(KeyType.MlKem1024, created.Info.PublicKey).Ciphertext;
+
+        var act = () => tenantB.DecapsulateAsync(
+            new KeyDecapsulateRequest("k", created.Info.InstanceId, KeyStoreAlgorithms.MlKem1024, ciphertext));
+        await act.Should().ThrowAsync<KeyNotFoundException>();
+    }
+
+    [Fact]
     public async Task ANeighbourNamespace_CannotListDigestSignOrCreateASignerForTheKey()
     {
         // The issue #117 members are scoped like every other: ListKeysAsync, the digest request and
