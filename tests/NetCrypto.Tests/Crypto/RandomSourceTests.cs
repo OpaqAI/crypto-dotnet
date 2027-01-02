@@ -242,17 +242,29 @@ public class RandomSourceTests
     public void GetBytes_AllocatesTheArrayItReturnsAndNothingElse(int count)
     {
         // FR-23 rule 3: no scratch buffer. A second buffer would be a second copy of every byte
-        // drawn, left on the heap for someone to remember to clear. The thread's allocation
-        // counter is exact, so the array (count bytes plus its header) is all that may show up.
+        // drawn, left on the heap for someone to remember to clear. If every call allocates one, it
+        // is in every reading, so the smallest reading shows it. A buffer from a pool or on the
+        // stack does not show up here.
+        //
+        // A single reading can be too high with nothing wrong (issue #167): when a background
+        // collection finishes, the runtime drops this thread's allocation buffer, and the counter
+        // then includes the part that was never used, up to 8 KB. No reading is too low. The loop
+        // allocates nothing else, because a small allocation would give the thread a new buffer to
+        // lose in the next reading.
+        const int readings = 10;
         IRandomSource source = new DefaultRandomSource();
-        source.GetBytes(count); // warm up: JIT and one-time allocations happen here
+        var result = source.GetBytes(count); // warm up: JIT and one-time allocations happen here
 
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        var result = source.GetBytes(count);
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        var smallest = long.MaxValue;
+        for (var i = 0; i < readings; i++)
+        {
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            result = source.GetBytes(count);
+            smallest = Math.Min(smallest, GC.GetAllocatedBytesForCurrentThread() - before);
+        }
 
         result.Should().HaveCount(count);
-        allocated.Should().BeInRange(count, count + 256,
+        smallest.Should().BeInRange(count, count + 256,
             "GetBytes allocates the result array and no other buffer");
     }
 
