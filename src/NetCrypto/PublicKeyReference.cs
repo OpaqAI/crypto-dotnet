@@ -33,8 +33,8 @@ public sealed class PublicKeyReference
     }
 
     /// <summary>
-    /// The public key as a Multikey value: base58btc (<c>z</c>) of the key type's multicodec varint
-    /// followed by <see cref="PublicKey"/> as held.
+    /// The public key as a Multikey value: base58btc (<c>z</c>), or base64url (<c>u</c>) for ML-DSA-87, of
+    /// the key type's multicodec varint followed by <see cref="PublicKey"/> as held.
     /// </summary>
     /// <remarks>
     /// For a reference from <see cref="IKeyGenerator.FromPublicKey"/>, which holds the form the
@@ -44,8 +44,8 @@ public sealed class PublicKeyReference
     /// and refuses any other base, a non-minimal varint, a codec that is not a public key type, a
     /// wrong length and an EC key that is not compressed. It does not check the point: pass the
     /// result to <see cref="IKeyGenerator.FromPublicKey"/>. Do not read keys with
-    /// <see cref="Multibase.Decode(string)"/>, which also reads base32, base36 (in either case,
-    /// mixed case included) and base64url, so several strings decode to one key. A reference built
+    /// <see cref="Multibase.Decode(string)"/>, which reads base58btc, base64url, base32 and base36 (the
+    /// last two in either case, mixed case included) for every key type, so several strings decode to one key. A reference built
     /// with an object initializer is encoded as given; for an uncompressed EC key the result is not
     /// a Multikey value, and <see cref="Multikey.TryDecode(string, out ulong, out byte[])"/> refuses it.
     /// <para>

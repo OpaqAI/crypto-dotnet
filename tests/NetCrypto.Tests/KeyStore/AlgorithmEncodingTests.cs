@@ -135,6 +135,7 @@ public class AlgorithmEncodingTests
             ["es384-p1363"] = (96, true),
             ["es512-p1363"] = (132, true),
             ["es256k"] = (64, true),
+            ["ml-dsa-87"] = (4627, true),
             // SEQUENCE header + 2 × (INTEGER header + L + a leading zero): 2 + 2·(2 + 33) = 72,
             // 2 + 2·(2 + 49) = 104, and 3 + 2·(2 + 67) = 141 (138 content bytes need a long length).
             ["es256-der"] = (72, false),

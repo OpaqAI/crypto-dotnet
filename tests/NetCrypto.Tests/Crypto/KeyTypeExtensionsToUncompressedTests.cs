@@ -137,10 +137,12 @@ public class KeyTypeExtensionsToUncompressedTests
     [Theory]
     [InlineData(KeyType.Ed25519)]
     [InlineData(KeyType.X25519)]
+    [InlineData(KeyType.MlKem1024)]
+    [InlineData(KeyType.MlDsa87)]
     public void ToUncompressed_NonSec1KeyType_ThrowsArgumentException(KeyType keyType)
     {
         var act = () => keyType.ToUncompressed(new byte[33]);
-        act.Should().Throw<ArgumentException>().WithParameterName("keyType");
+        act.Should().Throw<ArgumentException>().WithParameterName("keyType").WithMessage("*no SEC1 point encoding*");
     }
 
     [Theory]

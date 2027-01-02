@@ -33,7 +33,7 @@ public static class EcPointValidator
     /// <summary>
     /// Throws <see cref="CryptographicException"/> if <paramref name="x"/> and <paramref name="y"/>
     /// do not represent a valid public-key point on the curve for <paramref name="keyType"/>.
-    /// For Ed25519, X25519 and ML-KEM-1024, which have no SEC1 point, the call is a no-op whatever the
+    /// For Ed25519, X25519, ML-KEM-1024 and ML-DSA-87, which have no SEC1 point, the call is a no-op whatever the
     /// coordinates: it says nothing about such a key, so check one with
     /// <see cref="IKeyGenerator.FromPublicKey"/>. A <paramref name="keyType"/> outside the enum throws
     /// <see cref="ArgumentException"/>.
@@ -67,6 +67,7 @@ public static class EcPointValidator
             case KeyType.Ed25519:
             case KeyType.X25519:
             case KeyType.MlKem1024:
+            case KeyType.MlDsa87:
                 // No SEC1 point to validate: a no-op, unchanged.
                 break;
             default:

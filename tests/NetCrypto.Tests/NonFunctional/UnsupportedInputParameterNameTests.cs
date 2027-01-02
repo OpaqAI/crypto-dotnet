@@ -70,6 +70,7 @@ public class UnsupportedInputParameterNameTests
     [Theory]
     [InlineData(KeyType.Ed25519)]
     [InlineData(KeyType.P256)]
+    [InlineData(KeyType.MlDsa87)]
     public void SignAndVerify_KeyAndFormatBothInvalid_NameFormat(KeyType keyType)
     {
         // The format is also checked before the key bytes: a 1-byte key is wrong for every type.

@@ -74,8 +74,8 @@ All driven by DIDComm v2.1 (`didcomm-dotnet`):
 
 ### 2.6 Key model, generation, and storage — migrates
 
-- `KeyType` enum (Ed25519, X25519, P-256/384/521, secp256k1, and since 3.0.0 ML-KEM-1024) and the `KeyType ⇄ multicodec` mapping.
-- `KeyPair`, `PublicKeyReference`, `StoredKeyInfo`, including `MultibasePublicKey` (multicodec-prefixed, base58btc-multibase public key) via `net-cid`.
+- `KeyType` enum (Ed25519, X25519, P-256/384/521, secp256k1, and since 3.0.0 ML-KEM-1024 and ML-DSA-87) and the `KeyType ⇄ multicodec` mapping.
+- `KeyPair`, `PublicKeyReference`, `StoredKeyInfo`, including `MultibasePublicKey` (multicodec-prefixed public key in multibase: base58btc, or base64url for ML-DSA-87) via `net-cid`.
 - `IKeyGenerator` — random generation, restore-from-private-key, public-only references.
 - EC point validation and SEC1 point decompression utilities.
 - **Signing abstraction:** `ISigner` with `KeyPairSigner` (in-memory) and `KeyStoreSigner` (HSM/vault-backed via `IKeyStore`; private key never leaves the store). Moves here because every domain library signs.
@@ -84,7 +84,7 @@ All driven by DIDComm v2.1 (`didcomm-dotnet`):
 
 ### 2.7 Key representation — migrates
 
-- `JwkConverter`: JWK (RFC 7517) ⇄ raw key bytes + `KeyType`, both directions, for all supported key types except ML-KEM-1024, whose JWK registration is still a draft. NetCrypto is the one place that understands every key representation in the stack: raw bytes, multibase, JWK.
+- `JwkConverter`: JWK (RFC 7517, and RFC 9964 for ML-DSA-87) ⇄ raw key bytes + `KeyType`, both directions, for all supported key types except ML-KEM-1024, whose JWK registration is still a draft. NetCrypto is the one place that understands every key representation in the stack: raw bytes, multibase, JWK.
 - Scope is the JWK *key object* only — no JWS/JWE/JOSE envelope machinery (that is `dataproofs-dotnet` / `didcomm-dotnet` territory).
 
 ### 2.8 Dependency-injection integration
@@ -106,7 +106,7 @@ For the values a consumer draws itself. It is the stack's one place to replace t
 | ML-KEM-1024 key encapsulation | BouncyCastle.Cryptography | FIPS 203 |
 | ML-DSA-87 signatures | BouncyCastle.Cryptography | FIPS 204 |
 
-The backend works the same on all five supported platforms and is tested on each (decision 14). ML-KEM-1024 is public: keys, an `IKemProvider`, and decapsulation inside a key store (PRD FR-25). ML-DSA-87 is still internal; its API lands with issue #70 (PRD FR-26).
+The backend works the same on all five supported platforms and is tested on each (decision 14). ML-KEM-1024 has an interface of its own, `IKemProvider`, and decapsulation inside a key store (PRD FR-25). ML-DSA-87 is one more key type of the signing API: `ICryptoProvider`, the signers and the key stores (PRD FR-26).
 
 ## 3. Out of scope
 
@@ -193,6 +193,7 @@ A second adoption item follows for `didcomm-dotnet`: deleting its internal A256G
 | 12 | Randomness (issue #32) | NetCrypto exposes a public random-byte source (`IRandomSource`) for consumer-drawn values. Key generation always draws from the platform CSPRNG and is never routed through an injectable source | 2026-11-27 |
 | 13 | Pairing-based schemes (issue #151) | Removed in 3.0.0, with no replacement, gate or deprecation window: plain BLS signatures and the BLS12-381 key types, BBS, blind BBS, pseudonyms and holder custody. Their security rests on elliptic-curve pairings, which a quantum computer would break, and no system in production used them. The zkryptium native library and the Nethermind.Crypto.Bls dependency go with them, so NetCrypto ships no native library of its own. Supersedes decisions 6 and 8, and the native build in decision 7 (the source-only repository stays). 2.0.0 is the last version with these schemes | 2026-12-31 |
 | 14 | Post-quantum backend (issue #71) | BouncyCastle.Cryptography 2.7.0, managed code, computes ML-KEM-1024 and ML-DSA-87 on all five supported RIDs, behind an internal seam. .NET 10's own types were not chosen because they do not exist on macOS, and elsewhere depend on OpenSSL 3.5 or a recent Windows 11 or Windows Server 2025. They can be added behind the same seam later. The regular BouncyCastle build is not FIPS validated, and it leaves copies of private keys in memory that NetCrypto cannot clear. Support matrix and review: PRD FR-24 | 2026-12-31 |
+| 15 | Post-quantum API (issues #72, #70) | Encapsulation has its own interface, `IKemProvider`, because no existing operation has its shape. ML-DSA-87 uses the existing signing API. Private keys are seeds. ML-DSA is pure, with an empty context and no options. ML-DSA-87 has a JWK (RFC 9964), and ML-KEM-1024 has none while its registration is a draft. No hybrids in 3.0.0 (issue #152). PRD FR-25 and FR-26 | 2027-01-01 |
 
 ## 10. Open questions and risks
 
@@ -217,5 +218,5 @@ A second adoption item follows for `didcomm-dotnet`: deleting its internal A256G
 - **FIPS 140-3** — the U.S. standard for *validated* cryptographic modules; concerns whose implementation runs, not which algorithm.
 - **JWK** — JSON Web Key (RFC 7517), the JSON representation of a cryptographic key used throughout JOSE.
 - **Keccak-256** — the hash Ethereum uses; the original Keccak submission, with padding different from NIST's finalized SHA3-256.
-- **Multibase / multicodec** — self-describing encodings from the multiformats suite (implemented in `net-cid`); `MultibasePublicKey` is a multicodec-prefixed, base58btc-encoded public key.
+- **Multibase / multicodec** — self-describing encodings from the multiformats suite (implemented in `net-cid`); `MultibasePublicKey` is a multicodec-prefixed public key, in base58btc or, for ML-DSA-87, base64url.
 - **Recoverable ECDSA** — an ECDSA variant whose signature carries a recovery id allowing derivation of the signer's public key from signature + digest; how Ethereum identifies transaction senders.

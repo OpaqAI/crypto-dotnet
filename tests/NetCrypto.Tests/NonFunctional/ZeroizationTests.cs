@@ -567,10 +567,55 @@ public class ZeroizationTests
         var jwk = pair.ToPrivateJwk();
         jwk.D.Should().NotBeNullOrEmpty();
 
-        // The wipe inside ToPrivateJwk must only hit its own transient copy, never the pair.
         pair.PrivateKey.Should().Contain(b => b != 0);
         var again = pair.ToPrivateJwk();
         again.D.Should().Be(jwk.D);
+    }
+
+    [Fact]
+    public void NoNetCryptoCode_ReadsACopyOfAPrivateKey()
+    {
+        // KeyPair.PrivateKey makes an ordinary array. The garbage collector can move it before it is wiped and
+        // leave the old bytes behind, so the library borrows the key with WithPrivateKey instead (FR-18). This
+        // reads the compiled code: it finds a new direct reader, not every way to copy a key.
+        const BindingFlags AllDeclared = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance |
+            BindingFlags.Static | BindingFlags.DeclaredOnly;
+        var calls = typeof(KeyPair).Assembly.GetTypes()
+            .SelectMany(type => type.GetMethods(AllDeclared).Cast<MethodBase>().Concat(type.GetConstructors(AllDeclared)))
+            .SelectMany(method => RandomSourceWiringTests.Instructions(method)
+                .Select(instruction => instruction.Member)
+                .OfType<MethodBase>()
+                .Select(called => (Caller: method, Called: $"{called.DeclaringType!.Name}.{called.Name}")))
+            .ToList();
+
+        calls.Where(call => call.Called == "KeyPair.get_PrivateKey").Should().BeEmpty();
+        calls.Should().Contain(call => call.Called == "KeyPair.WithPrivateKey" && call.Caller.Name == nameof(JwkConverter.ToPrivateJwk),
+            "the reader sees calls on a KeyPair");
+    }
+
+    [Fact]
+    public void ToPrivateJwk_EncodesTheKey_OnlyAfterEveryCheck()
+    {
+        // Nothing can wipe a string. A pair that ToPrivateJwk refuses must leave none with the key, and nobody
+        // can see such a string from outside, so this reads the order of the calls in the compiled code.
+        const BindingFlags AllDeclared = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance |
+            BindingFlags.Static | BindingFlags.DeclaredOnly;
+        static bool Encodes(RandomSourceWiringTests.Instruction instruction) =>
+            instruction.Member is MethodBase { Name: "Encode" };
+        var encoders = typeof(JwkConverter).GetNestedTypes(AllDeclared).Append(typeof(JwkConverter))
+            .SelectMany(type => type.GetMethods(AllDeclared))
+            .Where(method => method.Name.Contains(nameof(JwkConverter.ToPrivateJwk)))
+            .Select(method => RandomSourceWiringTests.Instructions(method).ToList())
+            .Where(instructions => instructions.Any(Encodes))
+            .ToList();
+
+        var body = encoders.Should().ContainSingle("one place turns the key into a string").Subject;
+        body.Count(Encodes).Should().Be(1);
+        body.Should().NotContain(instruction => instruction.BranchesBackward, "the calls then run in the order read here");
+        var encode = body.FindIndex(Encodes);
+        body.FindIndex(instruction => instruction.Member?.Name == "RequireLength").Should().BeInRange(0, encode - 1);
+        body.FindIndex(instruction => instruction.Member?.Name == "DerivePublicKey").Should().BeInRange(0, encode - 1);
+        body.FindLastIndex(instruction => instruction.OpCode == OpCodes.Throw).Should().BeInRange(0, encode - 1);
     }
 
     // --- Concurrent borrow vs. dispose (F1 regression) ---

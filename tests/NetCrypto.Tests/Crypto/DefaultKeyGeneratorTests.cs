@@ -139,6 +139,7 @@ public class DefaultKeyGeneratorTests
     [InlineData(KeyType.P521)]
     [InlineData(KeyType.Secp256k1)]
     [InlineData(KeyType.MlKem1024)]
+    [InlineData(KeyType.MlDsa87)]
     public void Generate_EveryPrivateKeyByteVariesAcrossKeys(KeyType keyType)
     {
         // A byte position that holds the same value in every generated key was never drawn. The
@@ -165,7 +166,7 @@ public class DefaultKeyGeneratorTests
     [Fact]
     public void Generate_Secp256k1_ManyKeysAreAllDistinct()
     {
-        // The one key type whose random bytes NetCrypto draws itself. 1,500 keys from a draw of
+        // One of the key types whose random bytes NetCrypto draws itself. 1,500 keys from a draw of
         // 16 bits or fewer collide with probability above 0.9999999; honest keys collide with
         // probability below 2^-230. A draw of 24 bits or more is beyond what this many keys can
         // show.

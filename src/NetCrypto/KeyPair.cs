@@ -24,6 +24,8 @@ namespace NetCrypto;
 /// <see cref="ToPrivateJwk"/>) are outside this type's control — the same caveat under which
 /// <see cref="System.Security.Cryptography.CryptographicOperations.ZeroMemory"/> itself operates. Prefer
 /// <see cref="WithPrivateKey{T}"/>, which exposes the secret as a span without creating a copy.
+/// For ML-KEM-1024 and ML-DSA-87 the backend also leaves expanded private keys in memory, which disposing the
+/// pair does not clear (see <see cref="DefaultKemProvider"/> and <see cref="DefaultCryptoProvider"/>).
 /// </para>
 /// </remarks>
 public sealed class KeyPair : IDisposable
@@ -232,8 +234,9 @@ public sealed class KeyPair : IDisposable
     }
 
     /// <summary>
-    /// The public key as a Multikey value (e.g., "z6Mkf..."): base58btc (<c>z</c>) of the key
-    /// type's multicodec varint followed by <see cref="PublicKey"/> as held.
+    /// The public key as a Multikey value (e.g., "z6Mkf..."): base58btc (<c>z</c>), or base64url
+    /// (<c>u</c>) for ML-DSA-87, of the key type's multicodec varint followed by <see cref="PublicKey"/>
+    /// as held.
     /// </summary>
     /// <remarks>
     /// For a key pair from <see cref="DefaultKeyGenerator"/>, <see cref="PublicKey"/> is the form the
@@ -243,8 +246,8 @@ public sealed class KeyPair : IDisposable
     /// and refuses any other base, a non-minimal varint, a codec that is not a public key type, a
     /// wrong length and an EC key that is not compressed. It does not check the point: pass the
     /// result to <see cref="IKeyGenerator.FromPublicKey"/>. Do not read keys with
-    /// <see cref="Multibase.Decode(string)"/>, which also reads base32, base36 (in either case,
-    /// mixed case included) and base64url, so several strings decode to one key. A key pair built
+    /// <see cref="Multibase.Decode(string)"/>, which reads base58btc, base64url, base32 and base36 (the
+    /// last two in either case, mixed case included) for every key type, so several strings decode to one key. A key pair built
     /// with an object initializer is encoded as given; for an uncompressed EC key the result is not
     /// a Multikey value, and <see cref="Multikey.TryDecode(string, out ulong, out byte[])"/> refuses it.
     /// <para>
@@ -276,9 +279,10 @@ public sealed class KeyPair : IDisposable
     /// </remarks>
     /// <exception cref="ObjectDisposedException">As for <see cref="ToPublicJwk"/>.</exception>
     /// <exception cref="ArgumentException">As for <see cref="ToPublicJwk"/>. A wrong-length
-    /// <see cref="PrivateKey"/> names <c>privateKey</c>.</exception>
+    /// <see cref="PrivateKey"/> names <c>privateKey</c>. For ML-DSA-87, a <see cref="PublicKey"/> that does
+    /// not belong to <see cref="PrivateKey"/> names <c>publicKey</c>.</exception>
     /// <exception cref="System.Security.Cryptography.CryptographicException">As for
-    /// <see cref="ToPublicJwk"/>.</exception>
+    /// <see cref="JwkConverter.ToPrivateJwk(KeyPair)"/>.</exception>
     public JsonWebKey ToPrivateJwk() => JwkConverter.ToPrivateJwk(this);
 
     /// <summary>

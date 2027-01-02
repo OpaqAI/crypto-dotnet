@@ -32,7 +32,7 @@ public class ProviderDataCopyTests
             .Select(spec => spec.Algorithm.Value).ToArray();
 
     private static readonly KeyType[] KeyTypes =
-        [KeyType.Ed25519, KeyType.P256, KeyType.P384, KeyType.P521, KeyType.Secp256k1];
+        [KeyType.Ed25519, KeyType.P256, KeyType.P384, KeyType.P521, KeyType.Secp256k1, KeyType.MlDsa87];
 
     public static TheoryData<string> SigningAlgorithms() => new(AlgorithmIds);
 
@@ -45,7 +45,7 @@ public class ProviderDataCopyTests
         var advertised = (await store.GetCapabilitiesAsync()).Capabilities
             .Where(capability => capability.Operation == KeyStoreOperation.Sign).ToList();
 
-        AlgorithmIds.Should().HaveCount(8);
+        AlgorithmIds.Should().HaveCount(9);
         AlgorithmIds.Should().BeEquivalentTo(advertised.Select(capability => capability.Algorithm!.Value.Value));
         KeyTypes.Should().BeEquivalentTo(advertised.Select(capability => capability.KeyType).Distinct());
     }

@@ -31,6 +31,7 @@ public class KeyInstanceSignerAcceptanceTests
         { KeyType.Ed25519, "ed25519" },
         { KeyType.P256, "es256-der" },
         { KeyType.Secp256k1, "es256k" },
+        { KeyType.MlDsa87, "ml-dsa-87" },
     };
 
     // FR-7: a test-double store proves the signer never reads private key material. Its

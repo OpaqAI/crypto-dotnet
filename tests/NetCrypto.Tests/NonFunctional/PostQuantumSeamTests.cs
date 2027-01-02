@@ -80,7 +80,7 @@ public class PostQuantumSeamTests
             .Select(call => call.Caller)
             .Should().BeEquivalentTo(new MethodBase[]
             {
-                typeof(MlKem1024).GetMethod(nameof(MlKem1024.EncapsulateWithRandomness), AllDeclared)!,
+                typeof(MlKem1024).GetMethod("EncapsulateChecked", AllDeclared)!,
                 typeof(MlDsa87).GetMethod(nameof(MlDsa87.SignWithRandomness), AllDeclared)!,
             });
     }
@@ -131,7 +131,7 @@ public class PostQuantumSeamTests
             typeof(PostQuantumBackendFault),
         ];
 
-        types.Should().OnlyContain(type => !type.IsVisible, "the public operations are designed in issue #72");
+        types.Should().OnlyContain(type => !type.IsVisible, "the public operations are the providers' (FR-25, FR-26)");
     }
 
     [Fact]
@@ -139,7 +139,13 @@ public class PostQuantumSeamTests
     {
         // Each method copies its secret once, and a finally clears that copy.
         Cleared(nameof(BouncyCastlePostQuantumBackend.ImportMlKemSeed), nameof(CryptographicOperations.ZeroMemory), copies: 1);
+
+        // The ML-DSA seed is copied to a pinned array, so the garbage collector cannot leave an older copy behind.
         Cleared(nameof(BouncyCastlePostQuantumBackend.ImportMlDsaSeed), nameof(CryptographicOperations.ZeroMemory), copies: 1);
+        var import = RandomSourceWiringTests.Instructions(typeof(BouncyCastlePostQuantumBackend)
+            .GetMethod(nameof(BouncyCastlePostQuantumBackend.ImportMlDsaSeed), AllDeclared)!).ToList();
+        var allocation = import.FindIndex(instruction => instruction.Member is { Name: nameof(GC.AllocateArray) });
+        import[allocation - 1].OpCode.Should().Be(OpCodes.Ldc_I4_1, "the last argument is pinned: true");
 
         // The random bytes are copied by SingleDraw; the key and the context copied here are not secret.
         Cleared(nameof(BouncyCastlePostQuantumBackend.EncapsulateMlKem1024), nameof(IDisposable.Dispose), copies: 1);
@@ -167,7 +173,26 @@ public class PostQuantumSeamTests
         new[] { typeof(MlKem1024), typeof(MlDsa87) }
             .SelectMany(front => front.GetMethods(AllDeclared))
             .SelectMany(method => RandomSourceWiringTests.Instructions(method).Where(CopiesASpan).Select(_ => method.Name))
-            .Should().Equal(nameof(MlKem1024.EncapsulateWithRandomness));
+            .Should().Equal("CheckedCopy");
+    }
+
+    [Fact]
+    public void TheProviders_PassTheirArgumentsOnWithoutACopy()
+    {
+        // A copy of a private key made here would be one that nobody clears, and it would be made before the
+        // key's length is checked.
+        MethodInfo[] methods =
+        [
+            typeof(DefaultCryptoProvider).GetMethod(nameof(DefaultCryptoProvider.Sign),
+                [typeof(KeyType), typeof(ReadOnlySpan<byte>), typeof(ReadOnlySpan<byte>), typeof(EcdsaSignatureFormat)])!,
+            typeof(DefaultCryptoProvider).GetMethod(nameof(DefaultCryptoProvider.Verify),
+                [typeof(KeyType), typeof(ReadOnlySpan<byte>), typeof(ReadOnlySpan<byte>), typeof(ReadOnlySpan<byte>), typeof(EcdsaSignatureFormat)])!,
+            typeof(DefaultKemProvider).GetMethod(nameof(DefaultKemProvider.Encapsulate))!,
+            typeof(DefaultKemProvider).GetMethod(nameof(DefaultKemProvider.Decapsulate))!,
+        ];
+
+        foreach (var method in methods)
+            RandomSourceWiringTests.Instructions(method).Should().NotContain(instruction => CopiesASpan(instruction), method.Name);
     }
 
     [Fact]

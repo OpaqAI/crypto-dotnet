@@ -15,7 +15,13 @@ public interface IKeyGenerator
     KeyPair Generate(KeyType keyType);
 
     /// <summary>Restore a key pair from an existing private key. For ML-KEM-1024 that is the 64-byte seed
-    /// <c>d ‖ z</c>, not the expanded decapsulation key.</summary>
+    /// <c>d ‖ z</c>, not the expanded decapsulation key. For ML-DSA-87 it is the 32-byte seed <c>ξ</c>, not the
+    /// expanded private key.</summary>
+    /// <remarks>
+    /// A private key does not say its type. 32 bytes can be a key of several types, so check where the type
+    /// came from: with the wrong one you get another key pair, not an error. Do not use the same bytes for keys
+    /// of two types: whoever breaks a P-256 or secp256k1 key, for example, then has the other one too.
+    /// </remarks>
     /// <exception cref="ArgumentException"><paramref name="keyType"/> is outside the enum, or
     /// <paramref name="privateKey"/> is not a valid private key for it.
     /// <see cref="DefaultKeyGenerator"/> names the parameter at fault, <paramref name="keyType"/>
@@ -32,7 +38,8 @@ public interface IKeyGenerator
     /// <remarks>
     /// A valid key is not a trusted one: nothing here shows that anyone holds the private key. For some ML-KEM-1024
     /// keys, such as 1568 zero bytes, anyone who sees a ciphertext can compute its secret, and FIPS 203 accepts the
-    /// key. Accept a key because of where it came from.
+    /// key. For some ML-DSA-87 keys, such as 2592 zero bytes, anyone can make a signature that verifies, and FIPS 204
+    /// accepts both the key and the signature. Accept a key because of where it came from.
     /// </remarks>
     PublicKeyReference FromPublicKey(KeyType keyType, ReadOnlySpan<byte> publicKey);
 

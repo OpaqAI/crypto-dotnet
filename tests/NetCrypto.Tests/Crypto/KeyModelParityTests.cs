@@ -127,7 +127,7 @@ public class KeyModelParityTests
     public void GetMulticodec_FromMulticodec_IsIdentityForEveryKeyType()
     {
         var allKeyTypes = Enum.GetValues<KeyType>();
-        allKeyTypes.Should().HaveCount(7);
+        allKeyTypes.Should().HaveCount(8);
 
         foreach (var keyType in allKeyTypes)
         {
@@ -153,6 +153,7 @@ public class KeyModelParityTests
     [InlineData(KeyType.P384)]
     [InlineData(KeyType.P521)]
     [InlineData(KeyType.Secp256k1)]
+    [InlineData(KeyType.MlDsa87)]
     public void Generate_SigningKeyType_SignVerifyRoundTripSucceeds(KeyType keyType)
     {
         var keyPair = _generator.Generate(keyType);

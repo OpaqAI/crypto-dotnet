@@ -1,9 +1,9 @@
 # NetCrypto
 
 Unified cryptographic primitives for the NetCid/NetDid library stack: EdDSA, ECDSA
-(NIST curves and secp256k1, including recoverable), X25519/ECDH, KDFs, AEADs, hashing
-(including Keccak-256), a key model with multibase/multicodec encoding, signing and
-key-store abstractions, and JWK conversion.
+(NIST curves and secp256k1, including recoverable), post-quantum ML-DSA-87 and ML-KEM-1024,
+X25519/ECDH, KDFs, AEADs, hashing (including Keccak-256), a key model with
+multibase/multicodec encoding, signing and key-store abstractions, and JWK conversion.
 
 NetCrypto is the single home for every cryptographic primitive in the stack, behind
 stable interfaces, so that no domain library (`net-did`, `dataproofs-dotnet`,
@@ -45,11 +45,13 @@ It is the strict inverse, so one key has one string: it refuses any other base, 
 a non-key multicodec, a wrong length and an EC key that is not compressed. It does not check the
 point, so pass `KeyTypeExtensions.FromMulticodec(codec)` and `key` to `IKeyGenerator.FromPublicKey`,
 which checks the point for the EC key types, the coefficients for ML-KEM-1024, and the length only for
-Ed25519 and X25519. None of these checks shows that someone holds the private key, and for some ML-KEM-1024
-keys, such as 1568 zero bytes, anyone who sees a ciphertext can compute its secret. Accept a key because of
-where it came from.
-Do not read keys with `NetCid.Multibase.Decode`: it also reads base32 and base36 (each in any case,
-mixed case included) and base64url, so several strings decode to the same key.
+Ed25519, X25519 and ML-DSA-87. None of these checks shows that someone holds the private key, and some
+valid post-quantum keys protect nothing. With 2592 zero bytes for ML-DSA-87, anyone can make a signature that
+verifies. With 1568 zero bytes for ML-KEM-1024, anyone who sees a ciphertext can compute its secret. Accept a
+key because of where it came from. An ML-DSA-87 key starts with `u` (base64url), as did:key requires for that
+type, and every other key with `z` (base58btc).
+Do not read keys with `NetCid.Multibase.Decode`: it reads base58btc, base64url, base32 and base36 (the last
+two in any case, mixed case included) for every key type, so several strings decode to the same key.
 
 With dependency injection (`Microsoft.Extensions.DependencyInjection`):
 
@@ -79,6 +81,18 @@ ISigner signer = await store.CreateSignerAsync(       // a signer bound to that 
 [CHANGELOG](CHANGELOG.md) maps every removed member to its replacement. 3.0.0 removed key types and
 signature schemes that have no replacement here, and with them renumbered `KeyType.P521`: store a
 key type by name, not by number. The CHANGELOG says how to convert numbers stored by 2.x.
+
+Post-quantum signatures with ML-DSA-87 use the same calls as the other key types:
+
+```csharp
+using var signingKey = keyGen.Generate(KeyType.MlDsa87);      // 2592-byte public key, 32-byte private key
+byte[] pqSignature = signingKey.WithPrivateKey(               // 4627 bytes, different on every call
+    seed => crypto.Sign(KeyType.MlDsa87, seed, data));
+bool pqValid = crypto.Verify(KeyType.MlDsa87, signingKey.PublicKey, data, pqSignature);
+```
+
+NetCrypto always signs with an empty context, as RFC 9964 requires for JOSE and COSE, so a signature made
+elsewhere with a context does not verify here.
 
 Post-quantum key exchange with ML-KEM-1024. The recipient makes a key, and the sender uses its public half:
 
@@ -318,6 +332,7 @@ library's own ML-KEM code, so an `IKemProvider` you register does not reach this
 | `es384-der` / `es384-p1363` | P-384 | Sign | DER / 96-byte `R‖S` |
 | `es512-der` / `es512-p1363` | P-521 | Sign | DER / 132-byte `R‖S` |
 | `es256k` | secp256k1 | Sign | 64-byte compact `R‖S` (no DER variant exists) |
+| `ml-dsa-87` | ML-DSA-87 | Sign | 4627 bytes (FIPS 204, pure, empty context) |
 | `ecdh-x25519` / `ecdh-p256` / `ecdh-p384` / `ecdh-p521` | resp. | KeyAgreement | raw Z: 32 / 32 / 48 / 66 bytes |
 | `ml-kem-1024` | ML-KEM-1024 | Decapsulate | 32-byte shared secret, from a 1568-byte ciphertext |
 
@@ -325,26 +340,45 @@ library's own ML-KEM code, so an `IKemProvider` you register does not reach this
 
 Every primitive is tested against the test vectors of its governing specification.
 
-| Capability | Algorithm(s) | Backend | Specification | Vectors in test suite |
-|---|---|---|---|---|
-| Signatures | EdDSA (Ed25519) | NSec (libsodium) | RFC 8032 | §7.1 TEST 1–3 |
-| Signatures | ECDSA P-256 / P-384 / P-521, DER and IEEE P1363 | .NET BCL | FIPS 186-5 | cross-format + round-trip; strict DER against RFC 6979 A.2.5–A.2.7 published signatures (one accepted spelling per `(r, s)`, checked before the platform verifier) |
-| Signatures | ECDSA secp256k1 (SHA-256 prehash, 64-byte compact; low-S signing, low/high-S verification) | NBitcoin.Secp256k1 | SEC 2 / RFC 8812 ES256K | round-trip + high-S interop |
-| Signatures | Recoverable secp256k1 over a caller-supplied digest | NBitcoin.Secp256k1 | SEC 2; raw recovery id (no EVM `v`-encoding) | EIP-155 example vector |
-| Key agreement | X25519 (+ HKDF-SHA256 convenience) | NSec | RFC 7748 / RFC 5869 | two-party equality |
-| Key agreement | Raw ECDH Z: X25519, P-256, P-384, P-521 | BCL | RFC 7518 §4.6 usage | two-party equality |
-| KDF | Concat KDF | managed | NIST SP 800-56A §5.8.1 | parity tests |
-| KDF | HKDF (SHA-256/384/512) | BCL | RFC 5869 | Appendix A cases 1, 3 |
-| Hashing | SHA-256 / SHA-384 / SHA-512 | BCL | FIPS 180-4 | known answers ("abc", "") |
-| Hashing | **Keccak-256** (original padding `0x01` — *not* SHA3-256) | vendored sponge | Keccak submission / Ethereum | KATs, 1000-input differential vs reference, SHA3 negative control, address KAT |
-| AEAD | AES-256-GCM (`A256GCM`) | BCL `AesGcm` | NIST SP 800-38D | NIST CAVP vectors |
-| AEAD | AES-256-CBC + HMAC-SHA-512 (`A256CBC-HS512`) | composed from BCL | RFC 7518 §5.2.2 | Appendix B.3 |
-| AEAD | XChaCha20-Poly1305 (`XC20P`) | NSec | draft-irtf-cfrg-xchacha-03 | Appendix A.3 |
-| Key wrap | AES Key Wrap (`A256KW`) | managed | RFC 3394 | §4.3, §4.6 |
-| Random bytes | CSPRNG output for salts, nonces and IVs (`IRandomSource`) | BCL `RandomNumberGenerator` (CNG on Windows, OpenSSL on Linux, CommonCrypto on macOS) | — | none (the output is random): length, argument, isolation and wiring tests |
-| Key encapsulation | ML-KEM-1024, post-quantum | BouncyCastle | FIPS 203 | NIST ACVP; Wycheproof (202 cases) |
-| Key model | `KeyType` ⇄ multicodec, `MultibasePublicKey` | NetCid | multiformats | golden parity values; `Multikey.TryDecode` round-trip per key type and refusal of other spellings |
-| Key repr. | JWK ⇄ raw key bytes (all key types except ML-KEM-1024) | Microsoft.IdentityModel.Tokens | RFC 7517 | round-trips |
+The last column is the verdict on the **algorithm** in this project's
+[impact report](tasks/pqc-impact-report-20261230.md) of 30 December 2026. It is explained below the table.
+
+| Capability | Algorithm(s) | Backend | Specification | Vectors in test suite | Approval |
+|---|---|---|---|---|---|
+| Signatures | ML-DSA-87, post-quantum (pure, empty context, hedged) | BouncyCastle | FIPS 204; RFC 9964 for JWK and JOSE use | NIST ACVP; Wycheproof (241 cases); RFC 9964 appendix A | **Adopt** |
+| Signatures | EdDSA (Ed25519) | NSec (libsodium) | RFC 8032 | §7.1 TEST 1–3 | End by 2027 |
+| Signatures | ECDSA P-256 / P-384 / P-521, DER and IEEE P1363 | .NET BCL | FIPS 186-5 | cross-format + round-trip; strict DER against RFC 6979 A.2.5–A.2.7 published signatures (one accepted spelling per `(r, s)`, checked before the platform verifier) | P-256: end by 2027. P-384, P-521: interim |
+| Signatures | ECDSA secp256k1 (SHA-256 prehash, 64-byte compact; low-S signing, low/high-S verification) | NBitcoin.Secp256k1 | SEC 2 / RFC 8812 ES256K | round-trip + high-S interop | End by 2027 |
+| Signatures | Recoverable secp256k1 over a caller-supplied digest | NBitcoin.Secp256k1 | SEC 2; raw recovery id (no EVM `v`-encoding) | EIP-155 example vector | End by 2027 |
+| Key encapsulation | ML-KEM-1024, post-quantum | BouncyCastle | FIPS 203 | NIST ACVP; Wycheproof (202 cases) | **Adopt** |
+| Key agreement | X25519 (+ HKDF-SHA256 convenience) | NSec | RFC 7748 / RFC 5869 | two-party equality | End by 2027 |
+| Key agreement | Raw ECDH Z: X25519, P-256, P-384, P-521 | BCL | RFC 7518 §4.6 usage | two-party equality | X25519, P-256: end by 2027. P-384, P-521: interim |
+| KDF | Concat KDF | managed | NIST SP 800-56A §5.8.1 | parity tests | Keep |
+| KDF | HKDF (SHA-256/384/512) | BCL | RFC 5869 | Appendix A cases 1, 3 | Keep |
+| Hashing | SHA-256 / SHA-384 / SHA-512 | BCL | FIPS 180-4 | known answers ("abc", "") | Keep |
+| Hashing | **Keccak-256** (original padding `0x01` — *not* SHA3-256) | vendored sponge | Keccak submission / Ethereum | KATs, 1000-input differential vs reference, SHA3 negative control, address KAT | Keep; not a NIST algorithm |
+| AEAD | AES-256-GCM (`A256GCM`) | BCL `AesGcm` | NIST SP 800-38D | NIST CAVP vectors | Keep |
+| AEAD | AES-256-CBC + HMAC-SHA-512 (`A256CBC-HS512`) | composed from BCL | RFC 7518 §5.2.2 | Appendix B.3 | Keep |
+| AEAD | XChaCha20-Poly1305 (`XC20P`) | NSec | draft-irtf-cfrg-xchacha-03 | Appendix A.3 | Keep; not a NIST algorithm |
+| Key wrap | AES Key Wrap (`A256KW`) | managed | RFC 3394 | §4.3, §4.6 | Keep |
+| Random bytes | CSPRNG output for salts, nonces and IVs (`IRandomSource`) | BCL `RandomNumberGenerator` (CNG on Windows, OpenSSL on Linux, CommonCrypto on macOS) | — | none (the output is random): length, argument, isolation and wiring tests | — |
+| Key model | `KeyType` ⇄ multicodec, `MultibasePublicKey` | NetCid | multiformats | golden parity values; `Multikey.TryDecode` round-trip per key type and refusal of other spellings | — |
+| Key repr. | JWK ⇄ raw key bytes (all key types except ML-KEM-1024) | Microsoft.IdentityModel.Tokens | RFC 7517; RFC 9964 for ML-DSA-87 | round-trips; RFC 9964 appendix A | — |
+
+**What the approval column means.** The verdicts follow the joint government statement of December 2026 and
+NIST's transition schedule, as read on 30 December 2026.
+
+- **Adopt:** the post-quantum target. NIST approves both algorithms, and CNSA 2.0 requires these two sizes.
+- **Interim:** acceptable to NIST until the end of 2028, then deprecated, and disallowed for new use after
+  2032. Use it only where you cannot use a post-quantum algorithm yet. Of these curves, only P-384 is in CNSA 1.0.
+- **End by 2027:** start nothing new on it. NIST disallows new signatures and key establishment with Ed25519 and
+  P-256 after 31 December 2027. Its schedule has no row for X25519 or secp256k1, and the report gives them the
+  same date.
+- **Keep:** not affected.
+
+It is a verdict on the algorithm, not on this code: NetCrypto is not FIPS validated (see
+"Security posture" below). Protocols such as did:key, ES256K and Ethereum can still require an algorithm
+that is on its way out.
 
 **ECDSA signatures are not unique per message.** For every ECDSA key type above — P-256, P-384,
 P-521 and secp256k1 — both `(R, S)` and `(R, n − S)` are valid signatures over the same key and
@@ -365,14 +399,20 @@ This aligned secp256k1 with the NIST curves' long-standing behavior rather than 
 one. `Secp256k1Recoverable` is likewise high-S tolerant and documents that recovery hands the
 canonicality decision to the caller.
 
+**ML-DSA-87 signatures are not unique either.** `DefaultCryptoProvider` puts fresh random bytes into each one, and
+whoever holds the private key can make any number of valid signatures of one message. FIPS 204 designed it so that nobody
+else can. The advice is the same:
+bind replay protection to the message.
+
 **Compare decoded values, not spellings.** Deny lists, key pinning, replay caches, deduplication and
 RFC 7638 JWK thumbprints all compare bytes or text, so they need to know which inputs have one
 accepted spelling. Since 2.0.0 ([#83](https://github.com/OpaqAI/crypto-dotnet/issues/83)), NetCrypto
 accepts only one spelling of:
 
 - an EC JWK's `x` and `y`: exactly the curve's coordinate width, in unpadded base64url;
+- an ML-DSA-87 JWK's `pub`, since 3.0.0: exactly 2592 bytes, in unpadded base64url;
 - a NIST-curve DER signature in `Verify`: the DER encoding of its `(r, s)`;
-- a multibase key read with `NetCid.Multikey.TryDecode`: the one base58btc string
+- a multibase key read with `NetCid.Multikey.TryDecode`: the one string
   `MultibasePublicKey` writes for a key in the compressed form the key model stores.
 
 It also no longer accepts the hybrid spelling (`0x06`/`0x07`) of a secp256k1 public key in `Verify`,
@@ -535,9 +575,9 @@ release or draft, verify its tag and assets before completing it manually.
   deliberately out of scope — they belong to the consumer layers. `ICapableKeyStore` gives a
   store the *self-description* that makes routing possible; it does not add the routing, and no
   router, profile, or policy machinery ships here.
-- **Post-quantum key memory.** NetCrypto clears its own copies of an ML-KEM seed. BouncyCastle makes others,
-  among them an expanded private key on every decapsulation, and offers no way to clear them. They stay in memory
-  until the garbage collector reuses it (PRD FR-24 rule 8).
+- **Post-quantum key memory.** NetCrypto clears its own copies of an ML-KEM or ML-DSA seed. BouncyCastle makes
+  others, among them an expanded private key every time a private key is generated, imported or used, and offers
+  no way to clear them. They stay in memory until the garbage collector reuses it (PRD FR-24 rule 8).
 - **Security posture.** None of the wrapped backends is independently audited or
   FIPS-validated; this is documented openly rather than implied otherwise.
 

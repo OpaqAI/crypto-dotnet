@@ -35,6 +35,7 @@ public class KeyInstanceSignerTests
         { "es512-der", KeyType.P521 },
         { "es512-p1363", KeyType.P521 },
         { "es256k", KeyType.Secp256k1 },
+        { "ml-dsa-87", KeyType.MlDsa87 },
     };
 
     // ------------------------------------------------------------ round trips
@@ -1804,6 +1805,7 @@ public class KeyInstanceSignerTests
         { "es512-der", KeyType.P521, true },
         { "es512-p1363", KeyType.P521, false },
         { "es256k", KeyType.Secp256k1, false },
+        { "ml-dsa-87", KeyType.MlDsa87, false },
     };
 
     [Theory]
@@ -1893,17 +1895,20 @@ public class KeyInstanceSignerTests
         await FluentActions.Awaiting(() => signer.SignAsync(Payload)).Should().ThrowExactlyAsync<CryptographicException>();
     }
 
-    [Fact]
-    public async Task HostileStore_Ordinary_ThatKeepsAndRewritesItsResult_CannotChangeWhatWasReturned()
+    [Theory]
+    [InlineData(KeyType.Ed25519, "ed25519")]
+    [InlineData(KeyType.MlDsa87, "ml-dsa-87")]
+    public async Task HostileStore_Ordinary_ThatKeepsAndRewritesItsResult_CannotChangeWhatWasReturned(
+        KeyType keyType, string algorithm)
     {
         using var inner = CapableStoreTestSupport.NewStore();
-        var info = await SeedInfoAsync(inner, KeyType.Ed25519);
+        var info = await SeedInfoAsync(inner, keyType);
         byte[]? retained = null;
         var store = new HostileCapableStore(inner)
         {
             Sign = async (request, ct) => retained = await inner.SignAsync(request, ct),
         };
-        var signer = new KeyInstanceSigner(store, info, SignCapability(KeyType.Ed25519, KeyStoreAlgorithms.Ed25519));
+        var signer = new KeyInstanceSigner(store, info, SignCapability(keyType, new KeyStoreAlgorithmId(algorithm)));
 
         var signature = await signer.SignAsync(Payload);
         var returned = (byte[])signature.Clone();
@@ -1911,7 +1916,7 @@ public class KeyInstanceSignerTests
 
         signature.Should().Equal(returned);
         signature.Should().NotBeSameAs(retained);
-        CapableStoreTestSupport.CryptoProvider.Verify(KeyType.Ed25519, info.PublicKey, Payload, signature).Should().BeTrue();
+        CapableStoreTestSupport.CryptoProvider.Verify(keyType, info.PublicKey, Payload, signature).Should().BeTrue();
     }
 
     [Fact]
@@ -1943,6 +1948,7 @@ public class KeyInstanceSignerTests
     [Theory]
     [InlineData("ed25519", KeyType.Ed25519, "exactly 64 bytes")]
     [InlineData("es256-der", KeyType.P256, "at most 72 bytes")]
+    [InlineData("ml-dsa-87", KeyType.MlDsa87, "exactly 4627 bytes")]
     public async Task HostileStore_Ordinary_OversizedSignature_IsRefusedBeforeItIsCopied(string id, KeyType keyType, string expected)
     {
         // Review finding 3 (PR #125): the signer copied whatever the store returned before it

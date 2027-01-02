@@ -13,8 +13,8 @@ public interface ISigner
     ReadOnlyMemory<byte> PublicKey { get; }
 
     /// <summary>
-    /// The public key as a Multikey value (e.g., "z6Mkf..."): base58btc (<c>z</c>) of the key
-    /// type's multicodec varint followed by <see cref="PublicKey"/>.
+    /// The public key as a Multikey value (e.g., "z6Mkf..."): base58btc (<c>z</c>), or base64url
+    /// (<c>u</c>) for ML-DSA-87, of the key type's multicodec varint followed by <see cref="PublicKey"/>.
     /// </summary>
     /// <remarks>
     /// NetCrypto's signers encode <see cref="PublicKey"/> as held, as
@@ -25,9 +25,9 @@ public interface ISigner
     /// key, and refuses any other base, a non-minimal varint, a codec that is not a public key type,
     /// a wrong length and an EC key that is not compressed, so it refuses an uncompressed key. It
     /// does not check the point: pass the result to <see cref="IKeyGenerator.FromPublicKey"/>. Do
-    /// not read keys with <see cref="NetCid.Multibase.Decode(string)"/>, which also reads base32,
-    /// base36 (in either case, mixed case included) and base64url, so several strings decode to
-    /// one key.
+    /// not read keys with <see cref="NetCid.Multibase.Decode(string)"/>, which reads base58btc,
+    /// base64url, base32 and base36 (the last two in either case, mixed case included) for every key
+    /// type, so several strings decode to one key.
     /// </remarks>
     string MultibasePublicKey { get; }
 

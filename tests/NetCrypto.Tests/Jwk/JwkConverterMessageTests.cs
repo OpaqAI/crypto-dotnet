@@ -8,7 +8,7 @@ namespace NetCrypto.Tests.Jwk;
 
 /// <summary>
 /// Issue #139 (NFR-3): <see cref="JwkConverter.ExtractPublicKey"/> refuses an unsupported <c>kty</c>, or a
-/// <c>crv</c> its <c>kty</c> does not support, by naming the supported values. A JWK usually comes from
+/// <c>crv</c> or AKP <c>alg</c> its <c>kty</c> does not support, by naming the supported values. A JWK usually comes from
 /// another party (a JWE <c>epk</c>, a DID document, a JWKS), so the message never repeats the JWK's text:
 /// not its length and not its control characters. The refusal of a malformed coordinate, and every message
 /// in its inner-exception chain, does not repeat the coordinate either: the chain is the same for another
@@ -17,21 +17,26 @@ namespace NetCrypto.Tests.Jwk;
 /// </summary>
 public class JwkConverterMessageTests
 {
-    /// <summary>The JWK member a test makes unsupported: OKP <c>crv</c>, EC <c>crv</c>, or <c>kty</c>.</summary>
+    /// <summary>The JWK member a test makes unsupported: OKP <c>crv</c>, EC <c>crv</c>, <c>kty</c>, or AKP
+    /// <c>alg</c>.</summary>
     public enum Site
     {
         OkpCrv,
         EcCrv,
         Kty,
+        AkpAlg,
     }
 
-    /// <summary>The coordinate a test makes malformed: <c>x</c> or <c>y</c> of a P-256 JWK, or <c>x</c> of
-    /// an Ed25519 JWK.</summary>
+    /// <summary>The member that holds the key and that a test makes malformed: <c>x</c> or <c>y</c> of a P-256
+    /// JWK, <c>x</c> of an Ed25519 JWK, or <c>pub</c> of an ML-DSA-87 JWK. Only a <c>pub</c> as long as an
+    /// ML-DSA-87 key's is decoded, so there is one that repeats the value up to that length.</summary>
     public enum Coordinate
     {
         EcX,
         EcY,
         OkpX,
+        AkpPub,
+        AkpPubAtFullWidth,
     }
 
     /// <summary>The malformed coordinate value a test plants.</summary>
@@ -57,6 +62,7 @@ public class JwkConverterMessageTests
     [InlineData(Site.OkpCrv)]
     [InlineData(Site.EcCrv)]
     [InlineData(Site.Kty)]
+    [InlineData(Site.AkpAlg)]
     public void ExtractPublicKey_UnsupportedMemberOfOneMebibyte_MessageIsBoundedAndOmitsTheValue(Site site)
     {
         var value = new string('Z', 1 << 20);
@@ -72,6 +78,7 @@ public class JwkConverterMessageTests
     [InlineData(Site.OkpCrv)]
     [InlineData(Site.EcCrv)]
     [InlineData(Site.Kty)]
+    [InlineData(Site.AkpAlg)]
     public void ExtractPublicKey_UnsupportedMemberWithControlCharacters_MessageCarriesNoneOfThem(Site site)
     {
         var message = Refusal(WithMember(site, LogInjection)).Message;
@@ -88,12 +95,13 @@ public class JwkConverterMessageTests
     [InlineData(Site.OkpCrv, "{\"kty\":\"OKP\",\"crv\":\"x\\r\\nforged line\\u0000\\u001b[31mred\",\"x\":\"AA\"}")]
     [InlineData(Site.EcCrv, "{\"kty\":\"EC\",\"crv\":\"x\\r\\nforged line\\u0000\\u001b[31mred\",\"x\":\"AA\",\"y\":\"AA\"}")]
     [InlineData(Site.Kty, "{\"kty\":\"x\\r\\nforged line\\u0000\\u001b[31mred\"}")]
+    [InlineData(Site.AkpAlg, "{\"kty\":\"AKP\",\"alg\":\"x\\r\\nforged line\\u0000\\u001b[31mred\",\"pub\":\"AA\"}")]
     public void ExtractPublicKey_JsonEscapedControlCharacters_MessageCarriesNoneOfThem(Site site, string json)
     {
         // The C# source holds the JSON escapes (\r, \n, \u0000, \u001b as text), so the JSON parser, not the
         // compiler, decodes them: the value ExtractPublicKey reads holds the raw characters.
         var jwk = new JsonWebKey(json);
-        var parsed = site == Site.Kty ? jwk.Kty : jwk.Crv;
+        var parsed = site switch { Site.Kty => jwk.Kty, Site.AkpAlg => jwk.Alg, _ => jwk.Crv };
         parsed.Should().Contain("\r\nforged line", "the JSON parser decodes the escapes before ExtractPublicKey reads the member");
         parsed!.Where(c => c is '\0' or '\u001b').Should().Equal(new[] { '\0', '\u001b' },
             "the JSON parser decodes \\u0000 and \\u001b to NUL and ESC");
@@ -110,31 +118,35 @@ public class JwkConverterMessageTests
     [InlineData(Site.OkpCrv)]
     [InlineData(Site.EcCrv)]
     [InlineData(Site.Kty)]
+    [InlineData(Site.AkpAlg)]
     public void ExtractPublicKey_UnsupportedMember_ListsExactlyTheValuesToPublicJwkEmits(Site site)
     {
-        // The values ToPublicJwk emits for this member (OKP curves, EC curves, or key types), from the JWK of
-        // every key type but ML-KEM-1024, which has none, each of which ExtractPublicKey accepts back as that key type. So this checks that the
-        // message lists exactly those values and that ExtractPublicKey accepts each; it cannot check that
-        // ExtractPublicKey accepts nothing else, which would take every string.
+        // The values ToPublicJwk emits for this member (OKP curves, EC curves, key types, or AKP algorithms),
+        // from the JWK of every key type but ML-KEM-1024, which has none. ExtractPublicKey accepts each of
+        // them back as that key type. So this checks that the message lists exactly those values and that
+        // ExtractPublicKey accepts each; it cannot check that ExtractPublicKey accepts nothing else, which
+        // would take every string.
         var emitted = Enum.GetValues<KeyType>().Where(keyType => keyType != KeyType.MlKem1024).Select(keyType =>
         {
             using var pair = KeyGen.Generate(keyType);
             var jwk = JwkConverter.ToPublicJwk(pair);
             JwkConverter.ExtractPublicKey(jwk).KeyType.Should().Be(keyType);
-            return (jwk.Kty, jwk.Crv);
+            return (jwk.Kty, jwk.Crv, jwk.Alg);
         }).ToList();
         var emittedHere = site switch
         {
-            Site.OkpCrv => emitted.Where(pair => pair.Kty == "OKP").Select(pair => pair.Crv),
-            Site.EcCrv => emitted.Where(pair => pair.Kty == "EC").Select(pair => pair.Crv),
-            _ => emitted.Select(pair => pair.Kty),
+            Site.OkpCrv => emitted.Where(jwk => jwk.Kty == "OKP").Select(jwk => jwk.Crv),
+            Site.EcCrv => emitted.Where(jwk => jwk.Kty == "EC").Select(jwk => jwk.Crv),
+            Site.AkpAlg => emitted.Where(jwk => jwk.Kty == "AKP").Select(jwk => jwk.Alg),
+            _ => emitted.Select(jwk => jwk.Kty),
         };
         var message = MessageForAnotherValue(site);
 
-        const string Lead = "expected one of ";
-        var start = message.IndexOf(Lead, StringComparison.Ordinal);
-        start.Should().BeGreaterThanOrEqualTo(0, $"the message names the supported values after \"{Lead}\"");
-        start += Lead.Length;
+        // One supported value is "expected X."; several are "expected one of X, Y."
+        var lead = site == Site.AkpAlg ? "expected " : "expected one of ";
+        var start = message.IndexOf(lead, StringComparison.Ordinal);
+        start.Should().BeGreaterThanOrEqualTo(0, $"the message names the supported values after \"{lead}\"");
+        start += lead.Length;
         var end = message.IndexOf('.', start);
         end.Should().BeGreaterThan(start, "the list of supported values ends with a period");
         var listed = message[start..end].Split(", ");
@@ -152,6 +164,10 @@ public class JwkConverterMessageTests
     [InlineData(Coordinate.EcY, Malformed.ControlCharacters)]
     [InlineData(Coordinate.OkpX, Malformed.OneMebibyte)]
     [InlineData(Coordinate.OkpX, Malformed.ControlCharacters)]
+    [InlineData(Coordinate.AkpPub, Malformed.OneMebibyte)]
+    [InlineData(Coordinate.AkpPub, Malformed.ControlCharacters)]
+    [InlineData(Coordinate.AkpPubAtFullWidth, Malformed.OneMebibyte)]
+    [InlineData(Coordinate.AkpPubAtFullWidth, Malformed.ControlCharacters)]
     public void ExtractPublicKey_MalformedCoordinate_NoMessageInTheChainRepeatsIt(Coordinate coordinate, Malformed malformed)
     {
         // '*', CR, LF, NUL, ESC and the space are outside the base64url alphabet, so each value fails to
@@ -182,7 +198,9 @@ public class JwkConverterMessageTests
         // order, each of the same type with the same message. The items are tuples, whose equality compares
         // the strings ordinally, so culture cannot make two messages equal. This checks that no message in the
         // chain depends on the value; it does not fix the wording of any of them, the decoder's included.
-        chain.Should().Equal(Chain(CoordinateRefusal(WithCoordinate(coordinate, AnotherMalformedCoordinate))),
+        // A pub of another width is refused by a message that gives its length, so there the other value is as long.
+        var another = coordinate == Coordinate.AkpPub ? new string('+', value.Length) : AnotherMalformedCoordinate;
+        chain.Should().Equal(Chain(CoordinateRefusal(WithCoordinate(coordinate, another))),
             "no message in the chain may depend on the value: another malformed value at this coordinate gets " +
             "the same exceptions with the same messages");
     }
@@ -210,16 +228,20 @@ public class JwkConverterMessageTests
     {
         // JsonWebKey is mutable and its properties are not virtual, so ExtractPublicKey reads kty and crv
         // once each. A later message that names the matched curve reads it from that local: a second read
-        // would let a caller that rewrites the JWK during the call put any text into that message. This
-        // reads the compiled code of every type in the NetCrypto assembly and counts direct calls of the
-        // kty and crv getters. It is a tripwire for one kind of change, an extra direct read of kty or crv
+        // would let a caller that rewrites the JWK during the call put any text into that message. The same
+        // holds for alg and pub of an AKP JWK: a second read of pub could return bytes that were not checked.
+        // This reads the compiled code of every type in the NetCrypto assembly and counts direct calls of the
+        // getters. It is a tripwire for one kind of change, an extra direct read of one of them
         // anywhere in NetCrypto (in JwkConverter or in a helper it calls), not a proof that the converter
         // is thread-safe. (The check for x and y is JwkConverterTests.ExtractPublicKey_ReadsEachCoordinateOnce.)
         const BindingFlags AllDeclared = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance |
             BindingFlags.Static | BindingFlags.DeclaredOnly;
         var ktyProperty = typeof(JsonWebKey).GetProperty(nameof(JsonWebKey.Kty))!;
         var crvProperty = typeof(JsonWebKey).GetProperty(nameof(JsonWebKey.Crv))!;
-        MethodBase[] accessors = [ktyProperty.GetMethod!, ktyProperty.SetMethod!, crvProperty.GetMethod!, crvProperty.SetMethod!];
+        var algProperty = typeof(JsonWebKey).GetProperty(nameof(JsonWebKey.Alg))!;
+        var pubProperty = typeof(JsonWebKey).GetProperty(nameof(JsonWebKey.Pub))!;
+        MethodBase[] accessors = new[] { ktyProperty, crvProperty, algProperty, pubProperty }
+            .SelectMany(property => new MethodBase[] { property.GetMethod!, property.SetMethod! }).ToArray();
         var extract = typeof(JwkConverter).GetMethod(nameof(JwkConverter.ExtractPublicKey), [typeof(JsonWebKey)])!;
 
         // Every method and constructor (type initializers included) of every type in the NetCrypto assembly.
@@ -235,18 +257,22 @@ public class JwkConverterMessageTests
             .ToList();
 
         // Canary for the reader, and proof that sets are not counted as reads: ToPublicJwk's helpers set
-        // kty and crv, and no other NetCrypto method does.
+        // these members, and no other NetCrypto method does.
         uses.Where(use => use.Accessor.StartsWith("set_", StringComparison.Ordinal))
             .Select(use => $"{use.Method.Name}.{use.Accessor}")
-            .Should().BeEquivalentTo("CreateOkpJwk.set_Kty", "CreateOkpJwk.set_Crv", "CreateEcJwk.set_Kty", "CreateEcJwk.set_Crv");
+            .Should().BeEquivalentTo("CreateOkpJwk.set_Kty", "CreateOkpJwk.set_Crv", "CreateEcJwk.set_Kty", "CreateEcJwk.set_Crv",
+                "CreateMlDsa87Jwk.set_Kty", "CreateMlDsa87Jwk.set_Alg", "CreateMlDsa87Jwk.set_Pub");
 
         var reads = uses.Where(use => use.Accessor.StartsWith("get_", StringComparison.Ordinal)).ToList();
         reads.Where(use => !Same(use.Method, extract))
-            .Select(use => $"{use.Method.DeclaringType!.Name}.{use.Method.Name}.{use.Accessor}")
-            .Should().BeEmpty("no NetCrypto method other than ExtractPublicKey calls the kty or crv getter");
+            .Select(use => $"{use.Method.DeclaringType!.FullName}.{use.Method.Name}.{use.Accessor}")
+            .Should().HaveCount(2).And.OnlyContain(
+                use => use.StartsWith("NetCrypto.JwkConverter+") && use.Contains("<ToPrivateJwk>") && use.EndsWith(".get_Pub"),
+                "no NetCrypto method other than ExtractPublicKey reads a JWK it was given: ToPrivateJwk compares " +
+                "the pub of two JWKs it has just made");
         reads.Where(use => Same(use.Method, extract)).Select(use => use.Accessor)
-            .Should().Equal(new[] { "get_Kty", "get_Crv" },
-                "ExtractPublicKey calls the kty getter once and the crv getter once; a second read lets a " +
+            .Should().Equal(new[] { "get_Kty", "get_Crv", "get_Alg", "get_Pub" },
+                "ExtractPublicKey calls each getter once; a second read lets a " +
                 "concurrent writer put a curve name the switch never matched into a later message");
 
         static bool Same(MemberInfo a, MemberInfo b) => a.Module == b.Module && a.MetadataToken == b.MetadataToken;
@@ -261,38 +287,57 @@ public class JwkConverterMessageTests
         return jwk;
     }
 
-    // A JWK ExtractPublicKey accepts (an Ed25519 JWK with a 32-byte x, or a P-256 JWK with x and y on the
-    // curve) from a fixed private key 1, 2, …, 32.
+    // A JWK ExtractPublicKey accepts (an Ed25519 JWK with a 32-byte x, a P-256 JWK with x and y on the
+    // curve, or an ML-DSA-87 JWK with a 2592-byte pub) from a fixed private key 1, 2, …, 32.
     private static JsonWebKey AcceptedJwk(KeyType keyType) =>
         AcceptedJwk(keyType, Enumerable.Range(1, 32).Select(i => (byte)i).ToArray());
 
     // A JWK ExtractPublicKey accepts, with one member replaced, so that member is the only thing wrong:
-    // an Ed25519 JWK for the OKP curve, a P-256 JWK for the EC curve and the key type.
+    // an Ed25519 JWK for the OKP curve, a P-256 JWK for the EC curve and the key type, an ML-DSA-87 JWK for
+    // the AKP algorithm.
     private static JsonWebKey WithMember(Site site, string value)
     {
-        var jwk = AcceptedJwk(site == Site.OkpCrv ? KeyType.Ed25519 : KeyType.P256);
+        var jwk = AcceptedJwk(site switch
+        {
+            Site.OkpCrv => KeyType.Ed25519,
+            Site.AkpAlg => KeyType.MlDsa87,
+            _ => KeyType.P256,
+        });
 
         // kid stands for the JWK's other members: it holds the log-injection text in every JWK built here. It
         // is the same in a test's JWK and in the reference, so the value-independence checks cannot see it, but
         // a refusal that repeated it would carry its CR, LF, NUL, ESC and "login ok", which the
         // control-character test refuses.
         jwk.Kid = LogInjection;
-        if (site == Site.Kty)
-            jwk.Kty = value;
-        else
-            jwk.Crv = value;
+        switch (site)
+        {
+            case Site.Kty: jwk.Kty = value; break;
+            case Site.AkpAlg: jwk.Alg = value; break;
+            default: jwk.Crv = value; break;
+        }
         return jwk;
     }
 
     // A JWK ExtractPublicKey accepts, with one coordinate replaced, so that coordinate is the only thing
-    // wrong: x or y of a P-256 JWK, or x of an Ed25519 JWK.
+    // wrong: x or y of a P-256 JWK, x of an Ed25519 JWK, or pub of an ML-DSA-87 JWK.
     private static JsonWebKey WithCoordinate(Coordinate coordinate, string value)
     {
-        var jwk = AcceptedJwk(coordinate == Coordinate.OkpX ? KeyType.Ed25519 : KeyType.P256);
-        if (coordinate == Coordinate.EcY)
-            jwk.Y = value;
-        else
-            jwk.X = value;
+        var jwk = AcceptedJwk(coordinate switch
+        {
+            Coordinate.OkpX => KeyType.Ed25519,
+            Coordinate.AkpPub or Coordinate.AkpPubAtFullWidth => KeyType.MlDsa87,
+            _ => KeyType.P256,
+        });
+        switch (coordinate)
+        {
+            case Coordinate.EcY: jwk.Y = value; break;
+            case Coordinate.AkpPub: jwk.Pub = value; break;
+            case Coordinate.AkpPubAtFullWidth:
+                var width = jwk.Pub.Length;
+                jwk.Pub = string.Concat(Enumerable.Repeat(value, width / value.Length + 1))[..width];
+                break;
+            default: jwk.X = value; break;
+        }
         return jwk;
     }
 
@@ -301,11 +346,12 @@ public class JwkConverterMessageTests
         "the message must not depend on the value: another unsupported value at this member gets the same message";
 
     // A short unsupported value of the kind a real JWK carries at the member (an OKP curve, an EC curve, a
-    // key type), so a message that repeated only short values would repeat it and differ from the others.
+    // key type, an AKP algorithm), so a message that repeated only short values would repeat it and differ from the others.
     private static string AnotherUnsupportedValue(Site site) => site switch
     {
         Site.OkpCrv => "Ed448",
         Site.EcCrv => "P-192",
+        Site.AkpAlg => "ML-DSA-65",
         _ => "RSA",
     };
 

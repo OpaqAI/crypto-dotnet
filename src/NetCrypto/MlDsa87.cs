@@ -4,8 +4,9 @@ namespace NetCrypto;
 
 /// <summary>
 /// ML-DSA-87 signatures (FIPS 204, pure ML-DSA with a context) over an
-/// <see cref="IPostQuantumBackend"/>. Internal: the public operations are designed in issue #72
-/// (PRD FR-24).
+/// <see cref="IPostQuantumBackend"/>. Internal: <see cref="DefaultCryptoProvider"/> and
+/// <see cref="DefaultKeyGenerator"/> are the public way in, and they always use an empty context
+/// (PRD FR-24 and FR-26).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -13,8 +14,9 @@ namespace NetCrypto;
 /// is never accepted or returned. HashML-DSA and the externally computed message representative µ are not offered.
 /// </para>
 /// <para>
-/// Every input is checked before the backend runs, so any exception from the backend is its own
-/// failure and becomes a <see cref="CryptographicException"/>.
+/// Every input is checked before random bytes are drawn and before the backend runs, so a wrong input is an
+/// <see cref="ArgumentException"/> even when the platform generator fails, and any exception from the
+/// backend is its own failure and becomes a <see cref="CryptographicException"/>.
 /// </para>
 /// </remarks>
 internal sealed class MlDsa87
@@ -66,6 +68,8 @@ internal sealed class MlDsa87
     /// <exception cref="CryptographicException">The platform generator or the backend failed.</exception>
     internal byte[] Sign(ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> message, ReadOnlySpan<byte> context)
     {
+        RequireSigningInput(privateKey, context);
+
         Span<byte> randomness = stackalloc byte[RandomnessSize];
         try
         {
@@ -86,8 +90,7 @@ internal sealed class MlDsa87
         ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> message, ReadOnlySpan<byte> context, ReadOnlySpan<byte> randomness)
     {
         const string operation = "ML-DSA-87 signing";
-        RawKeyGuard.RequireLength(privateKey, SeedSize, nameof(privateKey), "ML-DSA-87 seed");
-        RequireContext(context);
+        RequireSigningInput(privateKey, context);
         RawKeyGuard.RequireLength(randomness, RandomnessSize, nameof(randomness), "ML-DSA-87 randomness");
 
         byte[] signature;
@@ -130,6 +133,12 @@ internal sealed class MlDsa87
         {
             throw PostQuantumBackendFault.Threw("ML-DSA-87 verification", ex);
         }
+    }
+
+    private static void RequireSigningInput(ReadOnlySpan<byte> privateKey, ReadOnlySpan<byte> context)
+    {
+        RawKeyGuard.RequireLength(privateKey, SeedSize, nameof(privateKey), "ML-DSA-87 seed");
+        RequireContext(context);
     }
 
     private static void RequireContext(ReadOnlySpan<byte> context)

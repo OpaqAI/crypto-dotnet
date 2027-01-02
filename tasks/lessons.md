@@ -1336,6 +1336,19 @@ a copy where the contract says there is none, and limit a shared check to the ol
 
 → Rule: none new. It sharpens AGENTS.md's "Prove the regression test is genuine". Related: [[L18]], [[L41]].
 
+## L70 — A new enum member also reaches programs that no pull request runs
+
+`.github/smoke/Program.cs` makes a key of every `KeyType`, writes its JWK and signs with it. Only `release.yml` runs it.
+`MlKem1024` (#72) has no JWK here and cannot sign, so the program threw, and the first run to show it would have been the
+one for the 3.0.0 tag. Every check on #163 was green. It was found while writing the requirement that describes the smoke
+test for #70, and confirmed by running the program against a packed build. The repair went into #163, so that each pull
+request leaves the release working by itself.
+
+When you add a member to an enum, search the whole repository for loops over it, `.github/` and `tools/` included:
+`grep -rn "GetValues<KeyType>" --include='*.cs' .`. Then run each program that `release.yml` runs and `build.yml` does not.
+
+→ Rule: none new. Related: [[L68]].
+
 ## L71 — How the reference store handles a failure is not the rule for every store
 
 The first external review of PR #163 found three places where the text said more than the code does, or the sample did
@@ -1354,3 +1367,25 @@ Before writing advice for implementers, take the contract rule and ask what a st
 
 → Rule: none new. Related: [[L65]], [[L67]]. See
 [the review](https://github.com/OpaqAI/crypto-dotnet/pull/163#pullrequestreview-6586698489).
+
+## L73 — "Input is checked before the backend runs" left out the generator, and the copy before the check
+
+The first external review of PR #164 found two places where input was checked too late. A third, in ML-KEM, came from
+looking for the same fault elsewhere.
+
+- `MlDsa87.Sign` and `MlKem1024.Encapsulate` drew their random bytes first and left the checks to the method that takes them. With a
+  failing generator, a wrong key was reported as `CryptographicException`, which blames the machine and not
+  the key. My rule in FR-24 said "before the backend runs", and my tests used a generator that always works, so both agreed
+  with the code.
+- `ExtractPublicKey` decoded `pub` and then checked its length. The result was right, and the sender of the JWK chose how
+  many megabytes each refusal copied. Tests that look only at the exception cannot see that.
+
+For each operation, write down everything that can fail or allocate before the last check: the generator, a decoder, a copy, a
+lock. Then make the earlier step fail in a test, or measure what a refusal allocates. If the step cannot be made to fail from
+outside, change it in a copy of the built assembly, as `PlatformGeneratorFailureTests` does.
+
+When a review names one place, search the sibling algorithm before answering. ML-KEM had the same order, and the review did not
+mention it.
+
+→ Rule: none new. Related: [[L65]], [[L67]]. See
+[the review](https://github.com/OpaqAI/crypto-dotnet/pull/164#pullrequestreview-6587180986).

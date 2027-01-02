@@ -114,8 +114,20 @@ public class MlKem1024Tests
     public void AnEncapsulationKeyOfAnotherLength_IsRefused(int length)
     {
         FluentActions.Invoking(() => MlKem1024.Default.Encapsulate(new byte[length]))
+            .Should().ThrowExactly<ArgumentException>().WithParameterName("publicKey")
+            .WithMessage($"*must be 1568 bytes, but was {length}.*");
+        FluentActions.Invoking(() => MlKem1024.Default.EncapsulateWithRandomness(new byte[length], new byte[32]))
             .Should().ThrowExactly<ArgumentException>().WithParameterName("publicKey");
         MlKem1024.IsValidPublicKey(new byte[length]).Should().BeFalse();
+    }
+
+    [Fact]
+    public void RefusingAnOversizedEncapsulationKey_DoesNotCopyIt()
+    {
+        var key = new byte[1 << 20];
+
+        Allocated.ByRefusing(() => MlKem1024.Default.Encapsulate(key))
+            .Should().BeLessThan(16 * 1024, "an exception and its message, and no copy of the key");
     }
 
     [Theory]

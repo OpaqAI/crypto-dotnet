@@ -42,7 +42,9 @@ namespace NetCrypto;
 /// place, and the store checks its result like any other. Decapsulation
 /// (<see cref="DecapsulateAsync(KeyDecapsulateRequest, CancellationToken)"/>) involves none either: the
 /// library's own ML-KEM code reads the stored seed in place. So an <see cref="IKemProvider"/> that an
-/// application registers in place of the default does not reach this store.
+/// application registers in place of the default does not reach this store. The post-quantum backend leaves
+/// expanded private keys in memory that neither deleting a key nor disposing the store clears (see
+/// <see cref="DefaultCryptoProvider"/> and <see cref="DefaultKemProvider"/>).
 /// </para>
 /// <para>
 /// Request-based signing and agreement report provider argument faults naming
@@ -729,7 +731,7 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
     /// algorithm is reported
     /// ahead of a cancelled token; that the key's type matches the algorithm is checked once the
     /// key is read. A stored public key the signer cannot verify against (for an EC key type, not a
-    /// valid SEC1 point on the curve; for Ed25519, a length its type does not allow) is
+    /// valid SEC1 point on the curve; for Ed25519 and ML-DSA-87, a length its type does not allow) is
     /// reported as <see cref="KeyStoreError.Unavailable"/>. Generate and import store only the
     /// canonical public key they derived from the private key, so this guards the store's own state.
     /// </remarks>
@@ -1559,6 +1561,7 @@ public sealed class CapableInMemoryKeyStore : ICapableKeyStore, IDisposable
             KeyType.Secp256k1,
             KeyType.P521,
             KeyType.MlKem1024,
+            KeyType.MlDsa87,
         ];
         foreach (var keyType in generateAndImport)
         {

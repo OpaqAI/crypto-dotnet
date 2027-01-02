@@ -9,6 +9,7 @@ public class KeyTypeExtensionsPointPredicateTests
     [InlineData(KeyType.Ed25519)]
     [InlineData(KeyType.X25519)]
     [InlineData(KeyType.MlKem1024)]
+    [InlineData(KeyType.MlDsa87)]
     public void IsValidEcPoint_NullForATypeThatIsNotEc_NamesRawKey(KeyType keyType)
     {
         FluentActions.Invoking(() => keyType.IsValidEcPoint(null!))
@@ -24,7 +25,11 @@ public class KeyTypeExtensionsPointPredicateTests
     [InlineData(KeyType.X25519, 31, false)]
     [InlineData(KeyType.X25519, 32, true)]
     [InlineData(KeyType.X25519, 33, false)]
-    public void IsValidEcPoint_OkpEncodingLength_ReturnsExpectedResult(KeyType keyType, int length, bool expected)
+    [InlineData(KeyType.MlDsa87, 0, false)]
+    [InlineData(KeyType.MlDsa87, 2591, false)]
+    [InlineData(KeyType.MlDsa87, 2592, true)]
+    [InlineData(KeyType.MlDsa87, 2593, false)]
+    public void IsValidEcPoint_LengthOnlyType_ReturnsExpectedResult(KeyType keyType, int length, bool expected)
         => keyType.IsValidEcPoint(new byte[length]).Should().Be(expected);
 
     [Theory]

@@ -213,6 +213,8 @@ public class NistAcvpPostQuantumTests
         var test = Case(DsaKeyGen, 3, tcId);
 
         MlDsa87.Default.DerivePublicKey(Hex(test.Seed)).Should().Equal(Hex(test.Pk));
+        using (var pair = new DefaultKeyGenerator().FromPrivateKey(KeyType.MlDsa87, Hex(test.Seed)))
+            pair.PublicKey.Should().Equal(Hex(test.Pk), "the public key generator takes the same seed");
         BouncyCastlePostQuantumBackend.ImportMlDsaSeed(Hex(test.Seed)).GetEncoded().Should().Equal(Hex(test.Sk));
     }
 

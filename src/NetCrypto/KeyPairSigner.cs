@@ -12,7 +12,8 @@ namespace NetCrypto;
 /// keep the pre-1.2.0 behavior unchanged. Both signing methods take a temporary private-key
 /// snapshot under the pair's lock and release that acquisition before signing.
 /// A signing call can finish after the pair is disposed. Each path wipes its private snapshot
-/// after signing returns or throws. Ordinary calls that share a key pair can invoke the injected
+/// after signing returns or throws. With <see cref="DefaultCryptoProvider"/>, an ML-DSA-87 signature still leaves
+/// an expanded private key in memory, as that class says. Ordinary calls that share a key pair can invoke the injected
 /// provider concurrently. Signing requires
 /// the raw key length (48 bytes for P-384, 66 for P-521, 64 for ML-KEM-1024, 32 for the other types).
 /// For a signing algorithm, a different length raises <see cref="ArgumentException"/> naming <c>privateKey</c> before
@@ -119,6 +120,9 @@ public sealed class KeyPairSigner : ISigner, IRecoverableDigestSigner, IDisposab
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled before
     /// signing began. A disposed signer is reported first. Cancellation takes precedence over
     /// faults during the private-key snapshot.</exception>
+    /// <exception cref="CryptographicException">The provider could not sign. <see cref="DefaultCryptoProvider"/>
+    /// throws it for ML-DSA-87 when the platform's random generator or the post-quantum backend fails. Whatever a
+    /// provider throws reaches the caller unchanged.</exception>
     public Task<byte[]> SignAsync(ReadOnlyMemory<byte> data, CancellationToken ct = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);

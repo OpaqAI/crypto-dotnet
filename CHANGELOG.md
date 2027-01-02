@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **ML-DSA-87 signatures (FIPS 204), which are post-quantum.** (#70)
+  - `KeyType.MlDsa87` is a new key type for the signing API you already use: `ICryptoProvider`, `KeyPairSigner`, and
+    key stores under the id `ml-dsa-87` (`KeyStoreAlgorithms.MlDsa87`). The public key is 2592 bytes, a signature is
+    4627 bytes, and the private key is the 32-byte seed, never the 4896-byte expanded key.
+  - With `DefaultCryptoProvider`, two signatures of the same data differ, because each one includes fresh random
+    bytes. Verify signatures; do not compare them.
+  - The context is always empty, as RFC 9964 requires for JOSE and COSE. A signature made elsewhere with a context does
+    not verify here. HashML-DSA is not offered.
+  - `Verify` returns `false` for a signature of the wrong length and throws `ArgumentException` naming `publicKey` for a
+    key of the wrong length. If the post-quantum backend fails, it throws `CryptographicException` and never returns
+    `false`.
+  - The JWK has `kty` `AKP`, `alg` `ML-DSA-87` and `pub` (RFC 9964), and the private JWK adds the seed as `priv`.
+    `priv` is a string, which nobody can clear from memory, as `d` is for the other key types.
+    `ToPrivateJwk` refuses a pair whose public key does not belong to its private key.
+  - `MultibasePublicKey` of these keys is base64url and starts with `u`, as did:key requires for them.
 - **ML-KEM-1024 key encapsulation (FIPS 203), for post-quantum key exchange.** (#72)
   - `KeyType.MlKem1024` is a new key type. `DefaultKeyGenerator` generates and imports its keys. The public key
     is 1568 bytes and the private key is the 64-byte seed, never the 3168-byte expanded key. It cannot sign or do ECDH,
@@ -26,7 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Do not store `MultibasePublicKey` of an ML-KEM key as its identity. The W3C has not chosen a text form, so the string
     may change in a later version. Compare `PublicKey`. did:key does not define ML-KEM.
 - NetCrypto now depends on `BouncyCastle.Cryptography` 2.7.0, which computes ML-KEM-1024 and ML-DSA-87.
-  **There is no public API for ML-DSA-87 yet.** The package adds one managed assembly of 5.2 MB to a
+  The package adds one managed assembly of 5.2 MB to a
   consumer's output. The regular BouncyCastle build is not FIPS validated. (#71)
 
   **If your application already uses BouncyCastle, also through another package, check the restore:**
@@ -82,12 +97,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     Never report that a ciphertext did not match the key. Other failures keep the meaning they have for your other
     operations: `KeyNotFoundException` for a missing or replaced key, `Unsupported` for a key of another type,
     `AccessDenied`, and `Throttled` with its `RetryAfter`. `Unavailable` is for a backend that failed.
-- **Breaking change.** ML-KEM-1024 keys are now accepted where they used to be refused. (#72)
-  - `KeyTypeExtensions.FromMulticodec` returns `KeyType.MlKem1024` for `0x120d`. If your code relied on the exception to
-    keep unknown key types out, for example when it reads a `did:key`, check the key type yourself.
-  - A `switch` over `KeyType` or `KeyStoreOperation` can meet the new member, and a loop over `KeyType` meets a key type
-    that can neither sign nor agree. Both new members have the number 8.
-  - `CapableInMemoryKeyStore` advertises three more capabilities, so its `Revision` value changes.
+- **Breaking change.** ML-KEM-1024 and ML-DSA-87 keys are now accepted where they used to be refused. (#72, #70)
+  - `KeyTypeExtensions.FromMulticodec` returns `KeyType.MlKem1024` for `0x120d` and `KeyType.MlDsa87` for `0x1212`, and
+    `JwkConverter.ExtractPublicKey` reads an `AKP` JWK. If your code relied on the exception to keep unknown key
+    types out, for example when it reads a `did:key`, check the key type yourself.
+  - A `switch` over `KeyType` or `KeyStoreOperation` can meet a new member, and a loop over `KeyType` meets ML-KEM-1024,
+    which can neither sign nor agree. `KeyType.MlKem1024` and `KeyStoreOperation.Decapsulate` are 8, and
+    `KeyType.MlDsa87` is 9.
+  - Signatures and keys can be much longer than before, and `MultibasePublicKey` can start with `u` as well as `z`.
+    Check buffers, database columns and message limits that were sized for elliptic curves.
+  - `CapableInMemoryKeyStore` advertises six more capabilities, so its `Revision` value changes.
 - NetCrypto now needs `NetCid` 1.8.0 or later; it was 1.6.0. (#72)
 - **Breaking change.** Removing the two key types renumbered `KeyType.P521`. **If you stored a `KeyType` as a
   number, convert the stored values before you upgrade, and store the name from now on.**

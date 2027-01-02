@@ -126,9 +126,13 @@ internal sealed class BouncyCastlePostQuantumBackend : IPostQuantumBackend
 
     internal static MLDsaPrivateKeyParameters ImportMlDsaSeed(ReadOnlySpan<byte> seed)
     {
-        var copy = seed.ToArray();
+        // Pinned, so that the garbage collector cannot move it and leave the old bytes behind. BouncyCastle
+        // makes no copy of its own, as it does of an ML-KEM seed, so clearing this one leaves none.
+        var copy = GC.AllocateArray<byte>(seed.Length, pinned: true);
         try
         {
+            seed.CopyTo(copy);
+
             // The returned object keeps a reference to this array, not a copy, so its seed reads as zeros
             // from here on. Only GetSeed and re-encoding use it.
             return MLDsaPrivateKeyParameters.FromSeed(MLDsaParameters.ml_dsa_87, copy);

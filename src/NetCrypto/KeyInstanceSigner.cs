@@ -53,7 +53,8 @@ namespace NetCrypto;
 /// <para>
 /// The signer returns whatever valid signature the store produced, so its signatures are
 /// deterministic exactly when the store's are. A store that randomizes its nonces, as an HSM or
-/// KMS may, gives different valid bytes for the same input. The recoverable digest signatures of
+/// KMS may, gives different valid bytes for the same input. So does ML-DSA-87 signing in a
+/// <see cref="CapableInMemoryKeyStore"/> over <see cref="DefaultCryptoProvider"/>. The recoverable digest signatures of
 /// <see cref="CapableInMemoryKeyStore"/> are deterministic (RFC 6979 nonces).
 /// </para>
 /// <para>
@@ -150,7 +151,8 @@ public sealed class KeyInstanceSigner : ISigner, IRecoverableDigestSigner
     /// <see cref="StoredKeyInfo.MultibasePublicKey"/> does for the same info, so for an
     /// uncompressed key it is not the compressed-key multikey the multicodec table defines, and
     /// not an interoperable Multikey or did:key value.
-    /// An Ed25519 public key must be 32 bytes; the length is all the constructor checks for it.
+    /// An Ed25519 public key must be 32 bytes and an ML-DSA-87 one 2592; the length is all the constructor
+    /// checks for them.
     /// </para>
     /// </remarks>
     /// <param name="store">The store that holds the key.</param>
@@ -172,7 +174,7 @@ public sealed class KeyInstanceSigner : ISigner, IRecoverableDigestSigner
     /// <paramref name="info"/> has a <c>default</c> or malformed instance id or alias (a <c>null</c>
     /// alias is an <see cref="ArgumentNullException"/> naming <paramref name="info"/>), an undefined
     /// key type, or a public key that is not valid for its key type: for an EC key type, not a
-    /// compressed or uncompressed SEC1 point on the curve; for Ed25519, a length the
+    /// compressed or uncompressed SEC1 point on the curve; for Ed25519 and ML-DSA-87, a length the
     /// type does not allow. Or <paramref name="capability"/> is not a
     /// <see cref="KeyStoreOperation.Sign"/> capability for <paramref name="info"/>'s key type whose
     /// algorithm is one of the <see cref="KeyStoreOperation.Sign"/> identifiers in
@@ -477,8 +479,8 @@ public sealed class KeyInstanceSigner : ISigner, IRecoverableDigestSigner
 
     /// <summary>
     /// Refuses a public key this signer could not verify against. For the EC key types that is a
-    /// value that is not a SEC1 point on the curve, in either form; for Ed25519 it is a length
-    /// the type does not allow.
+    /// value that is not a SEC1 point on the curve, in either form; for Ed25519 and ML-DSA-87 it is a
+    /// length the type does not allow.
     /// </summary>
     private static void RequireVerifiablePublicKey(KeyType keyType, byte[] publicKey, string paramName)
     {
@@ -508,6 +510,7 @@ public sealed class KeyInstanceSigner : ISigner, IRecoverableDigestSigner
             case KeyType.Ed25519:
             case KeyType.X25519:
             case KeyType.MlKem1024:
+            case KeyType.MlDsa87:
                 if (!keyType.IsValidKeyLength(publicKey.Length))
                     throw new ArgumentException(
                         $"{nameof(StoredKeyInfo)}.{nameof(StoredKeyInfo.PublicKey)} is {publicKey.Length} bytes, " +

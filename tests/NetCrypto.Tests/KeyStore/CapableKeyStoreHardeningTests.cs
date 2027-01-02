@@ -417,6 +417,7 @@ public class CapableKeyStoreHardeningTests
     [Theory]
     [InlineData(KeyType.Ed25519)]
     [InlineData(KeyType.MlKem1024)]
+    [InlineData(KeyType.MlDsa87)]
     public async Task AGeneratedPairWithMismatchedPublicAndPrivateHalves_IsRejectedBeforeCommit(KeyType keyType)
     {
         var generator = new MismatchedPairGenerator();
@@ -443,6 +444,7 @@ public class CapableKeyStoreHardeningTests
     [Theory]
     [InlineData(KeyType.Ed25519)]
     [InlineData(KeyType.MlKem1024)]
+    [InlineData(KeyType.MlDsa87)]
     public async Task AnImportedPairWithMismatchedPublicAndPrivateHalves_IsRejectedBeforeCommit(KeyType keyType)
     {
         using var backend = new InMemoryKeyStoreBackend();

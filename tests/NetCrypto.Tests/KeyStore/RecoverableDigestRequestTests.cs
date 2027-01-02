@@ -144,6 +144,7 @@ public class RecoverableDigestRequestTests
     [InlineData(KeyType.P256)]
     [InlineData(KeyType.Ed25519)]
     [InlineData(KeyType.X25519)]
+    [InlineData(KeyType.MlDsa87)]
     public async Task SignDigestAsync_KeyThatIsNotSecp256k1_IsUnsupported_AndTheProducerIsNotInvoked(KeyType keyType)
     {
         var calls = 0;
