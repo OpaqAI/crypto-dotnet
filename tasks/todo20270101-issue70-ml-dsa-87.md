@@ -134,3 +134,66 @@ found three kinds of fault in #163, so this branch was searched for the same thr
 - [x] *Samples that did not clear secrets.* `Jwk` left a decoded seed and two key pairs, and did not say that the private member of a
   JWK is a string nobody can clear. `Signing` signed with `PrivateKey`, which returns a copy, and left its key pairs. The loop in
   `Keys` did both. All fixed. The older sections of these samples, for the classical key types, are as they were.
+
+**After the first external review of #164, 1 January 2027.** The
+[review](https://github.com/OpaqAI/crypto-dotnet/pull/164#pullrequestreview-6587180986) of `c4cbeea` has two findings. Both are
+valid, and the first also applied to ML-KEM, which is on `main` since #163. Both algorithms are fixed here.
+
+- [x] *P2: random bytes were drawn before the seed was checked.* With a failing platform generator, a wrong seed was a
+  `CryptographicException`. `MlDsa87.Sign` now checks the seed and the context first. The review suggested the provider. The check is one
+  level lower, so that every caller has it. `SignWithRandomness` keeps its checks.
+- [x] *The same order in `MlKem1024.Encapsulate`*, which the review did not mention. It now makes its private copy of the public key
+  and checks it, the modulus check included, before the draw. The checked copy is what the backend gets, and it is checked once.
+  `EncapsulateWithRandomness` still checks its key. Nothing in the assembly calls it now: the work it shared moved to the
+  private `EncapsulateChecked`.
+- [x] *P3: an `AKP` `pub` was decoded before its length was checked.* A `pub` of 1,048,576 characters cost 2,098,216 bytes to refuse.
+  It must now be 3456 characters before it is decoded. Nothing that was accepted is refused, and nothing new is accepted.
+- [x] *The same two faults elsewhere in the code that is new in 3.0.0.* Every draw and every copy in `src/` was read. None found: the store checks
+  the ciphertext length and the size of the data before it copies them, and key generation takes no key. **Published code has the copy
+  and stays as it is:** the OKP and EC members in `JwkConverter` (2,098,224 bytes for the same text), `DefaultKeyGenerator.FromPublicKey`,
+  the `KeyInstanceSigner` constructor, `TransferableKeyMaterial.FromKeyPair` and `ToPublicJwk(KeyPair)`. The last three copy an array that
+  the caller's own object already holds.
+- [x] *Samples, a suggestion from the review of #163.* A failed check in nine samples called `Environment.Exit`, which skips every
+  `using` and `finally`. It now throws to a catch at the outer entry point, which returns 1. In a scratch copy, one late check of each
+  sample was made to fail, before and after the change: the exit code is 1 both times, and the cleanup ran only after it. In `KeyAgreement`
+  the six secret arrays and in `Jwk` the decoded seed were all zero by then.
+
+*Tests.* `PlatformGeneratorFailureTests` loads a copy of the built assembly in which only the body of `DefaultRandomSource.Fill` is
+changed, to throw. It shows the exceptions themselves. `RandomSourceWiringTests` reads the order from the compiled code. 39 changes
+to the source were tried: each guard removed, narrowed and moved, and the survivors below. 38 fail a test. The other removes
+the check of the decoded length, which no input can reach today; it stays because an application can run with a later decoder.
+
+*Adversarial pass.* An independent agent attacked `2057e6c` and completed. It found no way to get a wrong result, to have unchecked input used,
+or to leak the random bytes. Its findings:
+
+| | Finding | Answer |
+|---|---|---|
+| 1 | No test covered a generator failure through `KeyPairSigner`, the store or `KeyInstanceSigner` (low to medium) | Test added for all three |
+| 2 | The tests saw that something is cleared after a draw, not what (low) | They now require the local that was filled, for all five draw methods |
+| 3 | A copy of the seed made by `DefaultCryptoProvider.Sign` would go unnoticed (low) | Test added for both providers |
+| 4 | `CapableKeyStore` passed in silence when an expected refusal did not come, and only printed its comparisons (low to medium) | Fixed: seven refusals throw if they do not come, and the comparisons are checks. Leaving out each refused call now ends in exit code 1 |
+| 5 | Three places copy the whole public key before they check it (low) | Published code, listed above |
+| 6 | `MultibasePublicKey` of an ML-KEM key takes time in the square of its length: 17.5 ms for a valid one, 8 s for 64 KB (low) | Base58 in `NetCid`, and only a key object the caller built with a wrong length gets there. Not changed |
+| 7 | The new comment in the samples said that all keys are cleared; the older sections do not dispose every pair (low) | Comment corrected |
+| 8 | Two statements that were out of date, no mention of `CryptographicException` on `KeyPairSigner.SignAsync`, and a test name that claimed too much (low) | Corrected |
+| 9 | Three of the tests that read compiled code fail under coverage instrumentation (nit) | No check runs with coverage |
+
+What it tried that found nothing:
+- 11,746 calls with the generator working, failing, and failing half way, through the providers, `KeyPairSigner`, the store and
+  `KeyInstanceSigner`.
+- 440,000 encapsulations while three threads rewrote the key. No unchecked key reached the backend in the 400,000 where that can be seen.
+- 620,223 generated JWKs with the old and the new code: the same answer, bytes, exception type and parameter name each time. 1,500,000 calls
+  while the JWK was rewritten.
+- Inputs of 64 MiB: no refusal allocated more than 1,024 bytes. 20,000 malformed texts of the right length: one message, without the text.
+- 4,000 draws searched for bytes that were not cleared: none.
+- Each of the 149 checks in the other nine samples made to fail: exit code 1 every time.
+
+*Which revision the passes cover.* This continues the table above:
+
+| Commit | What changed in `src/` | Who attacked it |
+|---|---|---|
+| `9e0bbae` | The three fixes above, and XML docs | Attacked at `2057e6c`, which has the same `src/` |
+| The commit after `2057e6c` | XML docs only | No attack needed |
+
+That pass looked at the changed code and its callers. Still no pass has attacked the whole merged revision. Not tested by it: Linux,
+Windows, x64, and a real failure of a platform generator.

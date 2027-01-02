@@ -131,7 +131,7 @@ public class PostQuantumSeamTests
             typeof(PostQuantumBackendFault),
         ];
 
-        types.Should().OnlyContain(type => !type.IsVisible, "the public operations are designed in issue #72");
+        types.Should().OnlyContain(type => !type.IsVisible, "the public operations are the providers' (FR-25, FR-26)");
     }
 
     [Fact]
@@ -174,6 +174,25 @@ public class PostQuantumSeamTests
             .SelectMany(front => front.GetMethods(AllDeclared))
             .SelectMany(method => RandomSourceWiringTests.Instructions(method).Where(CopiesASpan).Select(_ => method.Name))
             .Should().Equal("CheckedCopy");
+    }
+
+    [Fact]
+    public void TheProviders_PassTheirArgumentsOnWithoutACopy()
+    {
+        // A copy of a private key made here would be one that nobody clears, and it would be made before the
+        // key's length is checked.
+        MethodInfo[] methods =
+        [
+            typeof(DefaultCryptoProvider).GetMethod(nameof(DefaultCryptoProvider.Sign),
+                [typeof(KeyType), typeof(ReadOnlySpan<byte>), typeof(ReadOnlySpan<byte>), typeof(EcdsaSignatureFormat)])!,
+            typeof(DefaultCryptoProvider).GetMethod(nameof(DefaultCryptoProvider.Verify),
+                [typeof(KeyType), typeof(ReadOnlySpan<byte>), typeof(ReadOnlySpan<byte>), typeof(ReadOnlySpan<byte>), typeof(EcdsaSignatureFormat)])!,
+            typeof(DefaultKemProvider).GetMethod(nameof(DefaultKemProvider.Encapsulate))!,
+            typeof(DefaultKemProvider).GetMethod(nameof(DefaultKemProvider.Decapsulate))!,
+        ];
+
+        foreach (var method in methods)
+            RandomSourceWiringTests.Instructions(method).Should().NotContain(instruction => CopiesASpan(instruction), method.Name);
     }
 
     [Fact]

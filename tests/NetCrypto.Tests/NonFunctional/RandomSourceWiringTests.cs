@@ -232,11 +232,15 @@ public class RandomSourceWiringTests
                 site.Offset.Should().BeInRange(cleanup.TryOffset, cleanup.TryOffset + cleanup.TryLength - 1,
                     $"{Describe(draw)} draws and uses the bytes under the finally that clears them");
 
-            if (draw.Name != "GenerateSecp256k1")
-                instructions.Should().Contain(instruction =>
-                    instruction.Member != null && instruction.Member.Name == nameof(CryptographicOperations.ZeroMemory)
-                    && instruction.Offset >= cleanup.HandlerOffset
-                    && instruction.Offset < cleanup.HandlerOffset + cleanup.HandlerLength);
+            // What the finally clears is the local that was filled, not some other span.
+            var clearing = draw.Name == "GenerateSecp256k1" ? nameof(Span<byte>.Clear) : nameof(CryptographicOperations.ZeroMemory);
+            var clearSite = instructions.Should().ContainSingle(instruction =>
+                instruction.Member != null && instruction.Member.Name == clearing
+                && instruction.Offset >= cleanup.HandlerOffset
+                && instruction.Offset < cleanup.HandlerOffset + cleanup.HandlerLength, Describe(draw)).Subject;
+            var filled = instructions[instructions.IndexOf(drawSite) - 1].LocalIndex;
+            filled.Should().NotBeNull(Describe(draw));
+            instructions[instructions.IndexOf(clearSite) - 1].LocalIndex.Should().Be(filled, $"{Describe(draw)} clears what it drew");
         }
     }
 

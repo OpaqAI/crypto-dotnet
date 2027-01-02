@@ -3,8 +3,9 @@ using System.Security.Cryptography;
 namespace NetCrypto;
 
 /// <summary>
-/// ML-KEM-1024 key encapsulation (FIPS 203) over an <see cref="IPostQuantumBackend"/>. Internal: the
-/// public operations are designed in issue #72 (PRD FR-24).
+/// ML-KEM-1024 key encapsulation (FIPS 203) over an <see cref="IPostQuantumBackend"/>. Internal:
+/// <see cref="DefaultKemProvider"/>, <see cref="DefaultKeyGenerator"/> and a key store's
+/// <see cref="ICapableKeyStore.DecapsulateAsync"/> are the public way in (PRD FR-24 and FR-25).
 /// </summary>
 /// <remarks>
 /// <para>

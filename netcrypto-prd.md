@@ -1842,7 +1842,7 @@ Windows, OpenSSL on Linux, CommonCrypto on macOS.
   and both lie inside the `try` of the `finally` that clears them. This is what holds
   "one draw, no retry, a failure is never turned into a key" at the level of `Generate`; the
   helper is not held to a shape. A draw method that takes parameters calls the check of its input first,
-  before the `try`, and has no branch before the draw.
+  before the `try`, and has no branch before the draw. The `finally` clears the same local that the draw filled.
 - [ ] **secp256k1 candidates** (deterministic, through `CreateSecp256k1FromCandidates` with chosen
   bytes): a rejected scalar — zero, the group order `n`, `n + 1`, `2^256 − 1` — followed by a
   valid one yields the valid one's key; the first valid candidate is used, not a later one; `1`
@@ -1984,11 +1984,12 @@ The timing and FIPS 140-3 review is in the appendix
   out, and the SHA-256 of each fixture is checked.
 - [ ] Every input length is refused when short, long or empty, with its parameter named. Each of the 1,024
   coefficients of an encapsulation key is refused at 3329 and 4095 and accepted at 3328, with a backend that
-  accepts everything.
+  accepts everything. Refusing a public key or a ciphertext of 1,048,576 bytes allocates less than 16 KB.
 - [ ] With a platform generator that fails, seeds of 0, 31 and 33 bytes name `privateKey` through both `Sign`
   overloads, a context of 256 bytes names `context`, and public keys of 0, 1567 and 1569 bytes, and one with a
   coefficient of 3329, name `publicKey` through `DefaultKemProvider`. With a valid key, the caller gets the
-  generator's `CryptographicException`, with no inner exception. The tests run a copy of the built assembly in which only the
+  generator's `CryptographicException`, with no inner exception, through the providers and `KeyPairSigner`. The
+  reference store, and a `KeyInstanceSigner` over it, give `KeyStoreException` with `Unavailable` and that exception inside. The tests run a copy of the built assembly in which only the
   body of `DefaultRandomSource.Fill` is changed.
 - [ ] A changed ciphertext, and another key's ciphertext, give `SHAKE256(z ‖ c)`.
 - [ ] With failing and wrong-length test doubles, every operation throws `CryptographicException`, and a
