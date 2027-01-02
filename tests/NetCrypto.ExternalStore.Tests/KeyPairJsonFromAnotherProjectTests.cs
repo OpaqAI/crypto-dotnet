@@ -86,6 +86,15 @@ namespace NetCrypto.ExternalStore.Tests
             [7] = """{"KeyType":7,"PublicKey":"AwH36voI/IRfA9AfdjH0B/oX5hkdRbME1Gqh6vZISiH8eLxwA6HbXo9FByRyGiphG+vb5sTKb4/Pi47ary0JuBWfUA==","PrivateKey":"AAIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/QEFC","MultibasePublicKey":"z2J9gcGzjzVgmvwAJghtuDeC3uaSyaBnh7yZKdUN63GovbWnCodRcstsBceVSrEa5RMGMSHGMBAQLqcyZfwiX6ReLLVJPxnb"}""", // P521
         };
 
+        // What 1.0.0-preview.1 and 1.0.0-preview.2 both write, on macOS and on Linux, after FromPrivateKey took a
+        // private key that is one byte short.
+        private static readonly Dictionary<int, string> WrittenShortByThePreviews = new()
+        {
+            [2] = """{"KeyType":2,"PublicKey":"AxxEDUk5PLuKbOLqMpirRwzwlfRnh9piimGJGiJX22Bh","PrivateKey":"MTg/Rk1UW2JpcHd+hYyTmqGor7a9xMvS2eDn7vX8Aw==","MultibasePublicKey":"zDnaejZd1z6kourZ7KWayRxiDCTQnqf4nf1EewzGadBNX1efJ"}""", // P256
+            [3] = """{"KeyType":3,"PublicKey":"AuoFgzTtbxTUoE8npferHG3yapzArtIU1lgmRTZGUDwK+XKBGEtVHqk7dIb7rdNGVw==","PrivateKey":"MTg/Rk1UW2JpcHd+hYyTmqGor7a9xMvS2eDn7vX8AwoRGB8mLTQ7QklQV15lbHM=","MultibasePublicKey":"z82Lku72Qby32147DT2Uh44zj87TtkzL3gshYEzNu84a8sZ8dXhtJ97jw3NxfmzpNjn3HTL"}""", // P384
+            [7] = """{"KeyType":7,"PublicKey":"AgEksp1hYVv8WKO/kflp7fwJo+paqlf97q9gBo7bqpeTyU4L1j3yCj6dWlIuWiLcDmE1lI6Ydqc8RnN6Uw0FOvpTrQ==","PrivateKey":"MTg/Rk1UW2JpcHd+hYyTmqGor7a9xMvS2eDn7vX8AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dzj6vE=","MultibasePublicKey":"z2J9gaYxpdNLf5wEDuEyptwm8FKaSYzuU18tSNDsum7Vb5t12ScJmHJGS1EphDdQ8SvZX5LK7YgQMv82yHYcLThRiGTLGAVA"}""", // P521
+        };
+
         private static readonly Func<string, KeyPair> ReadAsTheChangelogSays = CompileTheChangelogProgram();
 
         [Theory]
@@ -203,6 +212,34 @@ namespace NetCrypto.ExternalStore.Tests
 
             error.ToString().Should().NotContain(Convert.ToBase64String(tooLong))
                 .And.NotContainEquivalentOf(Convert.ToHexString(tooLong));
+        }
+
+        [Theory]
+        [InlineData(2)]
+        [InlineData(3)]
+        [InlineData(7)]
+        public void TheChangelogProgram_RestoresAShortKeyFromAPreview_OnlyWithAZeroByteInFront(int number)
+        {
+            var json = WrittenShortByThePreviews[number];
+            var stored = JsonNode.Parse(json)!;
+            byte[] full = [0, .. Convert.FromBase64String((string)stored["PrivateKey"]!)];
+            Refused(json);
+            Refused(WithPrivateKey([0, .. full]));
+
+            using var restored = ReadAsTheChangelogSays(WithPrivateKey(full));
+
+            restored.MultibasePublicKey.Should().Be((string)stored["MultibasePublicKey"]!);
+            restored.PrivateKey.Should().Equal(full);
+
+            string WithPrivateKey(byte[] privateKey)
+            {
+                var changed = stored.DeepClone();
+                changed["PrivateKey"] = Convert.ToBase64String(privateKey);
+                return changed.ToJsonString();
+            }
+
+            static void Refused(string pair) => FluentActions.Invoking(() => ReadAsTheChangelogSays(pair))
+                .Should().ThrowExactly<ArgumentException>().WithParameterName("privateKey");
         }
 
         [Fact]

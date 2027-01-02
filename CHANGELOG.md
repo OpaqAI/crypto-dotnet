@@ -127,9 +127,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A source-generated context that lists `KeyPair` no longer covers the types of its properties too: `KeyType`, `byte[]` and
     `string`. If you use them from that context, list them in it. Otherwise your project may not compile, or may fail
     when it runs.
-  - **To read a `KeyPair` that an earlier version wrote,** use this program. Do not cast the stored number to
-    `KeyType`, because some numbers have changed: 5 was `Bls12381G1` and is P-521 now, and P-521 was 7. The program
-    refuses 5 and 6, which were BLS12-381 keys. 3.0.0 has no such keys, so they stay with 2.x.
+  - **To read a `KeyPair` that 1.0.0 to 2.0.0 wrote,** use this program. For a pair from a preview of 1.0.0, read the
+    first note below the program too. Do not cast the stored number to `KeyType`, because some numbers have changed:
+    5 was `Bls12381G1` and is P-521 now, and P-521 was 7. The program refuses 5 and 6, which were BLS12-381 keys. 3.0.0
+    has no such keys, so they stay with 2.x.
 
     ```csharp
     using System;
@@ -139,7 +140,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
     public static class StoredKeyPair
     {
-        // Reads what System.Text.Json wrote for a KeyPair, with its default options, before 3.0.0.
+        // Reads what System.Text.Json wrote for a KeyPair of 1.0.0 to 2.0.0, with its default options.
+        // For a pair from a preview of 1.0.0, see the note in the 3.0.0 changelog.
         // Dispose the result when you have used it: that clears the private key.
         public static KeyPair Read(string json)
         {
@@ -176,6 +178,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     }
     ```
 
+    - **P-256, P-384 and P-521 pairs from `1.0.0-preview.1` and `1.0.0-preview.2`:** those two versions did not check the
+      length of the private key. The program refuses a wrong length with an `ArgumentException` that names `privateKey`.
+      Add zero bytes in front, or remove them from the front, until the key has 32, 48 or 66 bytes, and run the program
+      again. On macOS they also accepted a number above the order of the curve. The program refuses that too: replace it
+      with its remainder modulo the order.
     - For a pair inside another object, pass the text of the pair only: `element.GetProperty("Key").GetRawText()`.
     - If you used other options, change the program to match. The web defaults write `keyType`, `publicKey` and
       `privateKey`. With `JsonStringEnumConverter` the key type is a name, and the names have not changed. With

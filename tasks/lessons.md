@@ -1407,3 +1407,21 @@ mention it.
 
 → Rule: none new. Related: [[L65]], [[L67]]. See
 [the review](https://github.com/OpaqAI/crypto-dotnet/pull/164#pullrequestreview-6587180986).
+
+## L74 — A case I had written down as an exception contradicted the text I published
+
+The first external review of PR #169 found two statements that were too wide. Both could be seen in my own files.
+
+- My plan said that the migration program refuses short keys from a preview. The changelog said that the program reads what
+  "an earlier version" wrote. I had noted the exception where only a reviewer looks.
+- The note itself was too narrow. It named one preview and "one byte short", as an adversarial pass had seen it on macOS. Both
+  previews did it, and on Linux they accepted any length. The code handed the key to the platform without a check, so
+  each platform decided.
+- The PRD said that System.Text.Json skips "a property without a setter". I had tried a get-only property, and not one that a
+  constructor parameter fills.
+
+When a finding is marked "not taken", search the published text for the sentence it makes false, and correct that sentence. When
+old code left a check to the platform, try more than one platform before describing what it accepted.
+
+→ Rule: none new. Related: [[L62]], [[L67]], [[L72]]. See
+[the review](https://github.com/OpaqAI/crypto-dotnet/pull/169#pullrequestreview-6590208811).

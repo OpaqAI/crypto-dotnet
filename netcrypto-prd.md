@@ -176,9 +176,10 @@ stores keys this way would then lose the private key without noticing.
    and in two configurations it leaves the pair out of the JSON without an error.
 3. System.Text.Json decides when it asks the converter. It handles `null` itself, as for any type. It goes by the declared
    type, so a pair declared as `IDisposable` is written as `{}`. It leaves out a pair in a field or a tuple unless it is told
-   to include fields, and when it reads, it skips a property without a setter. None of these writes the key, and
-   NetCrypto cannot turn them into errors. A pair as a dictionary key is refused by System.Text.Json itself, with its own
-   message.
+   to include fields. When it reads, it skips a property that it has no way to set, such as a get-only one that no
+   constructor parameter fills. If a constructor parameter does fill the property, it asks the converter and the pair is
+   refused. None of the cases that leave the pair out writes the key, and NetCrypto cannot turn them into errors. A pair
+   as a dictionary key is refused by System.Text.Json itself, with its own message.
    **A source-generated context compiled against 2.x still writes the private key, and still reads a pair.** The
    generator copied the contract of `KeyPair` into that assembly, and the copy does not ask the converter. NetCrypto
    cannot prevent it while `PrivateKey` is public. The docs say to recompile.
@@ -198,9 +199,13 @@ stores keys this way would then lose the private key without noticing.
 - [ ] The compiled `Read` and `Write` do nothing but throw `NotSupportedException` with a fixed text (read from the
   assembly).
 - [ ] No other public type that holds the key writes it, and a test lists every public property that returns bytes.
-- [ ] The changelog has a program that reads the JSON of earlier versions. A test compiles and runs it as published, on
+- [ ] When it reads, a pair in a get-only property that a constructor parameter fills is refused, with the path of the
+  property. A get-only property that nothing fills is skipped, and the object keeps its own pair.
+- [ ] The changelog has a program that reads the JSON that 1.0.0 to 2.0.0 wrote. A test compiles and runs it as published, on
   what 2.0.0 wrote for each of its eight key types. It restores the six that still exist with the right key type,
   P-521 from the number 7 included, also when the stored public key is uncompressed, and refuses 5 and 6.
+- [ ] The program refuses a P-256, P-384 or P-521 pair that a preview of 1.0.0 wrote with a private key one byte short, and
+  restores it with a zero byte in front, as the changelog says.
 
 ### FR-2 — Core crypto interfaces
 

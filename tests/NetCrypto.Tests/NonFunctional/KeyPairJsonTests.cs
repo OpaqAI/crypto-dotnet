@@ -298,6 +298,39 @@ public class KeyPairJsonTests
         JsonSerializer.Serialize(new FieldHolder { Key = pair }).Should().Be("{}");
     }
 
+    private sealed class GetOnlyHolder
+    {
+        public KeyPair Key { get; } = Generator.Generate(KeyType.Ed25519);
+    }
+
+    private sealed class ConstructorHolder(KeyPair key)
+    {
+        public KeyPair Key { get; } = key;
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"KeyType":4,"PublicKey":"AQID","PrivateKey":"BAUG"}""")]
+    public void ReadingAGetOnlyProperty_ThatNothingFills_IsSkipped_AndTheObjectKeepsItsOwnKeyPair(string pairJson)
+    {
+        var holder = JsonSerializer.Deserialize<GetOnlyHolder>($$"""{"Key":{{pairJson}}}""")!;
+
+        using var own = holder.Key;
+        own.KeyType.Should().Be(KeyType.Ed25519);
+        own.PublicKey.Should().HaveCount(32);
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"KeyType":4,"PublicKey":"AQID","PrivateKey":"BAUG"}""")]
+    public void ReadingAGetOnlyProperty_ThatAConstructorParameterFills_IsRefused(string pairJson)
+    {
+        // The property has no setter here either, but System.Text.Json reads the value for the constructor.
+        FluentActions.Invoking(() => JsonSerializer.Deserialize<ConstructorHolder>($$"""{"Key":{{pairJson}}}"""))
+            .Should().ThrowExactly<NotSupportedException>()
+            .Which.Message.Should().StartWith(ReadRefusal).And.Contain("Path: $.Key |");
+    }
+
     // ------------------------------------------------------------------ what still works
 
     [Fact]

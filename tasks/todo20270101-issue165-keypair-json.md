@@ -1,7 +1,7 @@
 # Issue #165: a `KeyPair` is never written to or read from JSON
 
-Issue: [#165](https://github.com/OpaqAI/crypto-dotnet/issues/165). Milestone 3.0.0. Branch `fix/keypair-json-issue-165`, based on
-`feat/ml-dsa-87-issue-70` (#164), which must merge first. #163 and #168 are on `main`.
+Issue: [#165](https://github.com/OpaqAI/crypto-dotnet/issues/165). Milestone 3.0.0. Branch `fix/keypair-json-issue-165`. #163,
+#164 and #168, which it was built on, are merged, and the pull request goes to `main`.
 
 ## Problem
 
@@ -46,7 +46,9 @@ plan has no extra approval stop.
 - [x] Merge the base again at `7f550c9`, which brings the fixes after the first external review of #164, and `main` with #168
 - [x] PRD: move the section in FR-1 after the two criteria that it separated from their paragraph. No word changed
 - [x] Run the gates again on the merged result
-- [ ] Six checks on the new head, external review, merge by the owner
+- [x] Six checks passed on `fa14acd`
+- [x] First external review: two statements corrected, see "After the first external review"
+- [ ] Six checks on the new head, second look by the reviewer, merge by the owner
 
 ## Review
 
@@ -93,8 +95,8 @@ contexts in each mode; streams, pipes, async sequences and output already sent b
 polymorphism, modifiers and schema export; ASP.NET Core; pairs that are empty, disposed, of the wrong length or of an unknown type; the other types above;
 bit flips, swapped halves and wrong numbers in the migration program, on what the published packages write.
 
-Not taken: 1.0.0-preview.1 accepted EC private keys that are one byte short, and the migration program refuses them for
-their length. No stable version accepted them.
+The passes also found that `1.0.0-preview.1` accepted an EC private key one byte short, which the migration program refuses.
+I did not act on it then. It was not the whole case: see "After the first external review".
 
 ### Guards undone
 
@@ -127,6 +129,32 @@ On `e6f76bc`, after the second merge. The commit after it changes this file only
 - What this change adds to `src/` is the same, line for line, as before the merge. The same is true of its tests, changelog and
   README. So the 48 guards were not undone again, and there was no new adversarial pass. **No pass has attacked the merged
   revision as a whole.**
+
+### After the first external review
+
+[The review](https://github.com/OpaqAI/crypto-dotnet/pull/169#pullrequestreview-6590208811) of `fa14acd` found no fault in the code and
+two wrong statements. Both were reproduced.
+
+1. **PRD FR-1, rule 3.** "It skips a property without a setter" was too wide. A get-only property that a constructor
+   parameter fills is read, so the pair is refused, at `$.Key`. Corrected, with a test for each case. Without the attribute on
+   `KeyPair` the constructor test fails. The other test passes either way: it records what System.Text.Json does.
+2. **Changelog, the migration program.** The text promised every earlier version. Both previews stored P-256, P-384 and P-521 private
+   keys that the program refuses. What `FromPrivateKey` accepted, tried with the published packages on arm64:
+
+   | Version | macOS | Linux (Debian 12) |
+   |---|---|---|
+   | `1.0.0-preview.1`, `1.0.0-preview.2` | Full length and one byte short. Also numbers above the order of the curve | Every length tried, from 1 byte to 2 bytes too long. A key that is too long needs zero bytes in front |
+   | `1.0.0`, `2.0.0` | Full length only | Full length only |
+
+   All 15 published versions were tried on macOS with keys 2 bytes short to 1 byte long: from `1.0.0` on, all refuse a wrong
+   length. The text now covers 1.0.0 to 2.0.0, and a note says how to change a pair from a preview. The program's code is the
+   same; only its comment changed. Of the 316 pairs that the previews wrote in this trial it read 12 and
+   refused 304, and it restored all 304 after the change, with the stored public key. The same was true of the 12 pairs above the order. A test does this for one key per
+   curve, one byte short, and fails if the program adds the zero byte itself. Windows was not tried.
+
+- Release build with warnings as errors: no warning. Full suite: 4064 + 97 passed. The coverage check, the pin check and the 49 script
+  tests pass.
+- No statement in `src/` changed, so there was no new adversarial pass.
 
 ### Not checked
 
