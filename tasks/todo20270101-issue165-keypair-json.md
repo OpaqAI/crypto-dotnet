@@ -1,7 +1,7 @@
 # Issue #165: a `KeyPair` is never written to or read from JSON
 
 Issue: [#165](https://github.com/OpaqAI/crypto-dotnet/issues/165). Milestone 3.0.0. Branch `fix/keypair-json-issue-165`, based on
-`feat/ml-dsa-87-issue-70` (#164), which is based on #163. Both must merge first.
+`feat/ml-dsa-87-issue-70` (#164), which must merge first. #163 and #168 are on `main`.
 
 ## Problem
 
@@ -42,7 +42,11 @@ plan has no extra approval stop.
 - [x] Each guard undone once, after the last code change
 - [x] Release build, full suite, samples, API coverage, script tests, smoke program against a packed package
 - [x] Independent adversarial pass on the final product code
-- [ ] Merge the base branch forward (done, `c4cbeea`), open the pull request, wait for six checks
+- [x] Merge the base branch forward (`c4cbeea`), open the pull request (#169), six checks passed on `7f5424f`
+- [x] Merge the base again at `7f550c9`, which brings the fixes after the first external review of #164, and `main` with #168
+- [x] PRD: move the section in FR-1 after the two criteria that it separated from their paragraph. No word changed
+- [x] Run the gates again on the merged result
+- [ ] Six checks on the new head, external review, merge by the owner
 
 ## Review
 
@@ -110,11 +114,19 @@ the consumer's project no longer compiles.
   types; encodings compared; key or JSON in a message; private key, key pair or document not cleared; missing `using`; a nullable
   warning.
 
-### Runs on the final code
+### Runs on the merged result
 
-- Release build with warnings as errors: no warning. Full suite: 4042 + 94 passed.
+On `e6f76bc`, after the second merge. The commit after it changes this file only.
+
+- Release build with warnings as errors: no warning. Full suite: 4060 + 94 passed.
 - All ten samples, the API coverage check, the pin check and the 49 script tests pass. A package was packed locally: its contents
   check and the release smoke program pass.
+- **The Keys sample fails when the refusal is missing.** Without the attribute on `KeyPair`, in a copy, it prints the failed
+  check and ends with exit code 1. The failed check throws `InvalidOperationException`, which the sample's
+  `catch (NotSupportedException)` does not catch.
+- What this change adds to `src/` is the same, line for line, as before the merge. The same is true of its tests, changelog and
+  README. So the 48 guards were not undone again, and there was no new adversarial pass. **No pass has attacked the merged
+  revision as a whole.**
 
 ### Not checked
 
