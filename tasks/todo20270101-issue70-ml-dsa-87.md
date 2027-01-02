@@ -164,7 +164,8 @@ to the source were tried: each guard removed, narrowed and moved, and the surviv
 the check of the decoded length, which no input can reach today; it stays because an application can run with a later decoder.
 
 *Gates.* `main` at `ddc3b2d`, which has #168, is merged in without a conflict. 3,898 + 51 tests pass, all ten samples exit 0, the
-release smoke test passes against a package built from this revision, and the input validation sweep has no mismatch in 970 calls.
+release smoke test passes against a package built from this revision, and the input validation sweep has no mismatch in 964 calls. (The
+number varies by a few, because the sweep skips a change that leaves a random signature as it was.)
 
 *Adversarial pass.* An independent agent attacked `2057e6c` and completed. It found no way to get a wrong result, to have unchecked input used,
 or to leak the random bytes. Its findings:
