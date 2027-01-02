@@ -142,6 +142,26 @@ to store key types by name. The first five members keep 0 to 4. **6 and 7 are no
 takes the next number from 8 on, written explicitly: `MlKem1024` is 8 and `MlDsa87` is 9.
 Reusing 7 would turn a stored 2.x generate request for a P-521 key into one for a key of the new type.
 
+- [ ] **Keys of a removed type are refused like any unsupported key (issue #151).** With literal inputs
+  (the two multicodec codes, a genuine Multikey of each type, JWKs under `OKP` and `EC` with the
+  removed curve names in several spellings, public and private, the numbers 6 and 7, and the removed
+  algorithm ids), every path that takes a key in throws the exception type, parameter name and message
+  it gives for an unsupported value nobody ever defined. So do the operation numbers 4, 6 and 7. NetCid
+  still decodes both Multikeys, so the refusal is `FromMulticodec`'s. A key of the removed type that
+  held 5, read back as 5, is refused for its length wherever it is imported or used. `MultibasePublicKey`
+  does not refuse it, because it encodes the key an object holds without checking it: the string names
+  P-521 over 48 bytes, and `Multikey.TryDecode` refuses it. A stored `KeyGenerateRequest` with 5 holds
+  no key material, so it asks for a P-521 key, also through the default `JsonStringEnumConverter`, which
+  still accepts numbers. `JsonStringEnumConverter<KeyType>(allowIntegerValues: false)` refuses it, and
+  still reads a stored capability whose key type was converted. The changelog tells callers about each,
+  and gives the 2.x numbers to translate from.
+
+- [ ] One test, driven by `Enum.GetValues<KeyType>()` and values outside the enum (−1, 6, 7, one past
+  the largest member, `int.MaxValue`), runs every dispatcher. Each member gets the answers its
+  expectation row states, cross-checked against `DefaultKeyGenerator` output; each value outside the
+  enum is refused with the contracted parameter name; and a member with no row fails the test, listing
+  what every dispatcher did with it (shown by appending a temporary member, issue #78).
+
 **No JSON form for a `KeyPair` (issue #165, 3.0.0).** System.Text.Json throws `NotSupportedException` when it writes or
 reads a value as a `KeyPair`, or writes one declared as `object`, also inside another object. Before 3.0.0 it wrote the
 private key in base64. The owner chose to refuse rather than to write the public half only, because an application that
@@ -181,25 +201,6 @@ stores keys this way would then lose the private key without noticing.
 - [ ] The changelog has a program that reads the JSON of earlier versions. A test compiles and runs it as published, on
   what 2.0.0 wrote for each of its eight key types. It restores the six that still exist with the right key type,
   P-521 from the number 7 included, also when the stored public key is uncompressed, and refuses 5 and 6.
-- [ ] **Keys of a removed type are refused like any unsupported key (issue #151).** With literal inputs
-  (the two multicodec codes, a genuine Multikey of each type, JWKs under `OKP` and `EC` with the
-  removed curve names in several spellings, public and private, the numbers 6 and 7, and the removed
-  algorithm ids), every path that takes a key in throws the exception type, parameter name and message
-  it gives for an unsupported value nobody ever defined. So do the operation numbers 4, 6 and 7. NetCid
-  still decodes both Multikeys, so the refusal is `FromMulticodec`'s. A key of the removed type that
-  held 5, read back as 5, is refused for its length wherever it is imported or used. `MultibasePublicKey`
-  does not refuse it, because it encodes the key an object holds without checking it: the string names
-  P-521 over 48 bytes, and `Multikey.TryDecode` refuses it. A stored `KeyGenerateRequest` with 5 holds
-  no key material, so it asks for a P-521 key, also through the default `JsonStringEnumConverter`, which
-  still accepts numbers. `JsonStringEnumConverter<KeyType>(allowIntegerValues: false)` refuses it, and
-  still reads a stored capability whose key type was converted. The changelog tells callers about each,
-  and gives the 2.x numbers to translate from.
-
-- [ ] One test, driven by `Enum.GetValues<KeyType>()` and values outside the enum (−1, 6, 7, one past
-  the largest member, `int.MaxValue`), runs every dispatcher. Each member gets the answers its
-  expectation row states, cross-checked against `DefaultKeyGenerator` output; each value outside the
-  enum is refused with the contracted parameter name; and a member with no row fails the test, listing
-  what every dispatcher did with it (shown by appending a temporary member, issue #78).
 
 ### FR-2 — Core crypto interfaces
 
