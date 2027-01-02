@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.0] - 2027-01-02
+
 ### Added
 
 - **ML-DSA-87 signatures (FIPS 204), which are post-quantum.** (#70)
@@ -1616,7 +1618,8 @@ library stack behind stable interfaces, so no domain library binds directly to a
 - **Native BBS distribution** for five RIDs (`osx-arm64`, `osx-x64`, `linux-x64`, `linux-arm64`,
   `win-x64`), packed into the single NuGet package; the repository stays source-only.
 
-[Unreleased]: https://github.com/OpaqAI/crypto-dotnet/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/OpaqAI/crypto-dotnet/compare/v3.0.0...HEAD
+[3.0.0]: https://github.com/OpaqAI/crypto-dotnet/compare/v2.0.0...v3.0.0
 [2.0.0]: https://github.com/OpaqAI/crypto-dotnet/compare/v1.9.1...v2.0.0
 [1.9.1]: https://github.com/OpaqAI/crypto-dotnet/compare/v1.9.0...v1.9.1
 [1.9.0]: https://github.com/OpaqAI/crypto-dotnet/compare/v1.8.0...v1.9.0
