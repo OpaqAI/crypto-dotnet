@@ -1368,6 +1368,24 @@ Before writing advice for implementers, take the contract rule and ask what a st
 → Rule: none new. Related: [[L65]], [[L67]]. See
 [the review](https://github.com/OpaqAI/crypto-dotnet/pull/163#pullrequestreview-6586698489).
 
+## L72 — "The serializer refuses this type" depends on who compiled the code and how the value is declared
+
+For #165 an attribute makes System.Text.Json refuse a `KeyPair`. I thought that settled it, and was wrong three times.
+
+- The converter was going to be internal. Trying it from a separate project with a source-generated context showed that the
+  generator cannot create it, and that in two configurations it then leaves the key pair out without an error.
+- I wrote "refused at any depth". System.Text.Json goes by the declared type, so a pair in a `List<IDisposable>` is `{}`.
+- The second adversarial pass ran a library compiled against 2.0.0 with the new NetCrypto. Its generated context has its
+  own copy of the contract from that time, and still wrote the private key. My text told callers that they were now safe.
+
+A test for what the output must not contain has the same gap. It searched for five encodings of the key, and a converter that
+wrote the key backwards passed. Reading the compiled method and requiring that it only throws closed all such cases at once.
+
+When a protection hangs on an attribute, try it from a project that sees only the public API, with the source generator, and
+with a library compiled against the last release. Say in the docs which code has to be recompiled.
+
+→ Rule: none new. Related: [[L14]], [[L62]], [[L64]].
+
 ## L73 — "Input is checked before the backend runs" left out the generator, and the copy before the check
 
 The first external review of PR #164 found two places where input was checked too late. A third, in ML-KEM, came from
@@ -1389,3 +1407,21 @@ mention it.
 
 → Rule: none new. Related: [[L65]], [[L67]]. See
 [the review](https://github.com/OpaqAI/crypto-dotnet/pull/164#pullrequestreview-6587180986).
+
+## L74 — A case I had written down as an exception contradicted the text I published
+
+The first external review of PR #169 found two statements that were too wide. Both could be seen in my own files.
+
+- My plan said that the migration program refuses short keys from a preview. The changelog said that the program reads what
+  "an earlier version" wrote. I had noted the exception where only a reviewer looks.
+- The note itself was too narrow. It named one preview and "one byte short", as an adversarial pass had seen it on macOS. Both
+  previews did it, and on Linux they accepted any length. The code handed the key to the platform without a check, so
+  each platform decided.
+- The PRD said that System.Text.Json skips "a property without a setter". I had tried a get-only property, and not one that a
+  constructor parameter fills.
+
+When a finding is marked "not taken", search the published text for the sentence it makes false, and correct that sentence. When
+old code left a check to the platform, try more than one platform before describing what it accepted.
+
+→ Rule: none new. Related: [[L62]], [[L67]], [[L72]]. See
+[the review](https://github.com/OpaqAI/crypto-dotnet/pull/169#pullrequestreview-6590208811).

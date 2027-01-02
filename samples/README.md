@@ -15,7 +15,7 @@ e.g. `dotnet run --project samples/NetCrypto.Samples.Keys`.
 
 | Project | What it demonstrates |
 | --- | --- |
-| `NetCrypto.Samples.Keys` | Key generation and restoration via `IKeyGenerator`, public-key references, multibase encoding, Ed25519 → X25519 derivation, and public-key validation (EC points on the curve). |
+| `NetCrypto.Samples.Keys` | Key generation and restoration via `IKeyGenerator`, public-key references, multibase encoding, Ed25519 → X25519 derivation, public-key validation (EC points on the curve), and why a `KeyPair` cannot be written as JSON. |
 | `NetCrypto.Samples.Signing` | `ICryptoProvider` Sign/Verify for every signing-capable `KeyType`, plus `EcdsaSignatureFormat` (DER vs. IEEE P1363) and what is different about post-quantum ML-DSA-87. |
 | `NetCrypto.Samples.Signers` | The `ISigner` abstraction: `KeyPairSigner`, a key held inside `CapableInMemoryKeyStore` (`ICapableKeyStore`), its `StoredKeyInfo` and instance id, and `KeyInstanceSigner` — from `CreateSignerAsync(alias, instanceId, algorithm)` and constructed directly, as a store author would — signing without ever touching private key bytes. |
 | `NetCrypto.Samples.Hashing` | SHA-2 family hashing (`Hash`) and Ethereum's original `Keccak256`, checked against published test vectors. |

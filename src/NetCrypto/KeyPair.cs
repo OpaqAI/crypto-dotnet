@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
+using System.Text.Json.Serialization;
 using Microsoft.IdentityModel.Tokens;
 using NetCid;
 
@@ -27,7 +28,27 @@ namespace NetCrypto;
 /// For ML-KEM-1024 and ML-DSA-87 the backend also leaves expanded private keys in memory, which disposing the
 /// pair does not clear (see <see cref="DefaultKemProvider"/> and <see cref="DefaultCryptoProvider"/>).
 /// </para>
+/// <para>
+/// <b>No JSON.</b> System.Text.Json throws <see cref="NotSupportedException"/> when it writes or reads a key pair,
+/// also inside another object. Use <see cref="ToPublicJwk"/> for the public key,
+/// <see cref="ToPrivateJwk"/> or <see cref="WithPrivateKey{T}"/> to export the private key on purpose, and
+/// <see cref="IKeyGenerator.FromPrivateKey"/> to restore a pair. A converter that you add to
+/// <see cref="System.Text.Json.JsonSerializerOptions.Converters"/>, or put on your own property, comes first and
+/// can still write the key. System.Text.Json writes a pair that your code declares as <see cref="IDisposable"/> as
+/// <c>{}</c>, without the key and without an error.
+/// </para>
+/// <para>
+/// <b>Recompile code that has a source-generated JSON context.</b> System.Text.Json's source generator copies what it
+/// knows of a type into the project it runs in. So a library compiled against an earlier version still writes
+/// the private key, until it is compiled against this one.
+/// </para>
+/// <para>
+/// <b>Everything else that reads public properties still gets the private key.</b> That includes Newtonsoft.Json,
+/// <c>XmlSerializer</c>, <c>DataContractSerializer</c>, loggers that write an object's properties, and the
+/// debugger. Do not hand a key pair to any of them.
+/// </para>
 /// </remarks>
+[JsonConverter(typeof(KeyPairJsonConverter))]
 public sealed class KeyPair : IDisposable
 {
     // Serializes every read of the backing key material against the Dispose-time wipe, so a

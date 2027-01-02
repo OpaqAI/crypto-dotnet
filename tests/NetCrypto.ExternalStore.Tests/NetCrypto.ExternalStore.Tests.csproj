@@ -24,4 +24,9 @@
     <ProjectReference Include="../../src/NetCrypto/NetCrypto.csproj" />
   </ItemGroup>
 
+  <!-- A test compiles and runs the changelog's program for reading a KeyPair stored before 3.0.0 (#165). -->
+  <ItemGroup>
+    <None Include="../../CHANGELOG.md" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

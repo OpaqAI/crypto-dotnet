@@ -235,3 +235,7 @@ NetCrypto.KeyDecapsulateRequest.Ciphertext.init -> void
 NetCrypto.KeyDecapsulateRequest.InstanceId.get -> NetCrypto.KeyInstanceId
 NetCrypto.KeyDecapsulateRequest.InstanceId.init -> void
 NetCrypto.KeyDecapsulateRequest.KeyDecapsulateRequest(string! Alias, NetCrypto.KeyInstanceId InstanceId, NetCrypto.KeyStoreAlgorithmId Algorithm, System.ReadOnlyMemory<byte> Ciphertext) -> void
+NetCrypto.KeyPairJsonConverter
+NetCrypto.KeyPairJsonConverter.KeyPairJsonConverter() -> void
+override NetCrypto.KeyPairJsonConverter.Read(ref System.Text.Json.Utf8JsonReader reader, System.Type! typeToConvert, System.Text.Json.JsonSerializerOptions! options) -> NetCrypto.KeyPair!
+override NetCrypto.KeyPairJsonConverter.Write(System.Text.Json.Utf8JsonWriter! writer, NetCrypto.KeyPair! value, System.Text.Json.JsonSerializerOptions! options) -> void

@@ -108,6 +108,87 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     Check buffers, database columns and message limits that were sized for elliptic curves.
   - `CapableInMemoryKeyStore` advertises six more capabilities, so its `Revision` value changes.
 - NetCrypto now needs `NetCid` 1.8.0 or later; it was 1.6.0. (#72)
+- **Breaking change.** `System.Text.Json` now refuses to write or read a `KeyPair`. (#165)
+  - **Why:** every earlier version wrote the private key in base64, also when the pair was inside another object, such as
+    a response or a log entry. Look for key pairs in the JSON your application has written. Where others could read
+    it, replace the keys.
+  - **Recompile everything that has a source-generated JSON context, packages you use included.** The source generator of
+    System.Text.Json copies what it knows of a type into the project it runs in. A context compiled against 2.x still
+    writes the private key when it runs with 3.0.0, without an error or a warning. It also still reads a pair, and then the
+    old key type numbers are taken for the new ones.
+  - It throws `NotSupportedException`, and the message names what to use instead. For the public key use `ToPublicJwk()`
+    or `PublicKey`. To export the private key on purpose, use `ToPrivateJwk()` or `WithPrivateKey`, and to restore a
+    pair use `IKeyGenerator.FromPrivateKey`. ML-KEM-1024 keys have no JWK form. In some cases, such as a pair used as
+    a dictionary key, System.Text.Json refuses by itself, with its own message.
+  - **This covers System.Text.Json only.** Newtonsoft.Json, `XmlSerializer`, `DataContractSerializer`, loggers that write an
+    object's properties, and the debugger still get the private key, as before. Do not hand a `KeyPair` to them.
+  - Your own converter for `KeyPair`, in the serializer options or on your property, still comes first. A pair that your
+    code declares as `IDisposable` is still written as `{}`, without the key and without an error.
+  - A source-generated context that lists `KeyPair` no longer covers the types of its properties too: `KeyType`, `byte[]` and
+    `string`. If you use them from that context, list them in it. Otherwise your project may not compile, or may fail
+    when it runs.
+  - **To read a `KeyPair` that 1.0.0 to 2.0.0 wrote,** use this program. For a pair from a preview of 1.0.0, read the
+    first note below the program too. Do not cast the stored number to `KeyType`, because some numbers have changed:
+    5 was `Bls12381G1` and is P-521 now, and P-521 was 7. The program refuses 5 and 6, which were BLS12-381 keys. 3.0.0
+    has no such keys, so they stay with 2.x.
+
+    ```csharp
+    using System;
+    using System.Security.Cryptography;
+    using System.Text.Json;
+    using NetCrypto;
+
+    public static class StoredKeyPair
+    {
+        // Reads what System.Text.Json wrote for a KeyPair of 1.0.0 to 2.0.0, with its default options.
+        // For a pair from a preview of 1.0.0, see the note in the 3.0.0 changelog.
+        // Dispose the result when you have used it: that clears the private key.
+        public static KeyPair Read(string json)
+        {
+            using var document = JsonDocument.Parse(json);
+            var stored = document.RootElement;
+            var keyType = stored.GetProperty("KeyType").GetInt32() switch
+            {
+                0 => KeyType.Ed25519,
+                1 => KeyType.X25519,
+                2 => KeyType.P256,
+                3 => KeyType.P384,
+                4 => KeyType.Secp256k1,
+                7 => KeyType.P521,
+                var number => throw new NotSupportedException($"NetCrypto 3.0.0 has no key type for the old number {number}."),
+            };
+
+            // A pair that your own code built can hold an uncompressed public key. The result has the compressed one.
+            var publicKey = keyType.NormalizeToCompressed(stored.GetProperty("PublicKey").GetBytesFromBase64());
+            var privateKey = stored.GetProperty("PrivateKey").GetBytesFromBase64();
+            try
+            {
+                var keyPair = new DefaultKeyGenerator().FromPrivateKey(keyType, privateKey);
+                if (keyPair.PublicKey.AsSpan().SequenceEqual(publicKey))
+                    return keyPair;
+
+                keyPair.Dispose();
+                throw new InvalidOperationException("The stored public key does not match the private key, or has another form.");
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(privateKey);
+            }
+        }
+    }
+    ```
+
+    - **P-256, P-384 and P-521 pairs from `1.0.0-preview.1` and `1.0.0-preview.2`:** those two versions did not check the
+      length of the private key. The program refuses a wrong length with an `ArgumentException` that names `privateKey`.
+      Add zero bytes in front, or remove them from the front, until the key has 32, 48 or 66 bytes, and run the program
+      again. On macOS they also accepted a number above the order of the curve. The program refuses that too: replace it
+      with its remainder modulo the order.
+    - For a pair inside another object, pass the text of the pair only: `element.GetProperty("Key").GetRawText()`.
+    - If you used other options, change the program to match. The web defaults write `keyType`, `publicKey` and
+      `privateKey`. With `JsonStringEnumConverter` the key type is a name, and the names have not changed. With
+      `WhenWritingDefault` an Ed25519 pair has no `KeyType`, because its number was 0.
+    - Then store the key in another form, for example as `ToPrivateJwk()`, and delete the old JSON. Protect both: each
+      holds the private key as text, and a .NET string cannot be cleared.
 - **Breaking change.** Removing the two key types renumbered `KeyType.P521`. **If you stored a `KeyType` as a
   number, convert the stored values before you upgrade, and store the name from now on.**
   - `KeyType.P521` is 5; it was 7. The number 5 was `Bls12381G1`, and 6 and 7 are now outside the enum, so
@@ -129,6 +210,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
      `<KeyType>`: without it the converter also refuses the number in `KeyStoreCapability.Operation`, which
      needs no conversion. The default `new JsonStringEnumConverter()` writes names but still accepts
      numbers, so it reads 5 as `P521`.
+
+  For a stored `KeyPair`, use the program under #165 above instead: `System.Text.Json` no longer reads one.
 
   Code compiled against 2.x has the old numbers built in, and so has any package you use that was built
   against 2.x. Without a recompile such code can get wrong answers instead of errors: its `Bls12381G1` means

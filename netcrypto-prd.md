@@ -162,6 +162,51 @@ Reusing 7 would turn a stored 2.x generate request for a P-521 key into one for 
   enum is refused with the contracted parameter name; and a member with no row fails the test, listing
   what every dispatcher did with it (shown by appending a temporary member, issue #78).
 
+**No JSON form for a `KeyPair` (issue #165, 3.0.0).** System.Text.Json throws `NotSupportedException` when it writes or
+reads a value as a `KeyPair`, or writes one declared as `object`, also inside another object. Before 3.0.0 it wrote the
+private key in base64. The owner chose to refuse rather than to write the public half only, because an application that
+stores keys this way would then lose the private key without noticing.
+
+1. An attribute on `KeyPair` names `KeyPairJsonConverter`, which always throws. It reads neither the pair nor the
+   JSON, and writes nothing. Its messages contain no key bytes and name what to use instead: `ToPublicJwk()`,
+   `PublicKey`, `ToPrivateJwk()`, `WithPrivateKey` and `IKeyGenerator.FromPrivateKey`. System.Text.Json adds the JSON path
+   to the message, and when it reads, that path can contain a dictionary key from the JSON.
+2. The converter is public, sealed and hidden from editor completion. System.Text.Json's source generator has to create
+   it from the consumer's project. With an internal converter a generated context does not compile for a list of pairs,
+   and in two configurations it leaves the pair out of the JSON without an error.
+3. System.Text.Json decides when it asks the converter. It handles `null` itself, as for any type. It goes by the declared
+   type, so a pair declared as `IDisposable` is written as `{}`. It leaves out a pair in a field or a tuple unless it is told
+   to include fields. When it reads, it skips a property that it has no way to set, such as a get-only one that no
+   constructor parameter fills. If a constructor parameter does fill the property, it asks the converter and the pair is
+   refused. None of the cases that leave the pair out writes the key, and NetCrypto cannot turn them into errors. A pair
+   as a dictionary key is refused by System.Text.Json itself, with its own message.
+   **A source-generated context compiled against 2.x still writes the private key, and still reads a pair.** The
+   generator copied the contract of `KeyPair` into that assembly, and the copy does not ask the converter. NetCrypto
+   cannot prevent it while `PrivateKey` is public. The docs say to recompile.
+4. An application's own converter, in the serializer options or on its own property, or its own contract for `KeyPair`
+   comes first. That is the application's decision, and NetCrypto does not prevent it.
+5. Newtonsoft.Json, `XmlSerializer`, `DataContractSerializer`, loggers that write an object's properties, and the
+   debugger still get the private key from `PrivateKey`. The docs say so.
+6. `PrivateKey` is the only public property of NetCrypto that returns a private key or a shared secret. Every other
+   type keeps one behind a method, where serializers and loggers do not look. The `JsonWebKey` from
+   `ToPrivateJwk()` does contain the private key and can be written as JSON: it is the way to export one.
+
+- [ ] For every member of `Enum.GetValues<KeyType>()`, System.Text.Json refuses a pair in both directions: by itself, in a
+  record, a list, an array and a dictionary, and as a field with fields included. Writing is also refused as `object`, in
+  an anonymous type, a tuple with fields included and a `JsonNode`. So it is with a resolver modifier, and with
+  source-generated contexts in a project that sees only the public API. Two different pairs give the same message, and no
+  output contains the private key.
+- [ ] The compiled `Read` and `Write` do nothing but throw `NotSupportedException` with a fixed text (read from the
+  assembly).
+- [ ] No other public type that holds the key writes it, and a test lists every public property that returns bytes.
+- [ ] When it reads, a pair in a get-only property that a constructor parameter fills is refused, with the path of the
+  property. A get-only property that nothing fills is skipped, and the object keeps its own pair.
+- [ ] The changelog has a program that reads the JSON that 1.0.0 to 2.0.0 wrote. A test compiles and runs it as published, on
+  what 2.0.0 wrote for each of its eight key types. It restores the six that still exist with the right key type,
+  P-521 from the number 7 included, also when the stored public key is uncompressed, and refuses 5 and 6.
+- [ ] The program refuses a P-256, P-384 or P-521 pair that a preview of 1.0.0 wrote with a private key one byte short, and
+  restores it with a zero byte in front, as the changelog says.
+
 ### FR-2 — Core crypto interfaces
 
 Migrate `ICryptoProvider` (both `Sign`/`Verify` overload pairs, `KeyAgreement`, `DeriveSharedSecret`) and `IKeyGenerator`, with XML docs intact.
@@ -2195,6 +2240,7 @@ No type from `NSec.*`, `NBitcoin.*` or `Org.BouncyCastle.*` in any public signat
 
 ### NFR-2 — Serialization
 Any JSON handling uses `System.Text.Json` (or `Microsoft.IdentityModel.Tokens` 8.x). **AC:** dependency-graph check from AC-1.
+A `KeyPair` has no JSON form (FR-1), and no other type writes a secret it holds (FR-1, FR-25 rule 4).
 
 ### NFR-3 — Input validation
 Every public method validates lengths/nulls and throws `ArgumentException`/`ArgumentNullException` with the parameter name before any crypto operation. An `ArgumentException` for a value the method does not support, such as a key type the operation cannot use, a JWK `kty` or `crv`, or an unknown multicodec, also names a parameter; its `ParamName` is never `null` (issue #113). A wrong-length raw key/scalar handed to a backend (NSec, NBitcoin, platform EC import) must surface as a **parameter-named `ArgumentException`**, never a leaked backend type; the fuzz-lite suite carries **no** "known deviation" allow-list, and any non-contract exception fails it rather than being pinned.
