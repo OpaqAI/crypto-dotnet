@@ -173,9 +173,9 @@ public class MlDsa87JwkTests
         return jwk;
     }
 
-    private static void Refused(JsonWebKey jwk, string because) =>
+    private static ArgumentException Refused(JsonWebKey jwk, string because) =>
         FluentActions.Invoking(() => JwkConverter.ExtractPublicKey(jwk))
-            .Should().ThrowExactly<ArgumentException>(because).WithParameterName("jwk");
+            .Should().ThrowExactly<ArgumentException>(because).WithParameterName("jwk").Which;
 
     [Theory]
     [InlineData(null)]
@@ -207,21 +207,30 @@ public class MlDsa87JwkTests
     }
 
     [Fact]
-    public void AnAkpJwk_WithAPubThatIsMissingOrMalformedOrOfAnotherLength_IsRefused()
+    public void AnAkpJwk_WithoutAPub_IsRefusedAsMissing()
+    {
+        var jwk = Accepted();
+        jwk.Pub = null;
+
+        Refused(jwk, "missing").Message.Should().StartWith("JWK is missing the required 'pub' member.");
+    }
+
+    [Fact]
+    public void AnAkpJwk_WithAPubOfAnotherWidth_IsRefusedByItsWidth()
     {
         var pub = Accepted().Pub;
-        var bad = new Dictionary<string, string?>
+        pub.Should().HaveLength(3456);
+        var bad = new Dictionary<string, string>
         {
-            ["missing"] = null,
             ["empty"] = "",
             ["2591 bytes"] = NetCrypto.Base64Url.Encode(new byte[2591]),
             ["2593 bytes"] = NetCrypto.Base64Url.Encode(new byte[2593]),
             ["ML-DSA-65's 1952 bytes"] = NetCrypto.Base64Url.Encode(new byte[1952]),
             ["one character short"] = pub[..^1],
-            ["standard base64"] = "+/" + pub[2..],
             ["padded"] = pub + "=",
-            ["a space inside"] = pub[..100] + " " + pub[100..],
-            ["a line break at the end"] = pub + "\n",
+            ["padded with two"] = pub + "==",
+            ["a space added inside"] = pub[..100] + " " + pub[100..],
+            ["a line break added at the end"] = pub + "\n",
             ["the Multikey prefix"] = "u" + pub,
         };
 
@@ -229,8 +238,53 @@ public class MlDsa87JwkTests
         {
             var jwk = Accepted();
             jwk.Pub = value;
-            Refused(jwk, what);
+            var refusal = Refused(jwk, what);
+
+            refusal.Message.Should().Be($"JWK 'pub' member is {value.Length} characters; "
+                + "an ML-DSA-87 public key is 3456 characters of base64url. (Parameter 'jwk')", what);
+            refusal.InnerException.Should().BeNull("nothing was decoded");
         }
+    }
+
+    [Fact]
+    public void AnAkpJwk_WithMalformedTextOfTheRightWidth_IsRefusedByTheDecoder()
+    {
+        var pub = Accepted().Pub;
+        var bad = new Dictionary<string, string>
+        {
+            ["a plus sign"] = "+" + pub[1..],
+            ["a slash in the middle"] = pub[..1700] + "/" + pub[1701..],
+            ["padding as the last character"] = pub[..^1] + "=",
+            ["padding as the last two"] = pub[..^2] + "==",
+            ["a space"] = pub[..100] + " " + pub[101..],
+            ["a line break at the end"] = pub[..^1] + "\n",
+            ["a NUL"] = pub[..^1] + "\0",
+            ["a letter outside ASCII"] = "é" + pub[1..],
+            ["a surrogate pair"] = "\U0001F511" + pub[2..],
+            ["the Multikey prefix and a character lost"] = "u" + pub[..^2] + "!",
+        };
+
+        foreach (var (what, value) in bad)
+        {
+            value.Should().HaveLength(3456, what);
+            var jwk = Accepted();
+            jwk.Pub = value;
+
+            Refused(jwk, what).Message.Should().Be("JWK 'pub' member is not valid base64url. (Parameter 'jwk')", what);
+        }
+    }
+
+    [Fact]
+    public void RefusingAnOversizedPub_DoesNotCopyIt()
+    {
+        // The sender chooses how long pub is. Decoding copies the text first, two bytes a character, so a
+        // refusal after that would allocate two megabytes here.
+        var jwk = Accepted();
+        jwk.Pub = new string('A', 1 << 20);
+        Refused(jwk, "1,048,576 characters");
+
+        Allocated.ByRefusing(() => JwkConverter.ExtractPublicKey(jwk))
+            .Should().BeLessThan(16 * 1024, "an exception and its message, and no copy of the text");
     }
 
     [Fact]

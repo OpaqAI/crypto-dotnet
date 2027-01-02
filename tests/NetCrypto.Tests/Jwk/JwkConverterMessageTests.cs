@@ -28,13 +28,15 @@ public class JwkConverterMessageTests
     }
 
     /// <summary>The member that holds the key and that a test makes malformed: <c>x</c> or <c>y</c> of a P-256
-    /// JWK, <c>x</c> of an Ed25519 JWK, or <c>pub</c> of an ML-DSA-87 JWK.</summary>
+    /// JWK, <c>x</c> of an Ed25519 JWK, or <c>pub</c> of an ML-DSA-87 JWK. Only a <c>pub</c> as long as an
+    /// ML-DSA-87 key's is decoded, so there is one that repeats the value up to that length.</summary>
     public enum Coordinate
     {
         EcX,
         EcY,
         OkpX,
         AkpPub,
+        AkpPubAtFullWidth,
     }
 
     /// <summary>The malformed coordinate value a test plants.</summary>
@@ -164,6 +166,8 @@ public class JwkConverterMessageTests
     [InlineData(Coordinate.OkpX, Malformed.ControlCharacters)]
     [InlineData(Coordinate.AkpPub, Malformed.OneMebibyte)]
     [InlineData(Coordinate.AkpPub, Malformed.ControlCharacters)]
+    [InlineData(Coordinate.AkpPubAtFullWidth, Malformed.OneMebibyte)]
+    [InlineData(Coordinate.AkpPubAtFullWidth, Malformed.ControlCharacters)]
     public void ExtractPublicKey_MalformedCoordinate_NoMessageInTheChainRepeatsIt(Coordinate coordinate, Malformed malformed)
     {
         // '*', CR, LF, NUL, ESC and the space are outside the base64url alphabet, so each value fails to
@@ -194,7 +198,9 @@ public class JwkConverterMessageTests
         // order, each of the same type with the same message. The items are tuples, whose equality compares
         // the strings ordinally, so culture cannot make two messages equal. This checks that no message in the
         // chain depends on the value; it does not fix the wording of any of them, the decoder's included.
-        chain.Should().Equal(Chain(CoordinateRefusal(WithCoordinate(coordinate, AnotherMalformedCoordinate))),
+        // A pub of another width is refused by a message that gives its length, so there the other value is as long.
+        var another = coordinate == Coordinate.AkpPub ? new string('+', value.Length) : AnotherMalformedCoordinate;
+        chain.Should().Equal(Chain(CoordinateRefusal(WithCoordinate(coordinate, another))),
             "no message in the chain may depend on the value: another malformed value at this coordinate gets " +
             "the same exceptions with the same messages");
     }
@@ -319,13 +325,17 @@ public class JwkConverterMessageTests
         var jwk = AcceptedJwk(coordinate switch
         {
             Coordinate.OkpX => KeyType.Ed25519,
-            Coordinate.AkpPub => KeyType.MlDsa87,
+            Coordinate.AkpPub or Coordinate.AkpPubAtFullWidth => KeyType.MlDsa87,
             _ => KeyType.P256,
         });
         switch (coordinate)
         {
             case Coordinate.EcY: jwk.Y = value; break;
             case Coordinate.AkpPub: jwk.Pub = value; break;
+            case Coordinate.AkpPubAtFullWidth:
+                var width = jwk.Pub.Length;
+                jwk.Pub = string.Concat(Enumerable.Repeat(value, width / value.Length + 1))[..width];
+                break;
             default: jwk.X = value; break;
         }
         return jwk;

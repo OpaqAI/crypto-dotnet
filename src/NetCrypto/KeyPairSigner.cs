@@ -120,6 +120,9 @@ public sealed class KeyPairSigner : ISigner, IRecoverableDigestSigner, IDisposab
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled before
     /// signing began. A disposed signer is reported first. Cancellation takes precedence over
     /// faults during the private-key snapshot.</exception>
+    /// <exception cref="CryptographicException">The provider could not sign. <see cref="DefaultCryptoProvider"/>
+    /// throws it for ML-DSA-87 when the platform's random generator or the post-quantum backend fails. Whatever a
+    /// provider throws reaches the caller unchanged.</exception>
     public Task<byte[]> SignAsync(ReadOnlyMemory<byte> data, CancellationToken ct = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);

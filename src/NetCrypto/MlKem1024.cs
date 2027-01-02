@@ -3,8 +3,9 @@ using System.Security.Cryptography;
 namespace NetCrypto;
 
 /// <summary>
-/// ML-KEM-1024 key encapsulation (FIPS 203) over an <see cref="IPostQuantumBackend"/>. Internal: the
-/// public operations are designed in issue #72 (PRD FR-24).
+/// ML-KEM-1024 key encapsulation (FIPS 203) over an <see cref="IPostQuantumBackend"/>. Internal:
+/// <see cref="DefaultKemProvider"/>, <see cref="DefaultKeyGenerator"/> and a key store's
+/// <see cref="ICapableKeyStore.DecapsulateAsync"/> are the public way in (PRD FR-24 and FR-25).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -13,8 +14,9 @@ namespace NetCrypto;
 /// The parameters are named <c>privateKey</c> and <c>publicKey</c>, as on the public API.
 /// </para>
 /// <para>
-/// Every input is checked before the backend runs, so any exception from the backend is its own
-/// failure and becomes a <see cref="CryptographicException"/>.
+/// Every input is checked before random bytes are drawn and before the backend runs, so a wrong input is an
+/// <see cref="ArgumentException"/> even when the platform generator fails, and any exception from the
+/// backend is its own failure and becomes a <see cref="CryptographicException"/>.
 /// </para>
 /// </remarks>
 internal sealed class MlKem1024
@@ -77,11 +79,13 @@ internal sealed class MlKem1024
     /// <exception cref="CryptographicException">The platform generator or the backend failed.</exception>
     internal (byte[] Ciphertext, byte[] SharedSecret) Encapsulate(ReadOnlySpan<byte> publicKey)
     {
+        var checkedKey = CheckedCopy(publicKey);
+
         Span<byte> randomness = stackalloc byte[RandomnessSize];
         try
         {
             PlatformRandom.Fill(randomness);
-            return EncapsulateWithRandomness(publicKey, randomness);
+            return EncapsulateChecked(checkedKey, randomness);
         }
         finally
         {
@@ -95,19 +99,28 @@ internal sealed class MlKem1024
     /// call it.
     /// </summary>
     internal (byte[] Ciphertext, byte[] SharedSecret) EncapsulateWithRandomness(
-        ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> randomness)
+        ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> randomness) =>
+        EncapsulateChecked(CheckedCopy(publicKey), randomness);
+
+    // One private copy is both checked and used, so the key cannot change in between.
+    private static byte[] CheckedCopy(ReadOnlySpan<byte> publicKey)
     {
-        const string operation = "ML-KEM-1024 encapsulation";
         RawKeyGuard.RequireLength(
             publicKey, EncapsulationKeySize, nameof(publicKey), "ML-KEM-1024 encapsulation key");
-        RawKeyGuard.RequireLength(randomness, RandomnessSize, nameof(randomness), "ML-KEM-1024 randomness");
 
-        // One private copy is both checked and used, so the key cannot change in between.
         var checkedKey = publicKey.ToArray();
         if (!IsValidPublicKey(checkedKey))
             throw new ArgumentException(
                 "The ML-KEM-1024 encapsulation key has a coefficient that is not below 3329 (FIPS 203 modulus check).",
                 nameof(publicKey));
+        return checkedKey;
+    }
+
+    // checkedKey comes from CheckedCopy.
+    private (byte[] Ciphertext, byte[] SharedSecret) EncapsulateChecked(byte[] checkedKey, ReadOnlySpan<byte> randomness)
+    {
+        const string operation = "ML-KEM-1024 encapsulation";
+        RawKeyGuard.RequireLength(randomness, RandomnessSize, nameof(randomness), "ML-KEM-1024 randomness");
 
         (byte[] Ciphertext, byte[] SharedSecret) result;
         try

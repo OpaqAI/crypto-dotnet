@@ -173,6 +173,8 @@ public class MlDsa87Tests
             .Should().ThrowExactly<ArgumentException>().WithParameterName("privateKey");
         FluentActions.Invoking(() => MlDsa87.Default.Sign(seed, Message, Context))
             .Should().ThrowExactly<ArgumentException>().WithParameterName("privateKey");
+        FluentActions.Invoking(() => MlDsa87.Default.SignWithRandomness(seed, Message, Context, new byte[32]))
+            .Should().ThrowExactly<ArgumentException>().WithParameterName("privateKey");
     }
 
     [Theory]
@@ -205,6 +207,8 @@ public class MlDsa87Tests
         MlDsa87.Default.Verify(PublicKey, Message, longest, signature).Should().BeTrue();
 
         FluentActions.Invoking(() => MlDsa87.Default.Sign(Seed, Message, new byte[256]))
+            .Should().ThrowExactly<ArgumentException>().WithParameterName("context");
+        FluentActions.Invoking(() => MlDsa87.Default.SignWithRandomness(Seed, Message, new byte[256], new byte[32]))
             .Should().ThrowExactly<ArgumentException>().WithParameterName("context");
         foreach (var other in new[] { signature, signature[1..] })
             FluentActions.Invoking(() => MlDsa87.Default.Verify(PublicKey, Message, new byte[256], other))

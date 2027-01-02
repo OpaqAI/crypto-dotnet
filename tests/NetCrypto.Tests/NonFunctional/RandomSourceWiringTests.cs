@@ -32,20 +32,22 @@ public class RandomSourceWiringTests
     /// <summary>
     /// The methods through which NetCrypto draws random bytes, each with the one method it hands the
     /// drawn bytes to: a secp256k1 key, an ML-KEM key, an ML-DSA key, an ML-KEM encapsulation and a hedged
-    /// ML-DSA signature.
+    /// ML-DSA signature. The last two take a caller's key, and each has the one method that checks its input.
     /// </summary>
-    private static readonly (MethodBase Draw, MethodBase Sink)[] Draws =
+    private static readonly (MethodBase Draw, MethodBase Sink, MethodBase? Check)[] Draws =
     [
         (typeof(DefaultKeyGenerator).GetMethod("GenerateSecp256k1", AllDeclared)!,
-            typeof(DefaultKeyGenerator).GetMethod("CreateSecp256k1FromCandidates", AllDeclared)!),
+            typeof(DefaultKeyGenerator).GetMethod("CreateSecp256k1FromCandidates", AllDeclared)!, null),
         (typeof(DefaultKeyGenerator).GetMethod("GenerateMlKem1024", AllDeclared)!,
-            typeof(DefaultKeyGenerator).GetMethod("RestoreMlKem1024", AllDeclared)!),
+            typeof(DefaultKeyGenerator).GetMethod("RestoreMlKem1024", AllDeclared)!, null),
         (typeof(DefaultKeyGenerator).GetMethod("GenerateMlDsa87", AllDeclared)!,
-            typeof(DefaultKeyGenerator).GetMethod("RestoreMlDsa87", AllDeclared)!),
+            typeof(DefaultKeyGenerator).GetMethod("RestoreMlDsa87", AllDeclared)!, null),
         (typeof(MlKem1024).GetMethod(nameof(MlKem1024.Encapsulate), AllDeclared)!,
-            typeof(MlKem1024).GetMethod(nameof(MlKem1024.EncapsulateWithRandomness), AllDeclared)!),
+            typeof(MlKem1024).GetMethod("EncapsulateChecked", AllDeclared)!,
+            typeof(MlKem1024).GetMethod("CheckedCopy", AllDeclared)!),
         (typeof(MlDsa87).GetMethod(nameof(MlDsa87.Sign), AllDeclared)!,
-            typeof(MlDsa87).GetMethod(nameof(MlDsa87.SignWithRandomness), AllDeclared)!),
+            typeof(MlDsa87).GetMethod(nameof(MlDsa87.SignWithRandomness), AllDeclared)!,
+            typeof(MlDsa87).GetMethod("RequireSigningInput", AllDeclared)!),
     ];
 
     // Declared before Calls: static initializers run in textual order and Calls needs this table.
@@ -104,17 +106,47 @@ public class RandomSourceWiringTests
 
         var callers = Calls.Where(call => call.Callee == fill).Select(call => call.Caller).Distinct();
 
-        callers.Should().BeEquivalentTo(Draws.Select(pair => pair.Draw));
+        callers.Should().BeEquivalentTo(Draws.Select(row => row.Draw));
     }
 
     [Fact]
     public void ThePostQuantumMethodsThatTakeRandomness_AreCalledOnlyByTheirDrawMethods()
     {
-        // They exist so that published vectors can be reproduced (PRD FR-24). Production code that
-        // called one could encapsulate to a predictable secret.
-        foreach (var (draw, sink) in Draws.Where(pair => pair.Draw.DeclaringType != typeof(DefaultKeyGenerator)))
-            Calls.Where(call => call.Callee == sink).Select(call => call.Caller).Should().Equal([draw],
-                $"only {Describe(draw)} may call {Describe(sink)}");
+        // Two of them exist so that published vectors can be reproduced (PRD FR-24). Production code that
+        // called one could encapsulate to a predictable secret. EncapsulateWithRandomness is for the tests
+        // alone, so nothing in the assembly calls it.
+        var vectorEntry = typeof(MlKem1024).GetMethod(nameof(MlKem1024.EncapsulateWithRandomness), AllDeclared)!;
+        Calls.Should().NotContain(call => call.Callee == vectorEntry);
+
+        foreach (var (draw, sink, _) in Draws.Where(row => row.Draw.DeclaringType != typeof(DefaultKeyGenerator)))
+            Calls.Where(call => call.Callee == sink && call.Caller != vectorEntry).Select(call => call.Caller)
+                .Should().Equal([draw], $"only {Describe(draw)} may call {Describe(sink)}");
+    }
+
+    [Fact]
+    public void ADrawMethodThatTakesInput_ChecksItBeforeItDraws()
+    {
+        // NFR-3: a wrong key is an ArgumentException, whatever the generator does. The check is the first
+        // member the method names, outside the try, and no branch stands before the draw, so nothing can
+        // skip it. That the check looks at the right input is for PlatformGeneratorFailureTests to show.
+        var fill = typeof(DefaultRandomSource).GetMethod(nameof(DefaultRandomSource.Fill))!;
+
+        foreach (var (draw, _, check) in Draws)
+        {
+            (check is null).Should().Be(draw.GetParameters().Length == 0, $"{Describe(draw)} names the check of its input");
+            if (check is null)
+                continue;
+
+            var instructions = Instructions(draw).ToList();
+            var checkSite = instructions.Should().ContainSingle(instruction => check.Equals(instruction.Member)).Subject;
+            var drawSite = instructions.Should().ContainSingle(instruction => fill.Equals(instruction.Member)).Subject;
+
+            instructions.First(instruction => instruction.Member is not null).Should().Be(checkSite, Describe(draw));
+            checkSite.Offset.Should().BeLessThan(
+                draw.GetMethodBody()!.ExceptionHandlingClauses.Should().ContainSingle().Subject.TryOffset, Describe(draw));
+            instructions.Where(instruction => instruction.Offset < drawSite.Offset)
+                .Should().NotContain(instruction => instruction.BranchTarget != null, Describe(draw));
+        }
     }
 
     [Fact]
@@ -143,14 +175,14 @@ public class RandomSourceWiringTests
         };
 
         var unexpected = new List<string>();
-        foreach (var (draw, sink) in Draws)
+        foreach (var (draw, sink, check) in Draws)
         {
             var references = ReferencedBy(draw).ToList();
             foreach (var member in references)
             {
                 var owner = member.DeclaringType!;
                 var allowed =
-                    member.Equals(sink)
+                    member.Equals(sink) || member.Equals(check)
                     || (member is FieldInfo { Name: "PlatformRandom", IsInitOnly: true } && owner == draw.DeclaringType)
                     || (owner.Namespace == "NBitcoin.Secp256k1" && draw.DeclaringType == typeof(DefaultKeyGenerator))
                     || (named.TryGetValue(owner, out var members) && members.Contains(member.Name));
@@ -177,7 +209,7 @@ public class RandomSourceWiringTests
         // (the drawn bytes stay in the one stack buffer the method hands on whole).
         var fill = typeof(DefaultRandomSource).GetMethod(nameof(DefaultRandomSource.Fill))!;
 
-        foreach (var (draw, sink) in Draws)
+        foreach (var (draw, sink, _) in Draws)
         {
             var instructions = Instructions(draw).ToList();
             var clauses = draw.GetMethodBody()!.ExceptionHandlingClauses;
@@ -200,11 +232,15 @@ public class RandomSourceWiringTests
                 site.Offset.Should().BeInRange(cleanup.TryOffset, cleanup.TryOffset + cleanup.TryLength - 1,
                     $"{Describe(draw)} draws and uses the bytes under the finally that clears them");
 
-            if (draw.Name != "GenerateSecp256k1")
-                instructions.Should().Contain(instruction =>
-                    instruction.Member != null && instruction.Member.Name == nameof(CryptographicOperations.ZeroMemory)
-                    && instruction.Offset >= cleanup.HandlerOffset
-                    && instruction.Offset < cleanup.HandlerOffset + cleanup.HandlerLength);
+            // What the finally clears is the local that was filled, not some other span.
+            var clearing = draw.Name == "GenerateSecp256k1" ? nameof(Span<byte>.Clear) : nameof(CryptographicOperations.ZeroMemory);
+            var clearSite = instructions.Should().ContainSingle(instruction =>
+                instruction.Member != null && instruction.Member.Name == clearing
+                && instruction.Offset >= cleanup.HandlerOffset
+                && instruction.Offset < cleanup.HandlerOffset + cleanup.HandlerLength, Describe(draw)).Subject;
+            var filled = instructions[instructions.IndexOf(drawSite) - 1].LocalIndex;
+            filled.Should().NotBeNull(Describe(draw));
+            instructions[instructions.IndexOf(clearSite) - 1].LocalIndex.Should().Be(filled, $"{Describe(draw)} clears what it drew");
         }
     }
 

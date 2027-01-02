@@ -148,8 +148,9 @@ public static class JwkConverter
     /// This is an encoding length check. Any algorithm-specific validation happens when the key is used.
     /// </para>
     /// <para>
-    /// <b>ML-DSA-87 keys</b> (AKP, RFC 9964) require an <c>alg</c> of exactly <c>ML-DSA-87</c> and a decoded
-    /// <c>pub</c> of exactly 2592 bytes. Every such value is a public key, and for some of them anyone can make
+    /// <b>ML-DSA-87 keys</b> (AKP, RFC 9964) require an <c>alg</c> of exactly <c>ML-DSA-87</c> and a
+    /// <c>pub</c> of exactly 2592 bytes, which is 3456 characters of unpadded base64url. Text of any other length
+    /// is refused before it is decoded. Every 2592-byte value is a public key, and for some of them anyone can make
     /// a signature that verifies (see <see cref="IKeyGenerator.FromPublicKey"/>).
     /// </para>
     /// <para>
@@ -244,7 +245,17 @@ public static class JwkConverter
             if (jwk.Alg != MlDsa87Algorithm)
                 throw new ArgumentException("Unsupported AKP algorithm; expected ML-DSA-87.", nameof(jwk));
 
-            var publicKey = DecodeBase64UrlMember(jwk.Pub, "'pub' member");
+            // The width comes first: decoding starts by copying the text, and the sender chooses how long that
+            // is. A missing pub goes on, to be refused as missing.
+            var pub = jwk.Pub;
+            var expected = System.Buffers.Text.Base64Url.GetEncodedLength(MlDsa87.PublicKeySize);
+            if (pub is not null && pub.Length != expected)
+                throw new ArgumentException(
+                    $"JWK 'pub' member is {pub.Length} characters; an ML-DSA-87 public key is {expected} characters of base64url.",
+                    nameof(jwk));
+
+            // That many characters decode to 2592 bytes or not at all, unless a later decoder ignores some of them.
+            var publicKey = DecodeBase64UrlMember(pub, "'pub' member");
             if (!KeyType.MlDsa87.IsValidKeyLength(publicKey.Length))
                 throw new ArgumentException(
                     $"JWK 'pub' member is {publicKey.Length} bytes; an ML-DSA-87 public key is {MlDsa87.PublicKeySize} bytes.",

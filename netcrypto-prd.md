@@ -1750,12 +1750,13 @@ Windows, OpenSSL on Linux, CommonCrypto on macOS.
    **An ML-KEM-1024 key is one draw of 64 bytes**, the seed `d ‖ z`, and **an ML-DSA-87 key is one draw of 32
    bytes**, the seed `ξ`. Every value is valid, so there is nothing to reject (FR-25, FR-26).
    **Post-quantum operations draw the same way (FR-24).** ML-KEM encapsulation and hedged ML-DSA
-   signing each need 32 random bytes. `MlKem1024.Encapsulate` and `MlDsa87.Sign` draw them in one
-   call through a `DefaultRandomSource` fixed in the class and hand them to an internal method that
-   takes them as a parameter (`EncapsulateWithRandomness`, `SignWithRandomness`). Those two methods
+   signing each need 32 random bytes. `MlKem1024.Encapsulate` and `MlDsa87.Sign` check their input, then
+   draw the bytes in one call through a `DefaultRandomSource` fixed in the class and hand them to a method
+   that takes them as a parameter (the private `EncapsulateChecked`, and `SignWithRandomness`).
+   `SignWithRandomness` and `EncapsulateWithRandomness`, which checks a key and calls `EncapsulateChecked`,
    are a way to supply randomness, allowed for one purpose: tests can fix the bytes, and so run
-   published vectors through the code production runs. Nothing else in the assembly may call them,
-   or call the backend operations they pass the bytes to. Calling one from anywhere
+   published vectors through the code production runs. Nothing else in the assembly may call them or
+   `EncapsulateChecked`, or call the backend operations the bytes go to. Calling one from anywhere
    else, or making one public, is a threat-model change to be made in this FR first.
    `BouncyCastlePostQuantumBackend` draws nothing itself.
 2. **`GetBytes` belongs to NetCrypto, not to the implementation.** It is an extension method
@@ -1857,15 +1858,17 @@ Windows, OpenSSL on Linux, CommonCrypto on macOS.
   nothing else; the only callers of `DefaultRandomSource.Fill` are the five **draw methods**,
   `DefaultKeyGenerator.GenerateSecp256k1`, `DefaultKeyGenerator.GenerateMlKem1024`,
   `DefaultKeyGenerator.GenerateMlDsa87`, `MlKem1024.Encapsulate` and `MlDsa87.Sign`; each of the last two is the only
-  caller of its `…WithRandomness` method, which is the only caller of the backend operation that takes the bytes; the
-  only caller of `IRandomSource.Fill` is `RandomSourceExtensions.GetBytes`, and nothing in the
+  caller of the method it hands the bytes to, except that `EncapsulateWithRandomness`, which nothing in the assembly
+  calls, also calls `EncapsulateChecked`; those two methods are the only callers of the backend operations that take
+  the bytes; the only caller of `IRandomSource.Fill` is `RandomSourceExtensions.GetBytes`, and nothing in the
   assembly calls `GetBytes`; no method calls `System.Random`, except that
   `BouncyCastlePostQuantumBackend` constructs BouncyCastle's `SecureRandom`, which derives from it,
   around the bytes it was given (FR-24).
 - [ ] **The draw methods, what they reference** (IL): each calls
   `DefaultRandomSource.Fill` from exactly one place and references
   only: the fixed source of its class, the one method it hands the bytes to
-  (`CreateSecp256k1FromCandidates`, `RestoreMlKem1024`, `RestoreMlDsa87`, `EncapsulateWithRandomness` or `SignWithRandomness`),
+  (`CreateSecp256k1FromCandidates`, `RestoreMlKem1024`, `RestoreMlDsa87`, `EncapsulateChecked` or `SignWithRandomness`),
+  for the last two the method that checks their input (`CheckedCopy` or `RequireSigningInput`),
   `DefaultRandomSource.Fill`, `CryptographicOperations.ZeroMemory`, span construction, conversion and
   `Clear`, and for `GenerateSecp256k1` members of
   the NBitcoin secp256k1 namespace. This catches a draw method that reaches for another source of bytes (a GUID, a
@@ -1877,7 +1880,8 @@ Windows, OpenSSL on Linux, CommonCrypto on macOS.
   There is exactly one draw and one call to the method that takes the bytes,
   and both lie inside the `try` of the `finally` that clears them. This is what holds
   "one draw, no retry, a failure is never turned into a key" at the level of `Generate`; the
-  helper is not held to a shape.
+  helper is not held to a shape. A draw method that takes parameters calls the check of its input first,
+  before the `try`, and has no branch before the draw. The `finally` clears the same local that the draw filled.
 - [ ] **secp256k1 candidates** (deterministic, through `CreateSecp256k1FromCandidates` with chosen
   bytes): a rejected scalar — zero, the group order `n`, `n + 1`, `2^256 − 1` — followed by a
   valid one yields the valid one's key; the first valid candidate is used, not a later one; `1`
@@ -1943,7 +1947,8 @@ FR-20, which runs the vectors on each of the five RIDs.
 2. **Private keys are seeds.** 64 bytes for ML-KEM, `d ‖ z` in that order; 32 bytes for ML-DSA. The
    expanded private keys are never accepted or returned. ML-DSA is pure, with a context of at most 255
    bytes. HashML-DSA and an externally computed µ are not offered.
-3. **Input is checked before the backend runs (NFR-3).** A wrong length is a parameter-named
+3. **Input is checked before random bytes are drawn and before the backend runs (NFR-3).** So a caller's
+   mistake is reported as one even when the platform generator fails. A wrong length is a parameter-named
    `ArgumentException`. So is an encapsulation key with a coefficient that is not below 3329 (the FIPS 203
    §7.2 modulus check), which NetCrypto checks itself on a private copy that it then uses.
    `MlKem1024.IsValidPublicKey` makes the same check without encapsulating. Keys are named `privateKey` and
@@ -1954,7 +1959,8 @@ FR-20, which runs the vectors on each of the five RIDs.
    two sides' secrets differ.
 5. **A backend failure is a typed error.** Because the input has been checked, any exception from the
    backend is its own failure. It becomes a `CryptographicException` with the original inside, whatever its
-   type, including a missing or mismatched BouncyCastle assembly. `Verify` throws in that case; it does not
+   type, including a missing or mismatched BouncyCastle assembly. An exception from the platform generator
+   reaches the caller unchanged; `RandomNumberGenerator` throws `CryptographicException`. `Verify` throws in that case; it does not
    answer `false`. A result of the wrong length is a `CryptographicException` too, and a shared secret that
    comes with it is cleared. **Beyond its length, a result is trusted.** The backend is fixed in the code
    like NSec and NBitcoin, and is not an injected provider, so the rest of NFR-6 does not apply: a signature
@@ -2017,7 +2023,13 @@ The timing and FIPS 140-3 review is in the appendix
   out, and the SHA-256 of each fixture is checked.
 - [ ] Every input length is refused when short, long or empty, with its parameter named. Each of the 1,024
   coefficients of an encapsulation key is refused at 3329 and 4095 and accepted at 3328, with a backend that
-  accepts everything.
+  accepts everything. Refusing a public key or a ciphertext of 1,048,576 bytes allocates less than 16 KB.
+- [ ] With a platform generator that fails, seeds of 0, 31 and 33 bytes name `privateKey` through both `Sign`
+  overloads, a context of 256 bytes names `context`, and public keys of 0, 1567 and 1569 bytes, and one with a
+  coefficient of 3329, name `publicKey` through `DefaultKemProvider`. With a valid key, the caller gets the
+  generator's `CryptographicException`, with no inner exception, through the providers and `KeyPairSigner`. The
+  reference store, and a `KeyInstanceSigner` over it, give `KeyStoreException` with `Unavailable` and that exception inside. The tests run a copy of the built assembly in which only the
+  body of `DefaultRandomSource.Fill` is changed.
 - [ ] A changed ciphertext, and another key's ciphertext, give `SHAKE256(z ‖ c)`.
 - [ ] With failing and wrong-length test doubles, every operation throws `CryptographicException`, and a
   secret returned with a refused result is zeros afterwards. Every operation does the same with the
@@ -2170,7 +2182,9 @@ signing API, with no interface of its own. Other parameter sets, HashML-DSA and 
 8. **Text form.** `MultibasePublicKey` is base64url, 3460 characters starting with `u`, because did:key v0.9 requires that
    base for this key type. `Multikey.TryDecode` refuses the same key in base58btc.
 9. **JWK.** RFC 9964: `kty` is `AKP`, `alg` is `ML-DSA-87` and required, `pub` is the public key, and `priv` is the seed.
-   There is no `crv`, `x` or `d`. `ToPrivateJwk` derives the public key from the seed and refuses a pair whose public
+   There is no `crv`, `x` or `d`. `ExtractPublicKey` requires `pub` to be exactly 3456 characters, the length of 2592
+   bytes in unpadded base64url, before it decodes it, because the sender chooses how long the text is and decoding
+   copies it. `ToPrivateJwk` derives the public key from the seed and refuses a pair whose public
    half is another one, naming `publicKey`, because RFC 9964 §7.4 warns that using such a JWK can expose the private key.
    `ExtractPublicKey` ignores `priv`, as it ignores `d`. It reads `alg` only when `kty` is `AKP`, so its docs say to
    trust the returned key type and not the JWK's `alg`.
@@ -2201,7 +2215,9 @@ signing API, with no interface of its own. Other parameter sets, HashML-DSA and 
   example (appendix A): its seed gives its public key and its JWK, that JWK parsed from JSON is read, and its JWS
   signature verifies.
 - [ ] `ExtractPublicKey` names `jwk` for an `AKP` JWK whose `alg` is missing, empty, `ML-DSA-65`, `ML-KEM-1024` or
-  `ml-dsa-87`, and for a `pub` that is missing, malformed, padded, or 2591 or 2593 bytes.
+  `ml-dsa-87`, and for a `pub` that is missing, malformed, padded, or 2591 or 2593 bytes. The message for a `pub` that
+  is not 3456 characters gives its length and not its text. A `pub` of 3456 characters that are not all base64url is
+  refused by the strict decoder. Refusing a `pub` of 1,048,576 characters allocates less than 16 KB.
 - [ ] `ToPrivateJwk` refuses a pair whose halves do not match, naming `publicKey`, and returns no JWK.
 
 ---
@@ -2268,7 +2284,7 @@ of each of these:
   key in the compressed form the key model stores (FR-1).
 - An ML-KEM-1024 public key is accepted only with every coefficient below 3329, so a coefficient has one
   accepted value (3.0.0, FR-25).
-- An ML-DSA-87 JWK's `pub` must be 2592 bytes in unpadded base64url. Every 2592 bytes are a different public key,
+- An ML-DSA-87 JWK's `pub` must be 2592 bytes in unpadded base64url, 3456 characters. Every 2592 bytes are a different public key,
   and that length leaves no unused bits (3.0.0, FR-26).
 
 It also no longer accepts the hybrid spelling (`0x06`/`0x07`) of a secp256k1 public key in
